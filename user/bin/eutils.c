@@ -865,13 +865,14 @@ static int wc_main(int argc, char **argv)
             i++;
             break;
         }
+        static const char wc_opts[] = "lwmc";   /* (one array: tcc doesn't merge literals) */
         for (char *f = argv[i] + 1; *f; f++) {
-            const char *o = strchr("lwmc", *f);
+            const char *o = *f ? strchr(wc_opts, *f) : NULL;
             if (!o) {
                 eprintf("wc: unknown option -%c\nusage: wc [-clmw] [FILE...]\n", *f);
                 return 2;
             }
-            wc_flags |= 1 << (o - "lwmc");
+            wc_flags |= 1 << (o - wc_opts);
         }
     }
     if (!wc_flags)

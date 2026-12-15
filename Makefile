@@ -105,16 +105,18 @@ TEXTUTILS_LINKS = sort uniq cut tr nl tac rev paste comm cmp fold expand od xxd 
                   cksum md5sum sha256sum
 FILEUTILS_LINKS = du df dd basename dirname realpath readlink mktemp chgrp file sync truncate mount umount \
                   seq expr test [ printf
+TERMUTILS_LINKS = stty tput clear reset resize
 SYSUTILS_LINKS  = timeout nohup time whoami groups hostname tty printenv uptime cal \
                   pgrep pkill pidof killall watch
 MULTI_LINKS = $(foreach l,$(TEXTUTILS_LINKS),/bin/$(l)=@/bin/textutils) \
               $(foreach l,$(FILEUTILS_LINKS),/bin/$(l)=@/bin/fileutils) \
-              $(foreach l,$(SYSUTILS_LINKS),/bin/$(l)=@/bin/sysutils)
+              $(foreach l,$(SYSUTILS_LINKS),/bin/$(l)=@/bin/sysutils) \
+              $(foreach l,$(TERMUTILS_LINKS),/bin/$(l)=@/bin/termutils)
 FS_FILES = $(foreach p,$(UPROGS),/bin/$(notdir $(p))=$(BUILD)/user/stripped/$(notdir $(p))) \
            $(foreach l,$(EUTILS_LINKS),/bin/$(l)=@/bin/eutils) $(MULTI_LINKS) /bin/sh=@/bin/esh /bin/less=@/bin/more /bin/apropos=@/bin/man /bin/whatis=@/bin/man /bin/gunzip=@/bin/gzip /bin/zcat=@/bin/gzip /bin/swapoff=@/bin/swapon \
            /bin/vi=@/bin/edit /bin/view=@/bin/edit /bin/emacs=@/bin/edit /bin/em=@/bin/edit \
            +/etc/motd=user/etc/motd +/etc/passwd=user/etc/passwd +/etc/group=user/etc/group \
-           +/etc/hostname=user/etc/hostname +/etc/eshrc=user/etc/eshrc /dev/ /proc/ /tmp/:0777 \
+           +/etc/hostname=user/etc/hostname +/etc/eshrc=user/etc/eshrc +/etc/terminfo=user/etc/terminfo /dev/ /proc/ /tmp/:0777 \
            /www/ /www/index.html=user/www/index.html \
            /home/ /home/guest/:0755:1000:1000 /mnt/ /mnt/host/ \
            $(foreach f,$(SYS_FILES),$(patsubst $(SYSROOT)%,%,$(f))=$(f)) \
@@ -450,9 +452,14 @@ define check_tty
 	fi
 endef
 
+# The console's terminal type and size follow the Mac's: term= passes $TERM
+# (unless APPEND sets one), and tools/console.py tells Eunuchs when the
+# window is resized (see tty(4)).
+RUN_APPEND = $(strip $(if $(findstring term=,$(APPEND)),,$(if $(TERM),term=$(TERM))) $(APPEND))
+
 run: $(KERNEL) $(EBOOT) $(DISK_IMG)
 	$(check_tty)
-	$(QEMU) $(QEMUOPTS) -append "$(APPEND)"
+	$(PYTHON) tools/console.py $(QEMU) $(QEMUOPTS) -append "$(RUN_APPEND)"
 
 debug: $(KERNEL) $(EBOOT) $(DISK_IMG)
 	$(check_tty)
@@ -616,11 +623,17 @@ HOST_CFLAGS := -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
 $(BUILD)/host/test_printf: lib/printf.c
 $(BUILD)/host/test_buddy: kernel/mm/buddy.c
 $(BUILD)/host/test_tcp: kernel/net/tcp.c kernel/net/netbuf.c kernel/net/cksum.c
+# (term.h by itself in an include directory: the Mac has an ncurses one)
+$(BUILD)/host/test_terminfo: user/lib/term.c $(BUILD)/host/inc/term.h
+$(BUILD)/host/inc/term.h: user/include/term.h
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
 
 $(BUILD)/host/%: tests/host/%.c
 	@mkdir -p $(dir $@)
 	$(call msg,HOSTCC,$@)
-	$(Q)$(HOSTCC) $(HOST_CFLAGS) $(if $(filter %test_tcp,$@),-DNET_HOST_TEST) -o $@ $(filter-out $(CC_ID),$^)
+	$(Q)$(HOSTCC) $(HOST_CFLAGS) $(if $(filter %test_tcp,$@),-DNET_HOST_TEST) \
+	    $(if $(filter %test_terminfo,$@),-I$(BUILD)/host/inc) -o $@ $(filter-out $(CC_ID) %.h,$^)
 
 $(KOBJS) $(ULIB) $(UMULTI_OBJS) $(BUILD)/tcc/tcc.o \
   $(BUILD)/ksyms0.o $(BUILD)/ksyms.o \

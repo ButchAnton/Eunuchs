@@ -526,7 +526,12 @@ static void user_entry(void *arg)
 {
     struct spawn_args *sa = arg;
     struct proc *p = current_proc();
-    static char *const env[] = { "PATH=/bin", "HOME=/", "TERM=vt100", NULL };
+    /* init's environment; TERM from term= (the console's type), else xterm's,
+       which is what the Mac's terminal behind QEMU almost always is */
+    static char termvar[72];
+    const char *term = cmdline_get("term");
+    ksnprintf(termvar, sizeof(termvar), "TERM=%s", term && *term ? term : "xterm-256color");
+    char *const env[] = { "PATH=/bin", "HOME=/", termvar, NULL };
     long r = do_exec(p, sa->path, sa->argv, env);
     if (r < 0) {
         pr_err("cannot start %s: %s\n", sa->path, errno_name(-r));

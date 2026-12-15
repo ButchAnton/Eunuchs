@@ -1,0 +1,272 @@
+.TH TERMINFO 5 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+terminfo \- the terminal types, /etc/terminfo
+.SH DESCRIPTION
+.I /etc/terminfo
+describes each kind of terminal Eunuchs knows: what it can do and the
+characters that make it do it.
+.BR setupterm (3)
+reads it at run time for the terminal named by
+.B $TERM
+(boot option
+.BR term= ,
+see
+.BR bootparam (7);
+xterm\-256color unless set);
+.BR curses (3),
+.BR tput (1)
+and
+.BR clear (1)
+use what it finds.
+The file is in terminfo source form, what ncurses'
+.B tic
+reads; there is no compiled form.
+.SS Entries
+An entry starts in the first column with its names, separated by
+.BR | ,
+the last being a description, and a comma.
+Its capabilities follow on indented lines, each ended by a comma:
+.TP
+.I name
+a boolean, true
+.RB ( am :
+the cursor wraps at the margin);
+.TP
+.IB name # number
+a number
+.RB ( cols#80 );
+.TP
+.IB name = string
+a string
+.RB ( "clear=\eE[H\eE[2J" );
+.TP
+.IB name @
+cancels a capability that
+.B use=
+would bring in;
+.TP
+.BI use= other
+brings in every capability of entry
+.I other
+not given before it.
+.PP
+Lines starting with
+.B #
+are comments.
+.SS Strings
+.B \eE
+or
+.B \ee
+is ESC,
+.BI ^ x
+control\-x,
+.BR \en ,
+.BR \er ,
+.BR \et ,
+.BR \eb ,
+.B \ef
+and
+.B \es
+newline, return, tab, backspace, form feed and space;
+.BR \e, ,
+.BR \e^ ,
+.B \e\e
+and
+.B \e:
+the character itself;
+.BI \e nnn
+octal
+.RB ( \e0
+is a NUL).
+.BI $< n >
+is padding, which is dropped.
+.SS Parameters
+.BR tparm (3)
+runs these in strings such as
+.BR cup ,
+on a stack:
+.TP
+.BI %p n
+push parameter
+.I n
+(1\-9);
+.TP
+.BR %d " " %o " " %x " " %X " " %s " " %c
+pop and print (with
+.BR printf (3)
+flags, width and precision between
+.B %
+or
+.B %:
+and the letter);
+.TP
+.BI %{ n } " %' c '"
+push a number or a character;
+.TP
+.BI %P x " %g" x
+store into and fetch from variable
+.I x
+.RB ( a \- z
+for this call,
+.BR A \- Z
+kept);
+.TP
+.BR "%+ %\- %* %/ %m %& %| %^ %= %> %< %A %O %! %~"
+arithmetic, bits, comparisons and logic;
+.TP
+.B %l
+the length of a popped string;
+.TP
+.B %i
+add one to the first two parameters (for terminals that count from 1);
+.TP
+.BI %? " c " %t " then " %e " else " %;
+a conditional;
+.TP
+.B %%
+a percent sign.
+.SS Capabilities
+These are the ones Eunuchs uses:
+.TP
+Numbers
+.B cols
+and
+.B lines
+(the default size),
+.B colors
+and
+.BR pairs ,
+.B it
+(tab width).
+.TP
+Booleans
+.B am
+(wraps at the margin),
+.B xenl
+(but not until the next character),
+.B bce
+(clears with the background color),
+.B msgr
+(moves keep the attributes).
+.TP
+Cursor
+.B cup
+(to row, column),
+.BR home ,
+.BR cuu1 ,
+.BR cud1 ,
+.BR cub1 ,
+.BR cuf1 ,
+.BR hpa ,
+.BR vpa ,
+.BR sc ,
+.BR rc ,
+.BR civis ,
+.BR cnorm ,
+.BR cvvis .
+.TP
+Clearing and editing
+.BR clear ,
+.B el
+(to the end of the line),
+.B ed
+(to the end of the screen),
+.BR il1 ,
+.BR dl1 ,
+.BR ich1 ,
+.BR dch1 ,
+.B csr
+(scrolling region),
+.BR ind ,
+.BR ri .
+.TP
+Attributes
+.B sgr0
+(all off),
+.BR bold ,
+.BR dim ,
+.B sitm
+(italic),
+.BR smul ,
+.BR rev ,
+.BR blink ,
+.BR invis ,
+.BR smso ,
+.BR setaf ,
+.B setab
+(colors),
+.B op
+(the default colors).
+.TP
+Modes
+.B smcup
+and
+.B rmcup
+(the alternate screen, which keeps the shell's text),
+.B smkx
+and
+.B rmkx
+(keypad keys),
+.BR is2 ,
+.BR rs1 ,
+.B rs2
+(initialize and reset).
+.TP
+Keys
+.BR kcuu1 ,
+.BR kcud1 ,
+.BR kcub1 ,
+.B kcuf1
+(the arrows),
+.BR khome ,
+.BR kend ,
+.BR kpp ,
+.BR knp ,
+.BR kich1 ,
+.BR kdch1 ,
+.BR kbs ,
+.BR kcbt ,
+.BR kf1 \- kf12 .
+.TP
+Other
+.BR bel ,
+.BR flash ,
+.BR cr ,
+.BR ht .
+.SS The terminals
+.BR dumb ,
+.BR ansi ,
+.BR vt100 ,
+.BR vt102 ,
+.BR vt220 ,
+.BR xterm ,
+.BR xterm\-color ,
+.BR xterm\-16color ,
+.BR xterm\-256color ,
+.BR xterm\-kitty ,
+.BR alacritty ,
+.BR linux ,
+.BR screen ,
+.BR screen\-256color ,
+.B tmux
+and
+.BR tmux\-256color ;
+the sequences are ncurses'.
+macOS's Terminal and iTerm2 are xterm\-256color.
+.SH FILES
+.TP
+.I /etc/terminfo
+the database
+.SH EXAMPLES
+A terminal like xterm\-256color without colors:
+.PP
+.EX
+mono|xterm without colors,
+	colors@, pairs@, setaf@, setab@,
+	use=xterm\-256color,
+.EE
+.SH SEE ALSO
+.BR tput (1),
+.BR curses (3),
+.BR terminfo (3),
+.BR environ (7)

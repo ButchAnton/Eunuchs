@@ -975,6 +975,53 @@ def main():
     # disk of its own: this deletes the kernels.
     bootimg = os.path.join(build, "test-boot.img")
     shutil.copyfile(img, bootimg)
+    # terminals: stty and the window size, SIGWINCH from the terminal's size
+    # report (which the line discipline takes out of the input), timed raw
+    # reads, tput on terminfo, and curses: a box, keys and KEY_RESIZE
+    interactive("terminals", [
+        ("stty rows 30 cols 101; stty size", "30 101"),
+        ("stty -a | head -1", "rows 30; columns 101;"),
+        ("old=$(stty -g); stty intr ^X -echoctl; stty | tr '\\n' ' '; stty \"$old\"", "intr = ^X;"),
+        ("stty | grep -c intr; stty -a | grep -c 'intr = .C;'", "0\r\n1"),
+        ("stty bogus", "invalid argument 'bogus'"),
+        ("trap 'echo got$((40+2))' WINCH", None),
+        (b"\x1b[8;33;102t", "got42", False),
+        ("trap - WINCH; stty size", "33 102"),
+        ("echo $(tput cols)x$(tput lines) $(tput colors)", "102x33 256"),
+        ("tput cup 4 9 | od -c | head -1", "033   [   5   ;   1   0   H"),
+        ("tput setaf 200 | od -An -c", "033   [   3   8   ;   5   ;   2   0   0   m"),
+        ("TERM=vt100 tput longname; TERM=vt100 tput setaf 1; echo rc=$?", "dec vt100 (w/advanced video)\r\nrc=1"),
+        ("tput -T nosuch cols; echo rc=$?", "unknown terminal \"nosuch\"\r\nrc=3"),
+        ("clear | od -c | head -1", "033   [   H 033   [   2   J"),
+        ("TERM=dumb top", "terminal type 'dumb' cannot address the cursor"),
+        ("TERM=nosuch top", "unknown terminal type 'nosuch'"),
+        ("resize; echo rc=$?", "the terminal did not report its size\r\nrc=1", True, 10),
+        ("stty -icanon min 0 time 5; echo n=$(dd bs=1 count=1 2>/dev/null | wc -c | tr -d ' '); stty sane", "n=0"),
+        ("stty -echo; echo still-$((1+1)); stty echo", "still-2"),
+        ("echo '#include <curses.h>' > /tmp/cw.c; echo '#include <stdio.h>' >> /tmp/cw.c", None),
+        ("echo 'int main(void) { initscr(); cbreak(); noecho(); keypad(stdscr, 1);' >> /tmp/cw.c", None),
+        ("echo 'WINDOW *w = newwin(3, 12, 1, 1); keypad(w, 1); box(w, 0, 0); mvwaddstr(w, 1, 1, \"in a box\");' >> /tmp/cw.c",
+         None),
+        ("echo 'wrefresh(w); int a = wgetch(w), b = wgetch(w), l = LINES, c = COLS; endwin();' >> /tmp/cw.c",
+         None),
+        ("echo 'printf(\"keys %s,%s size %dx%d\\\\n\", keyname(a), keyname(b), c, l); return 0; }' >> /tmp/cw.c",
+         None),
+        ("tcc -o /tmp/cw /tmp/cw.c && /tmp/cw", "in a box", False),
+        (b"\x1b[8;20;60t", None, False),
+        (b"\x1bOA", "keys KEY_RESIZE,KEY_UP size 60x20"),
+        ("stty size", "20 60"),
+        # less and edit lay the screen out again when the window changes size
+        # (the harness drops escape sequences before matching)
+        ("seq 100 > /tmp/n; less /tmp/n", "19\r\n\r", False),
+        (b"\x1b[8;12;50t", "10\r\n11\r\n\r", False),
+        (b" ", "21\r\n22\r\n\r", False),     # the next page: 11 lines now, not 19
+        (b"q", None),
+        ("echo hi > /tmp/e; edit /tmp/e", "L1", False),
+        (b"\x1b[8;10;40t", "-UUU:---  e                  All  L1    ", False),
+        (b"\x18\x03", None),
+        ("stty size", "10 40"),
+    ])
+
     interactive("boot loader, reboot", [
         ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
         ("reboot", "Operation not permitted"),

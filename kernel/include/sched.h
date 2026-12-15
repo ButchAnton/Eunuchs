@@ -221,6 +221,36 @@ bool thread_signal_pending(struct thread *t);
         __r;                                                                \
     })
 
+/*
+ * Like wait_event_interruptible, with a deadline (rdtime; 0 = none):
+ * 0 when `cond` became true, -EINTR (-4) when interrupted, 1 when the
+ * deadline passed first.
+ */
+#define wait_event_interruptible_until(wq, cond, deadline)                  \
+    ({                                                                      \
+        int __r = 0;                                                        \
+        u64 __dl = (deadline);                                              \
+        struct wait_entry __we = { .t = current, .queued = false };         \
+        current->interruptible = true;                                      \
+        for (;;) {                                                          \
+            prepare_to_wait((wq), &__we);                                   \
+            if (cond)                                                       \
+                break;                                                      \
+            if (thread_signal_pending(current)) {                           \
+                __r = -4;                                                   \
+                break;                                                      \
+            }                                                               \
+            if (__dl && rdtime() >= __dl) {                                 \
+                __r = 1;                                                    \
+                break;                                                      \
+            }                                                               \
+            schedule_until(__dl);                                           \
+        }                                                                   \
+        current->interruptible = false;                                     \
+        finish_wait((wq), &__we);                                           \
+        __r;                                                                \
+    })
+
 /* ---- mutexes (sleeping locks with owner tracking) ---- */
 
 struct mutex {

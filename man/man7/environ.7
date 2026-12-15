@@ -74,10 +74,24 @@ by the effective uid.
 .BR /bin/esh .
 .TP
 .B TERM
+The terminal type: what the boot option
+.B term=
+says
+.RB ( bootparam (7)),
+else
 .BR xterm\-256color .
+.BR terminfo (3),
 .BR curses (3)
-turns colours off when it is
-.BR dumb .
+and
+.BR tput (1)
+look it up in
+.BR terminfo (5);
+.B dumb
+can't address the cursor, so full\-screen programs refuse it.
+.TP
+.B TERMINFO
+A terminfo file to read instead of
+.IR /etc/terminfo .
 .TP
 .B SHLVL
 How deeply shells are nested: one more than in the parent.
@@ -138,7 +152,8 @@ for
 .BR ps (1),
 .BR more (1),
 .BR man (1),
-.BR vi (1)
+.BR vi (1),
+.BR terminfo (3)
 and
 .BR curses (3)
 programs such as
@@ -200,7 +215,7 @@ to sub-makes.
 printenv PATH
 export PATH=/usr/src/bin:/bin
 MAN_PLAIN=1 man ls > ls.txt
-env TERM=dumb top
+env TERM=vt100 top
 .EE
 .SH SEE ALSO
 .BR esh (1),

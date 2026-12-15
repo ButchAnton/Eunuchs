@@ -612,7 +612,7 @@ When the last stage is a builtin, a function or a compound command (`runs_inline
 
 - **Foreground jobs.** `job_wait_fg` loops on `waitpid(-1, WUNTRACED)` and records each status in whichever job owns the pid, so background jobs that finish meanwhile are recorded too. It stops when the job has exited or every process has stopped. Then it:
   1. saves the job's terminal modes if it stopped;
-  2. takes the terminal back (`term_take`: `tcsetpgrp` plus the shell's saved modes);
+  2. takes the terminal back: after a job that stopped or was killed by a signal, `term_take` (`tcsetpgrp` plus the shell's saved modes); after one that exited, `tcsetpgrp` and `term_save_shell_modes`, so what the job set (`stty`) stays, as in bash;
   3. sets `$pipestatus`;
   4. prints `esh: suspended  cmd` (the kernel's TTY already echoed `^Z` and a newline), or a fatal signal other than `SIGINT`/`SIGPIPE` (`esh: segmentation fault (core dumped)  cmd`).
 - **`^C`.** A job killed by `SIGINT` sets `got_sigint`, as if the shell had been interrupted, so the rest of the line stops.
@@ -638,7 +638,7 @@ When the last stage is a builtin, a function or a compound command (`runs_inline
 **Terminal queries.** `term_query_size` saves the cursor, moves it to 999;999, asks for its position (`ESC[6n`), and restores it.
 
 - Other bytes read while waiting for the answer are kept as typed input.
-- If the terminal answers (`sh.term_ok`), esh sets `COLUMNS`/`LINES` and the kernel's window size (`TIOCSWINSZ`, so `top` and others see it), and asks again before each prompt to follow resizes.
+- If the terminal answers (`sh.term_ok`), esh sets `COLUMNS`/`LINES` and the kernel's window size (`TIOCSWINSZ`, so `top` and others see it), and asks again before each prompt. It also catches `SIGWINCH` (the kernel sends it when the terminal reports a new size, see [07](07-devices-and-tty.md#window-size)): the line editor takes the new size and redraws the prompt and the line (`on_resize`), and a `trap ... WINCH` runs.
 - If it doesn't answer within 400 ms (a pipe, or the test harness), esh uses the kernel's size and stops asking. The right prompt, `promptsp`, OSC 133 marks and bracketed paste are then off.
 
 **Rendering** (`refresh_full`). The prompt is printed once per line (`print_prompt`, between OSC 133 `A` and `B` marks). Each refresh:
@@ -747,7 +747,6 @@ esh is single-threaded. The asynchronous parts are signal handlers, and they onl
 - **Parsing.** Command substitutions are found by scanning for the matching parenthesis, with a heuristic for `case` patterns inside `$(...)`. Unusual nesting, such as an unbalanced `)` in a comment inside `$(...)`, can end the substitution early.
 - **`$(...)` with large output** is read entirely into memory.
 - **Here-documents over 4000 bytes** need a writable `/tmp`.
-- **Window size.** Resizes are noticed only at the next prompt, and only if the terminal answers position queries. There is no `SIGWINCH` from the serial console.
 - **History** is read once at start-up. Commands from other shells running at the same time are not seen until the next shell starts.
 - **Function calls re-parse the body** every time, which costs a little in tight loops.
 - **Job control in pipelines inside functions:** a function's pipelines run as separate jobs. A function as a whole cannot be suspended with `^Z`; only the command currently running in it can.
@@ -755,17 +754,16 @@ esh is single-threaded. The asynchronous parts are signal handlers, and they onl
 
 ## Potential improvements
 
-1. **`SIGWINCH` from the console.** Have the kernel's TTY layer turn a terminal size report into `SIGWINCH`, or poll in the editor, so resizes redraw immediately. Impact: low. Effort: small.
-2. **Regular expressions for `[[ =~ ]]`.** The libc now has POSIX `regcomp`/`regexec` (extended syntax with `REG_EXTENDED`, [10](10-user-space.md#regular-expressions-regexh)), so this is mostly wiring: compile the right-hand side, and set `$MATCH`/`$match` (zsh) from `pmatch`. Impact: medium. Effort: small.
-3. **Extended globbing and qualifiers.**
+1. **Regular expressions for `[[ =~ ]]`.** The libc now has POSIX `regcomp`/`regexec` (extended syntax with `REG_EXTENDED`, [10](10-user-space.md#regular-expressions-regexh)), so this is mostly wiring: compile the right-hand side, and set `$MATCH`/`$match` (zsh) from `pmatch`. Impact: medium. Effort: small.
+2. **Extended globbing and qualifiers.**
    - Patterns: `^pat`, `pat~exclude`, `(a|b)`, `#`/`##`.
    - Qualifiers: `*(/)`, `*(.)`, `*(om[1,3])`.
 
    These are among zsh's best-loved features. Impact: medium. Effort: medium.
-4. **Cache parsed functions.** Keep each function's tree in its own arena and re-parse only when it is redefined. Impact: low. Effort: small.
-5. **Shared history.** Re-read new lines from `$HISTFILE` before each prompt (`sharehistory`). Impact: low. Effort: small.
-6. **More completion.** Complete `$PATH` programs' own arguments from a description file in `/etc`, hostnames for `ping`/`nc`, and pids (from `/proc`) for `kill`; offer approximate matches when there are none. Impact: medium. Effort: medium.
-7. **vi mode and `bindkey`.** A key table instead of the `switch` in `handle_key`, so bindings can be changed from `~/.eshrc`. Impact: medium. Effort: medium.
-8. **Wide characters.** A `wcwidth` table for the editor and for prompt widths. Impact: low. Effort: small.
-9. **Time zones.** `TZ` support in libc for prompts and `date`. Impact: low. Effort: medium.
-10. **Process substitution** with pipes and `/dev/fd`, which needs the kernel to provide `/dev/fd/N`. Impact: low. Effort: medium.
+3. **Cache parsed functions.** Keep each function's tree in its own arena and re-parse only when it is redefined. Impact: low. Effort: small.
+4. **Shared history.** Re-read new lines from `$HISTFILE` before each prompt (`sharehistory`). Impact: low. Effort: small.
+5. **More completion.** Complete `$PATH` programs' own arguments from a description file in `/etc`, hostnames for `ping`/`nc`, and pids (from `/proc`) for `kill`; offer approximate matches when there are none. Impact: medium. Effort: medium.
+6. **vi mode and `bindkey`.** A key table instead of the `switch` in `handle_key`, so bindings can be changed from `~/.eshrc`. Impact: medium. Effort: medium.
+7. **Wide characters.** A `wcwidth` table for the editor and for prompt widths. Impact: low. Effort: small.
+8. **Time zones.** `TZ` support in libc for prompts and `date`. Impact: low. Effort: medium.
+9. **Process substitution** with pipes and `/dev/fd`, which needs the kernel to provide `/dev/fd/N`. Impact: low. Effort: medium.

@@ -1,0 +1,175 @@
+.TH TERMINFO 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+terminfo, setupterm, restartterm, set_curterm, del_curterm, tigetflag, tigetnum, tigetstr, tparm, tiparm, tputs, putp, tgetent, tgetflag, tgetnum, tgetstr, tgoto \- the terminal's capabilities
+.SH SYNOPSIS
+.nf
+.B #include <term.h>
+.PP
+.BI "int setupterm(const char *" term ", int " fd ", int *" errret );
+.BI "int restartterm(const char *" term ", int " fd ", int *" errret );
+.BI "TERMINAL *set_curterm(TERMINAL *" t );
+.BI "int del_curterm(TERMINAL *" t );
+.BI "const char *termname(void);"
+.BI "const char *longname(void);"
+.PP
+.BI "int tigetflag(const char *" cap );
+.BI "int tigetnum(const char *" cap );
+.BI "char *tigetstr(const char *" cap );
+.BI "char *tparm(const char *" str ", ...);"
+.BI "char *tiparm(const char *" str ", ...);"
+.BI "int tputs(const char *" str ", int " affcnt ", int (*" putc ")(int));"
+.BI "int putp(const char *" str );
+.PP
+.BI "int tgetent(char *" bp ", const char *" name );
+.BI "int tgetflag(const char *" id );
+.BI "int tgetnum(const char *" id );
+.BI "char *tgetstr(const char *" id ", char **" area );
+.BI "char *tgoto(const char *" cap ", int " col ", int " row );
+.fi
+.SH DESCRIPTION
+These look up what a terminal can do, and how, in
+.I /etc/terminfo
+(see
+.BR terminfo (5)),
+and build the strings that make it do it.
+.BR curses (3)
+is built on them.
+.PP
+.B setupterm
+reads the description of
+.I term
+(if NULL,
+.BR $TERM ;
+if that is unset,
+.BR dumb )
+and makes it the current terminal.
+The file
+.B $TERMINFO
+names, if set, is read instead.
+If the file can't be read, a built\-in ANSI entry stands in for every
+terminal but
+.BR dumb .
+The numbers
+.B lines
+and
+.B cols
+are then replaced by the window's real size, from
+.B TIOCGWINSZ
+on
+.I fd
+(if it is a terminal), then from
+.B $LINES
+and
+.BR $COLUMNS .
+.I *errret
+is set to 1 on success, 0 if there is no such terminal, and \-1 if there
+is no database; if
+.I errret
+is NULL, a failure is reported on standard error and the program exits.
+.B restartterm
+is the same.
+.B termname
+returns the name asked for,
+.B longname
+the entry's description.
+.PP
+.BR tigetflag ,
+.B tigetnum
+and
+.B tigetstr
+return a boolean (1 or 0), a number (\-1 if absent) or a string (NULL if
+absent) by its terminfo name
+.RB ( am ,
+.BR cols ,
+.BR cup ,
+\&...).
+.PP
+.B tparm
+puts up to nine parameters (each a
+.B long
+or a
+.BR "char *" )
+into a parameterized string such as
+.BR cup ,
+running its
+.B %
+language (see
+.BR terminfo (5)),
+and returns a static buffer.
+.B tiparm
+is the same.
+.PP
+.B tputs
+sends
+.I str
+one character at a time through
+.IR putc ,
+dropping padding
+.RB ( $< n >);
+.I affcnt
+is ignored.
+.B putp
+is
+.BR "tputs(str, 1, putchar)" .
+.PP
+The termcap calls use the same database with termcap's two\-letter names
+.RB ( cm ,
+.BR cl ,
+.BR ce ,
+.BR co ,
+.BR li ,
+.BR ku ,
+\&...).
+.B tgetent
+calls
+.B setupterm
+and returns 1, 0 or \-1;
+.I bp
+is not used.
+.B tgetstr
+copies the string into
+.I *area
+and advances it, if
+.I area
+is given.
+.B tgoto
+is
+.BR "tparm(cap, row, col)" .
+.B PC ,
+.BR BC ,
+.B UP
+and
+.B ospeed
+are set from the entry.
+.SH RETURN VALUE
+.BR setupterm ,
+.BR tputs :
+.B OK
+(0) or
+.B ERR
+(\-1).
+.SH EXAMPLES
+.EX
+#include <stdio.h>
+#include <term.h>
+
+int main(void)
+{
+    setupterm(NULL, 1, NULL);
+    putp(tigetstr("clear"));
+    putp(tparm(tigetstr("cup"), 5L, 10L));   /* row 5, column 10 */
+    printf("%d columns\en", tigetnum("cols"));
+    return 0;
+}
+.EE
+.SH SEE ALSO
+.BR tput (1),
+.BR curses (3),
+.BR termios (3),
+.BR terminfo (5)
+.SH BUGS
+A capability of the wrong type reads as absent (ncurses returns \-1 or
+\-2 instead).
+There is no compiled database, so every
+.B setupterm
+parses the file (about 13 KB).

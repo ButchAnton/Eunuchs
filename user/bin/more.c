@@ -249,6 +249,13 @@ static void on_cont(int sig)
     resized = 1;                        /* redraw */
 }
 
+/* The window changed size: the screen is laid out again (^L). */
+static void on_winch(int sig)
+{
+    (void)sig;
+    resized = 1;
+}
+
 static int readkey(void)
 {
     unsigned char c;
@@ -257,8 +264,10 @@ static int readkey(void)
         if (n == 1)
             return c;
         if (n < 0 && errno == EINTR) {
-            if (resized)
-                return 0x0c;            /* ^L: redraw after a resume */
+            if (resized) {
+                resized = 0;
+                return 0x0c;            /* ^L: measure and redraw (a resume or a resize) */
+            }
             continue;
         }
         return 'q';
@@ -880,6 +889,7 @@ int main(int argc, char **argv)
     signal(SIGQUIT, on_signal);
     signal(SIGTSTP, on_tstp);
     signal(SIGCONT, on_cont);
+    signal(SIGWINCH, on_winch);
     for (int i = 0; i < 26; i++)
         marks[i] = -1;
 

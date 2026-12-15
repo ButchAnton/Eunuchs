@@ -1,0 +1,65 @@
+.TH RESIZE 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+resize \- ask the terminal its size and set it
+.SH SYNOPSIS
+.B resize
+.RB [ \-u " | " \-c ]
+.RB [ \-s
+.IR "rows cols" ]
+.SH DESCRIPTION
+A serial line can't tell the kernel how big the window at the other end
+is.
+.B resize
+asks the terminal itself: it moves the cursor to the far bottom right
+corner, asks where it ended up
+.RB ( "ESC [ 6 n" ),
+and reads the answer.
+It sets the size the kernel keeps (as
+.B stty rows
+and
+.B cols
+do; see
+.BR tty (4)),
+which sends
+.B SIGWINCH
+if it changed, and prints shell commands that set
+.B COLUMNS
+and
+.BR LINES :
+.PP
+.EX
+COLUMNS=100;
+LINES=30;
+export COLUMNS LINES;
+.EE
+.PP
+so that
+.B eval $(resize)
+updates the shell too.
+.PP
+Usually there is no need: the kernel asks the terminal at boot
+.RB ( "ESC [ 18 t" ),
+takes the answers to that out of the input whenever they come, and the
+shell checks the size at every prompt.
+.B resize
+is for terminals that answer only the cursor position.
+.SH OPTIONS
+.TP
+.B \-u
+Print Bourne shell commands (the default, unless
+.B $SHELL
+is a csh).
+.TP
+.B \-c
+Print csh commands.
+.TP
+.BI \-s " rows cols"
+Ask the terminal to change its window to this size first
+.RB ( "ESC [ 8 ;" " rows" " ;" " cols" " t" ,
+which xterm and some others obey).
+.SH EXIT STATUS
+0 on success; 1 if the terminal doesn't answer within 2 seconds.
+.SH SEE ALSO
+.BR stty (1),
+.BR tput (1),
+.BR tty (4)

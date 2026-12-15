@@ -120,17 +120,83 @@ int tcgetattr(int fd, struct termios *t) { return ioctl(fd, TCGETS, t); }
 
 int tcsetattr(int fd, int when, const struct termios *t)
 {
+    if (when != TCSANOW && when != TCSADRAIN && when != TCSAFLUSH) {
+        errno = EINVAL;
+        return -1;
+    }
     return ioctl(fd, when == TCSAFLUSH ? TCSETSF : when == TCSADRAIN ? TCSETSW : TCSETS, t);
 }
 
+/* What POSIX's cfmakeraw (glibc's and the BSDs') does: no input or output
+   processing, no echo, no signals, 8-bit characters, a byte at a time. */
 void cfmakeraw(struct termios *t)
 {
-    t->c_iflag &= ~(ICRNL | IXON);
+    t->c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
     t->c_oflag &= ~OPOST;
     t->c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    t->c_cflag &= ~(CSIZE | PARENB);
+    t->c_cflag |= CS8;
     t->c_cc[VMIN] = 1;
     t->c_cc[VTIME] = 0;
 }
+
+/* Speeds live in c_cflag (CBAUD; the input speed in CIBAUD, 0 meaning the
+   same as the output's), as on Linux. */
+speed_t cfgetospeed(const struct termios *t) { return t->c_cflag & CBAUD; }
+
+speed_t cfgetispeed(const struct termios *t)
+{
+    speed_t in = (t->c_cflag & CIBAUD) >> 16;
+    return in ? in : cfgetospeed(t);
+}
+
+static int valid_speed(speed_t s)
+{
+    return (s & ~CBAUD) == 0 && (!(s & CBAUDEX) || (s & 017) != 0);
+}
+
+int cfsetospeed(struct termios *t, speed_t s)
+{
+    if (!valid_speed(s)) {
+        errno = EINVAL;
+        return -1;
+    }
+    t->c_cflag = (t->c_cflag & ~CBAUD) | s;
+    return 0;
+}
+
+int cfsetispeed(struct termios *t, speed_t s)
+{
+    if (s && !valid_speed(s)) {
+        errno = EINVAL;
+        return -1;
+    }
+    t->c_cflag = (t->c_cflag & ~CIBAUD) | (s << 16);
+    return 0;
+}
+
+int cfsetspeed(struct termios *t, speed_t s)
+{
+    if (cfsetospeed(t, s) < 0)
+        return -1;
+    t->c_cflag &= ~CIBAUD;              /* input speed: the same */
+    return 0;
+}
+
+int tcflush(int fd, int queue) { return ioctl(fd, TCFLSH, (long)queue); }
+int tcdrain(int fd) { return ioctl(fd, TCSBRK, 1L); }
+int tcflow(int fd, int action) { return ioctl(fd, TCXONC, (long)action); }
+int tcsendbreak(int fd, int duration) { (void)duration; return ioctl(fd, TCSBRK, 0L); }
+
+pid_t tcgetsid(int fd)
+{
+    int sid;
+    return ioctl(fd, TIOCGSID, &sid) < 0 ? -1 : sid;
+}
+
+/* POSIX.1-2024 */
+int tcgetwinsize(int fd, struct winsize *ws) { return ioctl(fd, TIOCGWINSZ, ws); }
+int tcsetwinsize(int fd, const struct winsize *ws) { return ioctl(fd, TIOCSWINSZ, ws); }
 
 pid_t tcgetpgrp(int fd)
 {
@@ -147,7 +213,11 @@ int tcsetpgrp(int fd, pid_t pgrp)
 int isatty(int fd)
 {
     struct termios t;
-    return tcgetattr(fd, &t) == 0;
+    if (tcgetattr(fd, &t) == 0)
+        return 1;
+    if (errno != EBADF)
+        errno = ENOTTY;
+    return 0;
 }
 
 /* ---- credentials and modes ---- */

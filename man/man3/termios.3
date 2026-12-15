@@ -1,6 +1,6 @@
-.TH TERMIOS 3 2026-12-14 "Eunuchs 0.1"
+.TH TERMIOS 3 2026-12-15 "Eunuchs 0.1"
 .SH NAME
-termios, tcgetattr, tcsetattr, cfmakeraw, tcgetpgrp, tcsetpgrp \- terminal settings and the foreground process group
+termios, tcgetattr, tcsetattr, cfmakeraw, cfgetispeed, cfgetospeed, cfsetispeed, cfsetospeed, cfsetspeed, tcdrain, tcflush, tcflow, tcsendbreak, tcgetpgrp, tcsetpgrp, tcgetsid, tcgetwinsize, tcsetwinsize \- terminal settings, the foreground process group and the window size
 .SH SYNOPSIS
 .nf
 .B #include <termios.h>
@@ -8,77 +8,66 @@ termios, tcgetattr, tcsetattr, cfmakeraw, tcgetpgrp, tcsetpgrp \- terminal setti
 .BI "int tcgetattr(int " fd ", struct termios *" t );
 .BI "int tcsetattr(int " fd ", int " when ", const struct termios *" t );
 .BI "void cfmakeraw(struct termios *" t );
+.PP
+.BI "speed_t cfgetispeed(const struct termios *" t );
+.BI "speed_t cfgetospeed(const struct termios *" t );
+.BI "int cfsetispeed(struct termios *" t ", speed_t " speed );
+.BI "int cfsetospeed(struct termios *" t ", speed_t " speed );
+.BI "int cfsetspeed(struct termios *" t ", speed_t " speed );
+.PP
+.BI "int tcdrain(int " fd );
+.BI "int tcflush(int " fd ", int " queue );
+.BI "int tcflow(int " fd ", int " action );
+.BI "int tcsendbreak(int " fd ", int " duration );
+.PP
 .BI "pid_t tcgetpgrp(int " fd );
 .BI "int tcsetpgrp(int " fd ", pid_t " pgrp );
+.BI "pid_t tcgetsid(int " fd );
+.BI "int tcgetwinsize(int " fd ", struct winsize *" ws );
+.BI "int tcsetwinsize(int " fd ", const struct winsize *" ws );
 .fi
 .SH DESCRIPTION
 A terminal's settings are kept in a
 .I struct termios
-(Linux's layout):
+in Linux's layout, with Linux's flag values,
+.I c_cc
+indexes and ioctl numbers:
 .PP
 .EX
 struct termios {
     tcflag_t c_iflag;   /* input modes */
     tcflag_t c_oflag;   /* output modes */
-    tcflag_t c_cflag;   /* control modes */
+    tcflag_t c_cflag;   /* control modes, the speed */
     tcflag_t c_lflag;   /* local modes */
     cc_t c_line;
-    cc_t c_cc[NCCS];    /* special characters */
+    cc_t c_cc[NCCS];    /* the control characters; 0 disables one */
 };
 .EE
 .PP
-The flags that
 .I <termios.h>
-defines (what they do on the console is described in
-.BR tty (4))
-are
-.BR ICRNL ,
-.B IGNCR
-and
-.B IXON
-in
-.IR c_iflag ;
-.B OPOST
-and
-.B ONLCR
-in
-.IR c_oflag ;
-.B CS8
-and
-.B CREAD
-in
-.IR c_cflag ;
-.BR ISIG ,
-.BR ICANON ,
-.BR ECHO ,
-.BR ECHOE ,
-.BR ECHOK ,
-.BR ECHONL ,
-.BR NOFLSH ,
-.B ECHOCTL
-and
-.B IEXTEN
-in
-.IR c_lflag ;
-and the
+defines all of Linux's flags (what each does on the console is in
+.BR tty (4)),
+the
 .I c_cc
 indexes
-.BR VINTR ,
-.BR VQUIT ,
-.BR VERASE ,
-.BR VKILL ,
-.BR VEOF ,
-.BR VTIME ,
-.BR VMIN ,
-.B VSUSP
-and
-.BR VWERASE .
+.B VINTR
+to
+.BR VEOL2 ,
+the speeds
+.B B0
+to
+.BR B4000000 ,
+and the ioctls
+.BR TCGETS ,
+.BR TIOCGWINSZ
+and the rest, also through
+.IR <sys/ioctl.h> .
 .PP
 .B tcgetattr
 reads the settings of the terminal on
 .I fd
 into
-.IR *t
+.I *t
 (the
 .B TCGETS
 .BR ioctl (2)).
@@ -101,16 +90,26 @@ or
 .B cfmakeraw
 changes
 .I *t
-for raw input: it clears
+for raw input and output, as Linux does: it clears
+.BR IGNBRK ,
+.BR BRKINT ,
+.BR PARMRK ,
+.BR ISTRIP ,
+.BR INLCR ,
+.BR IGNCR ,
 .BR ICRNL ,
 .BR IXON ,
 .BR OPOST ,
 .BR ECHO ,
 .BR ECHONL ,
 .BR ICANON ,
-.B ISIG
-and
+.BR ISIG ,
 .BR IEXTEN ,
+.B CSIZE
+and
+.BR PARENB ,
+sets
+.BR CS8 ,
 and sets
 .B VMIN
 to 1 and
@@ -122,6 +121,32 @@ rather than a signal.
 Pass the result to
 .BR tcsetattr .
 .PP
+The speed functions get and set the
+.B B
+constants in
+.IR c_cflag ;
+an input speed of 0 means the same as the output speed.
+.B cfsetspeed
+sets both.
+.PP
+.B tcdrain
+waits for output to be written,
+.B tcflush
+throws away input not read
+.RB ( TCIFLUSH ,
+.BR TCOFLUSH ,
+.BR TCIOFLUSH ),
+.B tcflow
+stops or starts output
+.RB ( TCOOFF ,
+.BR TCOON )
+or sends the stop or start character
+.RB ( TCIOFF ,
+.BR TCION ),
+and
+.B tcsendbreak
+sends a break.
+.PP
 .B tcgetpgrp
 returns the terminal's foreground process group, and
 .B tcsetpgrp
@@ -132,14 +157,20 @@ the foreground group (the
 and
 .B TIOCSPGRP
 ioctls), as a shell does for job control.
-.SH RETURN VALUE
-.BR tcgetattr ,
-.B tcsetattr
+.B tcgetsid
+returns the terminal's session.
+.PP
+.B tcgetwinsize
 and
-.B tcsetpgrp
-return 0, and
-.B tcgetpgrp
-the process group; all return \-1 with
+.B tcsetwinsize
+get and set the window size
+.RB ( TIOCGWINSZ ,
+.BR TIOCSWINSZ );
+setting a new one sends
+.B SIGWINCH
+to the foreground process group.
+.SH RETURN VALUE
+0, or the speed, process group or session; \-1 with
 .I errno
 set on failure.
 .SH ERRORS
@@ -151,6 +182,13 @@ is not a terminal.
 .B EBADF
 .I fd
 is not an open descriptor.
+.TP
+.B EINVAL
+A bad
+.IR when ,
+.IR queue ,
+.I action
+or speed.
 .PP
 Also those of
 .BR ioctl (2)
@@ -168,33 +206,13 @@ char c;
 read(0, &c, 1);
 tcsetattr(0, TCSAFLUSH, &old);
 .EE
-.SH NOTES
-The window size is not part of the settings: get it with the
-.B TIOCGWINSZ
-.BR ioctl (2)
-.RI ( "struct winsize" ).
-.I <termios.h>
-also declares
-.BR ioctl (2)
-and
-.BR isatty (3).
 .SH SEE ALSO
+.BR stty (1),
 .BR tty (4),
 .BR console (4),
 .BR ioctl (2),
 .BR isatty (3),
+.BR terminfo (3),
 .BR curses (3)
 .SH BUGS
-There are no speed functions
-.RB ( cfgetispeed ,
-.BR cfsetospeed ,
-.BR cfsetspeed ),
-no
-.BR tcdrain ,
-.BR tcflush ,
-.B tcflow
-or
-.BR tcsendbreak ,
-and no speed constants
-.RB ( B9600 ...):
-the console has no speed to set.
+Speeds, breaks and draining do nothing on the console's virtual UART.

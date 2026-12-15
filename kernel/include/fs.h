@@ -238,6 +238,8 @@ struct tty;
 extern const struct chr_ops tty_ops;
 void tty_init(void);
 void tty_input(char c);
+void tty_input_end(void);           /* after a burst of input from the UART */
+void tty_query_size(void);          /* ask the terminal for its size (boot) */
 struct tty *tty_console(void);
 int tty_fg_pgrp(struct tty *tty);
 void tty_set_ctty(struct proc *p);

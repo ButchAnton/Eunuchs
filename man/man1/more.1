@@ -261,6 +261,12 @@ ends it.
 .TP
 .BR LINES ", " COLUMNS
 The size of the screen, instead of the terminal's.
+.PP
+Otherwise the size is the terminal's window size; when the window is
+resized
+.RB ( SIGWINCH ),
+the screen is laid out again from the same top line, as with
+.BR r .
 .SH EXIT STATUS
 0 on success; 1 if no file could be opened; 2 for a bad option, or when
 there is no file and standard input is a terminal.

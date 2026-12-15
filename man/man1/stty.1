@@ -1,0 +1,270 @@
+.TH STTY 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+stty \- show or change the terminal's settings and size
+.SH SYNOPSIS
+.B stty
+.RB [ \-F
+.IR device ]
+.RB [ \-a " | " \-g ]
+.br
+.B stty
+.RB [ \-F
+.IR device ]
+.I setting
+\&...
+.SH DESCRIPTION
+With no settings,
+.B stty
+shows the settings of the terminal on standard input (or
+.IR device )
+that differ from
+.BR "stty sane" :
+the speed, the control characters and the flags.
+With settings, it changes them, in order, and applies them all at once
+(after output has drained).
+The terminal's size, which programs read with
+.B TIOCGWINSZ
+(see
+.BR tty (4)),
+is shown and set here too.
+.PP
+The shell keeps what
+.B stty
+sets: it puts its own settings back only after a job that stopped or
+was killed by a signal.
+.SH OPTIONS
+.TP
+.B \-a
+Show every setting, the size included, in Linux's format.
+.TP
+.B \-g
+Show the settings as one line that
+.B stty
+accepts back as a setting, to save and restore them:
+.IP
+.EX
+old=$(stty \-g); stty raw \-echo; ...; stty "$old"
+.EE
+.TP
+.BI \-F " device"
+.RB ( \-f
+too) The terminal to use instead of standard input.
+.SH SETTINGS
+.SS The size
+.TP
+.B size
+Print the number of rows and columns, as
+.IR "rows cols" .
+.TP
+.BI rows " n"
+.TQ
+.BI cols " n"
+.TQ
+.BI columns " n"
+Set the size the kernel keeps (without telling the terminal itself, which
+.BR resize (1)
+can). If it changes, the foreground process group gets
+.BR SIGWINCH .
+.SS The speed
+.TP
+.B speed
+Print the output speed.
+.TP
+.I n
+.TQ
+.BI ispeed " n"
+.TQ
+.BI ospeed " n"
+Set both speeds, or one, in baud (50 to 4000000, the standard rates).
+The console's UART is virtual, so the speed changes nothing.
+.SS Control characters
+.TP
+.IR name " " char
+Set the control character
+.I name
+to
+.IR char ,
+written as itself,
+.BI ^ c
+(control-c),
+.B ^?
+(DEL), a number, or
+.B undef
+or
+.B ^\-
+to disable it.
+The names are
+.BR intr ,
+.BR quit ,
+.BR erase ,
+.BR kill ,
+.BR eof ,
+.BR eol ,
+.BR eol2 ,
+.BR swtch ,
+.BR start ,
+.BR stop ,
+.BR susp ,
+.BR rprnt ,
+.BR werase ,
+.B lnext
+and
+.BR discard .
+.TP
+.BI min " n"
+.TQ
+.BI time " n"
+For reads without
+.BR icanon :
+return when
+.I n
+characters have come, or after
+.I n
+tenths of a second (see
+.BR tty (4)).
+.SS Flags
+A flag's name sets it and
+.BI \- name
+clears it.
+.TP
+Control
+.BR parenb ,
+.BR parodd ,
+.BR cmspar ,
+.BR cs5 " to " cs8 ,
+.BR hupcl " (" hup ),
+.BR cstopb ,
+.BR cread ,
+.BR clocal ,
+.B crtscts
+(kept, but they change nothing on a virtual line).
+.TP
+Input
+.BR ignbrk ,
+.BR brkint ,
+.BR ignpar ,
+.BR parmrk ,
+.BR inpck ,
+.BR istrip ,
+.BR inlcr ,
+.BR igncr ,
+.BR icrnl ,
+.BR ixon ,
+.BR ixoff " (" tandem ),
+.BR iuclc ,
+.BR ixany ,
+.BR imaxbel ,
+.BR iutf8 .
+.TP
+Output
+.BR opost ,
+.BR olcuc ,
+.BR ocrnl ,
+.BR onlcr ,
+.BR onocr ,
+.BR onlret ,
+.BR ofill ,
+.BR ofdel ,
+and the delays
+.BR nl0 ,
+.BR nl1 ,
+.BR cr0 " to " cr3 ,
+.BR tab0 " to " tab3
+.RB ( tab3
+expands tabs),
+.BR bs0 ,
+.BR bs1 ,
+.BR vt0 ,
+.BR vt1 ,
+.BR ff0 ,
+.BR ff1 .
+.TP
+Local
+.BR isig ,
+.BR icanon ,
+.BR iexten ,
+.BR echo ,
+.BR echoe " (" crterase ),
+.BR echok ,
+.BR echonl ,
+.BR noflsh ,
+.BR xcase ,
+.BR tostop ,
+.BR echoprt " (" prterase ),
+.BR echoctl " (" ctlecho ),
+.BR echoke " (" crtkill ),
+.BR flusho ,
+.BR extproc .
+.SS Combinations
+.TP
+.B sane
+The settings the kernel starts with: a line editor with echo,
+.BR "^C ^\e ^? ^U ^D ^Q ^S ^Z ^R ^O ^W ^V" ,
+CR read as NL and NL written as CR NL.
+.TP
+.B raw
+Characters one at a time, unprocessed: no line editing, signals, flow
+control or output processing.
+.TP
+.BR \-raw ", " cooked
+Back to a line editor with signals and output processing.
+.TP
+.BR cbreak ", " \-cbreak
+Clear or set
+.BR icanon .
+.TP
+.BR nl ", " \-nl
+Leave CR and NL alone, or translate them as
+.B sane
+does.
+.TP
+.B ek
+Erase and kill back to
+.B ^?
+and
+.BR ^U .
+.TP
+.BR crt ", " dec
+.BR "echoe echoctl echoke" ;
+.B dec
+also sets
+.BR "intr ^C erase ^? kill ^U" .
+.TP
+.BR evenp ", " parity ", " oddp ", " \-parity
+Seven bits with parity, or eight without.
+.TP
+.BR pass8 ", " litout
+Eight bits, no stripping
+.RB ( litout
+also no output processing); with
+.B \-
+the opposite.
+.TP
+.BR tabs ", " \-tabs
+.B tab0
+or
+.BR tab3 .
+.TP
+.BR lcase ", " LCASE
+.BR "xcase iuclc olcuc" .
+.SH EXIT STATUS
+0 on success; 1 if a setting is wrong or the device is not a terminal.
+.SH EXAMPLES
+.EX
+stty size                   # 24 80
+stty rows 40 cols 120       # after resizing a window by hand
+stty \-echo; read pw; stty echo
+stty intr ^X                # interrupt with ^X instead of ^C
+stty \-icanon min 0 time 20 # reads wait 2 seconds at most
+.EE
+.SH SEE ALSO
+.BR resize (1),
+.BR tput (1),
+.BR reset (1),
+.BR tty (1),
+.BR termios (3),
+.BR tty (4)
+.SH BUGS
+.B line
+takes a number and ignores it.
+Settings are not checked by reading them back.

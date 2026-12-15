@@ -75,7 +75,7 @@ The system is a single-user teaching OS running in a VM, but it does have users 
   - `shutdown(SHUT_WR)` in SYN_SENT is ignored.
   - ECONNRESET is reported as EPIPE, and `SO_ERROR` doesn't clear.
 - **Network logging:** `net_log` levels don't match the kernel's log levels (TCP state changes need `log=net:trace`; level 5 can't print).
-- **Terminal:** `O_NONBLOCK`, `VTIME`, `VMIN > 1`, `OPOST`/`ONLCR` and SIGTTOU are not implemented. `TIOCSPGRP`/`TIOCSCTTY` are not validated.
+- **Terminal:** `TIOCSPGRP`/`TIOCSCTTY` are not validated, and there are no pseudo-terminals.
 - **Filesystem:**
   - Pipes ignore `O_NONBLOCK`.
   - `getdents64` truncates 59-byte names.
@@ -144,7 +144,7 @@ Ranked by value for effort. The first group is mostly small fixes for the bugs a
 
 | Rank | Improvement | Impact | Effort |
 |---:|---|:-:|:-:|
-| 17 | Shell: regular expressions for `[[ =~ ]]`, extended globbing and glob qualifiers, `SIGWINCH` from the console | M | M |
+| 17 | Shell: regular expressions for `[[ =~ ]]`, extended globbing and glob qualifiers | M | M |
 | 18 | TCP: NewReno fast recovery, delayed ACKs and Nagle, window scaling with configurable buffers | M | M |
 | 19 | User-space C library: malloc with checked poison, canaries and delayed reuse; flush before `fork`; POSIX leftmost-longest regex; `grep -E` on the libc regex | H | M |
 | 20 | Scheduler: per-CPU run queues, or at least last-CPU affinity; split `sched_lock`; ticket spinlocks | M | L |
@@ -253,15 +253,14 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Smaller items: `getdents64` names; harden `vfs_getcwd`; root-only `DBG_FSCRASH`; `eu-files` for pipes.
 
 ### [Devices and the terminal](subsystems/07-devices-and-tty.md#potential-improvements)
-- `VMIN`/`VTIME` and `O_NONBLOCK` (M/M).
 - Retry receive-buffer refills and export the driver counters (M/S).
 - virtqueue barrier, config generation, reset wait (M/S).
 - Per-request block completion (M/S).
 - Block flush at log commit (M/S).
-- SIGTTOU and ioctl validation (M/S).
+- TTY ioctl validation (M/S).
 - Interrupt-driven, buffered UART output (M/M).
 - Line-discipline ktests (M/S).
-- Smaller items: `OPOST` and SIGWINCH; `/dev/diskN` for every disk; `EVENT_IDX` and batched kicks; scatter-gather I/O; a driver registry; `_POSIX_VDISABLE`.
+- Smaller items: `/dev/diskN` for every disk; `EVENT_IDX` and batched kicks; scatter-gather I/O; a driver registry.
 
 ### [Networking](subsystems/08-networking.md#potential-improvements)
 - netd lost kick (H/S).
@@ -298,7 +297,7 @@ Condensed. Each document's last section has the detail, code locations and reaso
   - macros, `.` and `:normal` through the `:` and `/` prompts; ranges in `:w` and `:w !cmd` (M/S);
   - split windows, visual block mode, numbered and append registers, `fill-paragraph`, emacs keyboard macros (M/L);
   - safer saving: `fsync`, owner and umask, warn when the file changed on disk (M/S);
-  - smaller: `SIGWINCH`, marks that follow edits, wide-character widths, more syntax modes (e.g. Markdown, assembly) (L/M).
+  - smaller: marks that follow edits, wide-character widths, more syntax modes (e.g. Markdown, assembly) (L/M).
 - Smaller items: a `basename` (and `dirname`) command, which does not exist yet; eutils arguments; consistent `execvp` limits; safer signal handlers; unwind information for `__restore_rt`.
 
 ### [The shell](subsystems/12-shell.md#potential-improvements)
@@ -306,7 +305,6 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Extended globbing and glob qualifiers (M/M).
 - More completion: program arguments, hosts, pids (M/M).
 - vi mode and `bindkey` (M/M).
-- `SIGWINCH` from the console (L/S).
 - Smaller items: cache parsed functions; shared history between running shells; wide characters; time zones; process substitution.
 
 ### [The native toolchain](subsystems/13-toolchain.md#potential-improvements)

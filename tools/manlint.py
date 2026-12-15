@@ -173,14 +173,14 @@ def programs():
             names.add(f[:-2])
         elif os.path.isdir(os.path.join(ROOT, "user", "bin", f)):
             names.add(f)
-    for var in ("EUTILS_LINKS", "TEXTUTILS_LINKS", "FILEUTILS_LINKS", "SYSUTILS_LINKS"):
+    for var in ("EUTILS_LINKS", "TEXTUTILS_LINKS", "FILEUTILS_LINKS", "SYSUTILS_LINKS", "TERMUTILS_LINKS"):
         m = re.search(r"^%s\s*=\s*((?:.*\\\n)*.*)$" % var, mk, re.M)
         if m:
             names.update(m.group(1).replace("\\\n", " ").split())
     for m in re.finditer(r"/bin/([\w\[.+-]+)=@/bin/", mk):
         names.add(m.group(1))
     names.add("tcc")
-    for multi in ("eutils", "textutils", "fileutils", "sysutils"):
+    for multi in ("eutils", "textutils", "fileutils", "sysutils", "termutils"):
         names.discard(multi)           # run only through their links
     return sorted(names - NOT_PROGRAMS)
 

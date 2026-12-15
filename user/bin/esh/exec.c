@@ -233,6 +233,7 @@ void signals_init_interactive(void)
     signal(SIGTERM, SIG_IGN);
     catch(SIGINT);
     catch(SIGCHLD);
+    catch(SIGWINCH);                /* the line editor redraws at the new size */
 }
 
 void child_reset_signals(void)

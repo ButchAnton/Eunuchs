@@ -1,19 +1,48 @@
 /*
  * TTY: the line discipline for the console, plus job control.
  *
- * Input (from the UART interrupt): ICRNL; ISIG characters (^C SIGINT,
- * ^\ SIGQUIT, ^Z SIGTSTP) signal the foreground process group; in canonical
- * mode a line is edited (erase, ^U kill, ^W word erase) and becomes readable
- * at newline, ^D ends it (^D on an empty line reads as EOF); ECHO echoes,
- * control characters as ^X. Raw mode delivers bytes as they come. With
- * O_NONBLOCK, a read with nothing to read fails with EAGAIN.
+ * Input (from the UART interrupt), in the order POSIX gives:
+ *   - ISTRIP; IGNCR, ICRNL and INLCR translate or drop CR and NL.
+ *   - IXON: VSTOP (^S) stops output and VSTART (^Q) restarts it (IXANY: any
+ *     character restarts it); writers wait while it is stopped.
+ *   - ISIG: VINTR (^C) SIGINT, VQUIT (^\) SIGQUIT and VSUSP (^Z) SIGTSTP go to
+ *     the foreground process group, flushing the input unless NOFLSH.
+ *   - IEXTEN: VLNEXT (^V) takes the next character literally, VDISCARD (^O)
+ *     toggles FLUSHO (output thrown away), VREPRINT (^R) retypes the line.
+ *   - ICANON: a line is edited (VERASE, VKILL, VWERASE; a UTF-8 character as
+ *     one with IUTF8) and becomes readable at NL, VEOL or VEOL2; VEOF ends it
+ *     without a delimiter (on an empty line, a read of 0: end of file). A full
+ *     line rings the bell (IMAXBEL). Without ICANON, VMIN and VTIME decide when
+ *     a read returns (the four POSIX cases).
+ *   - ECHO echoes (ECHOCTL: control characters as ^X; ECHOE: erase on screen,
+ *     tabs and wide control characters included; ECHOKE or ECHOK for the kill
+ *     character; ECHONL: NL even without ECHO).
+ *
+ * Output (writes and echoes) with OPOST: ONLCR, OCRNL, ONOCR, ONLRET, OLCUC
+ * and TAB3 (tabs as spaces). The column is tracked for those and for erasing.
+ * TOSTOP stops a background writer with SIGTTOU; changing the modes from the
+ * background always does (unless SIGTTOU is ignored or blocked).
+ *
+ * The size: TIOCSWINSZ records it and sends SIGWINCH to the foreground group
+ * when it changes. A serial line has no other way to learn it, so the input
+ * is watched for a terminal's size report, `ESC [ 8 ; rows ; cols t` (xterm's
+ * answer to `ESC [ 18 t`, which tty_query_size() sends at boot, and what
+ * `make run`'s wrapper sends when the Mac's window is resized): it is taken
+ * out of the input and works like TIOCSWINSZ. To recognise it without
+ * delaying a lone ESC key, a partial report is held back only once it is
+ * past `ESC [ 8 ;`, which no key sends; shorter prefixes left at the end of
+ * a burst of input are passed on at once (tty_input_end).
  *
  * Job control: the tty belongs to a session (its controlling terminal) and
  * has a foreground process group. A read from a background group stops it
  * with SIGTTIN; tcsetpgrp changes the foreground.
  *
+ * Speed, character size, parity and the delays are kept and reported but
+ * change nothing: the line is QEMU's virtual UART.
+ *
  * Debugging: `tty` in the monitor and /proc/tty show the termios flags, the
- * foreground group and session, the line being edited and queued input.
+ * size, the foreground group and session, the line being edited and queued
+ * input.
  */
 #define LOG_SUBSYS SUBSYS_DRV
 #include <console.h>
@@ -23,14 +52,20 @@
 #include <kstring.h>
 #include <printk.h>
 #include <proc.h>
+#include <riscv.h>
+#include <sched.h>
 #include <spinlock.h>
 #include <trace.h>
 #include <uapi/errno.h>
 #include <uapi/net.h>
 #include <uapi/termios.h>
 
-#define LINE_MAX  255
-#define QUEUE     1024
+#define LINE_MAX  1023
+#define QUEUE     2048
+
+/* Queue entries: a character, or one of these. */
+#define Q_EOF   0x100           /* end of a line committed with VEOF (no character) */
+#define Q_DELIM 0x200           /* with a character: VEOL or VEOL2, which ends a line */
 
 struct tty {
     spinlock_t lock;
@@ -38,44 +73,57 @@ struct tty {
     char line[LINE_MAX + 1];
     int line_len;
     /*
-     * Readable input. Each entry is a character, or Q_EOF: the end of a
-     * line committed with ^D (no character; an empty one reads as EOF).
-     * `delims` counts the entries that end a canonical read ('\n' and
-     * Q_EOF) and is kept exact by every push and pop in either mode, so
-     * switching between raw and canonical mode (a line editor does it for
-     * every command) never leaves stale line counts behind.
+     * Readable input. `delims` counts the entries that end a canonical read
+     * ('\n', Q_EOF and Q_DELIM characters) and is kept exact by every push
+     * and pop in either mode, so switching between raw and canonical mode (a
+     * line editor does it for every command) never leaves stale counts.
      */
     u16 q[QUEUE];
     u32 qhead, qtail;
     int delims;
-    struct waitqueue rwait;
+    struct waitqueue rwait;     /* readers */
+    struct waitqueue owait;     /* writers waiting for ^Q */
     int sid, pgrp;
     struct winsize ws;
-    u64 in, out, dropped, sigs;
+    bool stopped;               /* output stopped by VSTOP */
+    bool lnext;                 /* the next character is literal */
+    int column;                 /* where output has left the cursor */
+    int canon_column;           /* the column where the line being edited starts */
+    char rep[16];               /* a size report being recognised */
+    int rep_len;
+    u64 in, out, dropped, sigs, resizes;
 };
 
 static struct tty console_tty = {
     .lock = SPINLOCK_INIT("tty"),
     .rwait = WAITQUEUE_INIT(console_tty.rwait, "tty-read"),
+    .owait = WAITQUEUE_INIT(console_tty.owait, "tty-stopped"),
     .ws = { 24, 80, 0, 0 },
 };
 
+/* The modes `stty sane` restores (and the console starts with). */
 static void tty_defaults(struct tty *tty)
 {
     struct termios *t = &tty->t;
     memset(t, 0, sizeof(*t));
-    t->c_iflag = ICRNL | IXON;
+    t->c_iflag = BRKINT | ICRNL | IXON | IMAXBEL | IUTF8;
     t->c_oflag = OPOST | ONLCR;
-    t->c_cflag = CS8 | CREAD;
-    t->c_lflag = ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHOCTL | IEXTEN;
+    t->c_cflag = B115200 | CS8 | CREAD | HUPCL | CLOCAL;
+    t->c_lflag = ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE | IEXTEN;
     t->c_cc[VINTR] = 3;         /* ^C */
     t->c_cc[VQUIT] = 0x1c;      /* ^\ */
     t->c_cc[VERASE] = 0x7f;     /* DEL */
     t->c_cc[VKILL] = 0x15;      /* ^U */
     t->c_cc[VEOF] = 4;          /* ^D */
+    t->c_cc[VTIME] = 0;
     t->c_cc[VMIN] = 1;
+    t->c_cc[VSTART] = 0x11;     /* ^Q */
+    t->c_cc[VSTOP] = 0x13;      /* ^S */
     t->c_cc[VSUSP] = 0x1a;      /* ^Z */
+    t->c_cc[VREPRINT] = 0x12;   /* ^R */
+    t->c_cc[VDISCARD] = 0x0f;   /* ^O */
     t->c_cc[VWERASE] = 0x17;    /* ^W */
+    t->c_cc[VLNEXT] = 0x16;     /* ^V */
 }
 
 void tty_init(void)
@@ -86,40 +134,185 @@ void tty_init(void)
 struct tty *tty_console(void) { return &console_tty; }
 int tty_fg_pgrp(struct tty *tty) { return tty ? tty->pgrp : -1; }
 
-static void out_raw(struct tty *tty, const char *s, size_t n)
+/* Is C the (enabled) control character I? */
+static bool is_cc(struct tty *tty, int i, char c)
 {
-    (void)tty;
-    console_write_locked(s, n);
+    cc_t v = tty->t.c_cc[i];
+    return v != _POSIX_VDISABLE && (cc_t)c == v;
 }
 
+/* ---- output processing ---- */
+
+/* Append C, processed as c_oflag says, to OUT (room for 8 + a tab's spaces). */
+static int opost(struct tty *tty, char c, char *out)
+{
+    tcflag_t o = tty->t.c_oflag;
+    int n = 0;
+    if (!(o & OPOST)) {
+        out[n++] = c;
+    } else if (c == '\n') {
+        if (o & ONLCR) {
+            out[n++] = '\r';
+            tty->column = 0;
+        } else if (o & ONLRET) {
+            tty->column = 0;
+        }
+        out[n++] = '\n';
+        return n;
+    } else if (c == '\r') {
+        if ((o & ONOCR) && tty->column == 0)
+            return 0;
+        if (o & OCRNL) {
+            out[n++] = '\n';
+            if (o & ONLRET)
+                tty->column = 0;
+            return n;
+        }
+        out[n++] = '\r';
+        tty->column = 0;
+        return n;
+    } else if (c == '\t') {
+        int to = (tty->column / 8 + 1) * 8;
+        if ((o & TABDLY) == TAB3) {
+            while (tty->column < to) {
+                out[n++] = ' ';
+                tty->column++;
+            }
+        } else {
+            out[n++] = '\t';
+            tty->column = to;
+        }
+        return n;
+    } else {
+        out[n++] = (o & OLCUC) && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+    }
+    /* the column, for what was not handled above */
+    unsigned char u = (unsigned char)c;
+    if (u == '\b') {
+        if (tty->column > 0)
+            tty->column--;
+    } else if (u == '\r') {
+        tty->column = 0;
+    } else if (u >= 0x20 && u != 0x7f && (u & 0xc0) != 0x80) {
+        tty->column++;
+    }
+    return n;
+}
+
+/* Echo bytes: processed for output and sent (FLUSHO throws them away). */
+static void echo_out(struct tty *tty, const char *s, int len)
+{
+    if (tty->t.c_lflag & FLUSHO)
+        return;
+    char buf[128];
+    int n = 0;
+    for (int i = 0; i < len; i++) {
+        if (n > (int)sizeof(buf) - 16) {
+            console_write_raw_locked(buf, n);
+            n = 0;
+        }
+        n += opost(tty, s[i], buf + n);
+    }
+    if (n)
+        console_write_raw_locked(buf, n);
+}
+
+static void echo_str(struct tty *tty, const char *s) { echo_out(tty, s, (int)strlen(s)); }
+
+/* Echo one input character as ECHO and ECHOCTL say. */
 static void echo_char(struct tty *tty, char c)
 {
-    if (!(tty->t.c_lflag & ECHO)) {
-        if (c == '\n' && (tty->t.c_lflag & ECHONL))
-            out_raw(tty, "\n", 1);
+    tcflag_t l = tty->t.c_lflag;
+    if (!(l & ECHO)) {
+        if (c == '\n' && (l & ECHONL))
+            echo_out(tty, "\n", 1);
         return;
     }
-    if ((tty->t.c_lflag & ECHOCTL) && (unsigned char)c < 0x20 && c != '\n' && c != '\t') {
-        char s[2] = { '^', (char)(c + '@') };
-        out_raw(tty, s, 2);
+    unsigned char u = (unsigned char)c;
+    if ((l & ECHOCTL) && (u < 0x20 || u == 0x7f) && c != '\n' && c != '\t') {
+        char s[2] = { '^', (char)(u == 0x7f ? '?' : u + '@') };
+        echo_out(tty, s, 2);
     } else {
-        out_raw(tty, &c, 1);
+        echo_out(tty, &c, 1);
     }
 }
 
-static void erase_chars(struct tty *tty, int n)
+/* ---- the line being edited ---- */
+
+/* The width C took when echoed, starting at column COL. */
+static int echo_width(struct tty *tty, unsigned char c, int col)
 {
-    while (n-- > 0 && tty->line_len > 0) {
-        char c = tty->line[--tty->line_len];
-        if (!(tty->t.c_lflag & ECHO) || !(tty->t.c_lflag & ECHOE))
-            continue;
-        int width = (tty->t.c_lflag & ECHOCTL) && (unsigned char)c < 0x20 ? 2 : 1;
-        while (width--)
-            out_raw(tty, "\b \b", 3);
+    if (c == '\t')
+        return (col / 8 + 1) * 8 - col;
+    if (c < 0x20 || c == 0x7f)
+        return (tty->t.c_lflag & ECHOCTL) ? 2 : 0;
+    return (c & 0xc0) == 0x80 ? 0 : 1;
+}
+
+/* Take the last character (all its UTF-8 bytes with IUTF8) off the line,
+   erasing it on the screen with ECHO and ECHOE. */
+static void erase_one(struct tty *tty)
+{
+    if (!tty->line_len)
+        return;
+    int end = tty->line_len, start = end - 1;
+    if (tty->t.c_iflag & IUTF8)
+        while (start > 0 && ((unsigned char)tty->line[start] & 0xc0) == 0x80)
+            start--;
+    tcflag_t l = tty->t.c_lflag;
+    if ((l & ECHO) && (l & ECHOE)) {
+        /* replay the line from its first column to find the character's width */
+        int col = tty->canon_column;
+        for (int i = 0; i < start; i++)
+            col += echo_width(tty, (unsigned char)tty->line[i], col);
+        int w = 0;
+        for (int i = start; i < end; i++)
+            w += echo_width(tty, (unsigned char)tty->line[i], col + w);
+        bool tab = tty->line[start] == '\t';
+        while (w-- > 0)
+            echo_str(tty, tab ? "\b" : "\b \b");
+    } else if (l & ECHO) {
+        echo_char(tty, tty->t.c_cc[VERASE]);
+    }
+    tty->line_len = start;
+}
+
+static void kill_line(struct tty *tty)
+{
+    tcflag_t l = tty->t.c_lflag;
+    if ((l & ECHO) && (l & ECHOE) && (l & ECHOKE)) {
+        while (tty->line_len)
+            erase_one(tty);
+        return;
+    }
+    tty->line_len = 0;
+    if (l & ECHO) {
+        echo_char(tty, tty->t.c_cc[VKILL]);
+        if (l & ECHOK)
+            echo_out(tty, "\n", 1);
     }
 }
 
-#define Q_EOF 0x100
+static void word_erase(struct tty *tty)
+{
+    while (tty->line_len && (tty->line[tty->line_len - 1] == ' ' || tty->line[tty->line_len - 1] == '\t'))
+        erase_one(tty);
+    while (tty->line_len && tty->line[tty->line_len - 1] != ' ' && tty->line[tty->line_len - 1] != '\t')
+        erase_one(tty);
+}
+
+static void reprint(struct tty *tty)
+{
+    if (!(tty->t.c_lflag & ECHO))
+        return;
+    echo_char(tty, tty->t.c_cc[VREPRINT]);
+    echo_out(tty, "\n", 1);
+    tty->canon_column = tty->column;
+    for (int i = 0; i < tty->line_len; i++)
+        echo_char(tty, tty->line[i]);
+}
+
+/* ---- the input queue ---- */
 
 static u32 q_room(struct tty *tty)
 {
@@ -128,7 +321,7 @@ static u32 q_room(struct tty *tty)
 
 static bool is_delim(u16 e)
 {
-    return e == '\n' || e == Q_EOF;
+    return e == '\n' || e == Q_EOF || (e & Q_DELIM);
 }
 
 static void q_push(struct tty *tty, u16 e)
@@ -153,10 +346,11 @@ static void flush_input(struct tty *tty)
     tty->line_len = 0;
     tty->qhead = tty->qtail;
     tty->delims = 0;
+    tty->lnext = false;
 }
 
 /* A finished line: all of it (with its delimiter) or, if it can't fit, none. */
-static void commit_line(struct tty *tty, bool newline)
+static void commit_line(struct tty *tty, u16 delim)
 {
     if (q_room(tty) < (u32)tty->line_len + 1) {
         tty->dropped += (u64)tty->line_len + 1;
@@ -165,75 +359,306 @@ static void commit_line(struct tty *tty, bool newline)
     }
     for (int i = 0; i < tty->line_len; i++)
         q_push(tty, (u8)tty->line[i]);
-    q_push(tty, newline ? '\n' : Q_EOF);
+    q_push(tty, delim);
     tty->line_len = 0;
+}
+
+/* Add C to the line being edited (the bell if it is full). */
+static void line_add(struct tty *tty, char c)
+{
+    if (tty->line_len >= LINE_MAX) {
+        tty->dropped++;
+        if (tty->t.c_iflag & IMAXBEL)
+            echo_out(tty, "\a", 1);
+        return;
+    }
+    if (!tty->line_len)
+        tty->canon_column = tty->column;
+    tty->line[tty->line_len++] = c;
+    echo_char(tty, c);
+}
+
+/* ---- the size ---- */
+
+/* Set the size (from TIOCSWINSZ or a report); SIGWINCH if it changed. Returns
+   the process group to signal, or 0. Called with the lock held. */
+static int set_size(struct tty *tty, const struct winsize *ws)
+{
+    if (!ws->ws_row || !ws->ws_col)
+        return 0;
+    bool changed = ws->ws_row != tty->ws.ws_row || ws->ws_col != tty->ws.ws_col ||
+                   ws->ws_xpixel != tty->ws.ws_xpixel || ws->ws_ypixel != tty->ws.ws_ypixel;
+    tty->ws = *ws;
+    if (!changed)
+        return 0;
+    tty->resizes++;
+    return tty->pgrp;
+}
+
+/* A complete report "ESC [ 8 ; ROWS ; COLS t" in rep[]? Apply it. */
+static int apply_report(struct tty *tty)
+{
+    unsigned v[2] = { 0, 0 };
+    int k = 0;
+    for (int i = 4; i < tty->rep_len - 1; i++) {
+        if (tty->rep[i] == ';')
+            k++;
+        else
+            v[k] = v[k] * 10 + (unsigned)(tty->rep[i] - '0');
+    }
+    struct winsize ws = { (u16)v[0], (u16)v[1], tty->ws.ws_xpixel, tty->ws.ws_ypixel };
+    tty->rep_len = 0;
+    return set_size(tty, &ws);
+}
+
+/*
+ * Does C continue a size report? 1: yes (keep it), 2: the report is complete,
+ * 0: no (what was kept is ordinary input after all).
+ */
+static int report_step(struct tty *tty, char c)
+{
+    int n = tty->rep_len;
+    static const char head[] = "\033[8;";
+    if (n < 4) {
+        if (c != head[n])
+            return 0;
+    } else {
+        int semis = 0, digits = 0;      /* digits since the last ';' */
+        for (int i = 4; i < n; i++) {
+            if (tty->rep[i] == ';') {
+                semis++;
+                digits = 0;
+            } else {
+                digits++;
+            }
+        }
+        if (c >= '0' && c <= '9') {
+            if (digits >= 4)
+                return 0;
+        } else if (c == ';') {
+            if (semis || !digits)
+                return 0;
+        } else if (c == 't') {
+            if (semis != 1 || !digits)
+                return 0;
+        } else {
+            return 0;
+        }
+    }
+    tty->rep[tty->rep_len++] = c;
+    return c == 't' ? 2 : 1;
+}
+
+/* ---- input ---- */
+
+/* Background process group touching the terminal? Stop it with SIG (SIGTTIN
+   for reads, SIGTTOU for writes and mode changes) unless it ignores or
+   blocks the signal (then reads fail with EIO and the rest go ahead). */
+static long job_control(struct tty *tty, int sig)
+{
+    struct proc *p = current_proc();
+    if (!p || p->ctty != tty || !tty->pgrp || p->pgid == tty->pgrp)
+        return 0;
+    if (p->sigactions[sig].handler == (uintptr_t)SIG_IGN || (p->sig_blocked & SIGBIT(sig)))
+        return sig == SIGTTIN ? -EIO : 0;
+    signal_send_pgrp(p->pgid, sig, p->pid);
+    return -ERESTARTSYS;
+}
+
+/* One character after the size-report check; returns a signal to send. */
+static int process_char(struct tty *tty, char c)
+{
+    struct termios *t = &tty->t;
+
+    if (t->c_iflag & ISTRIP)
+        c &= 0x7f;
+
+    if (tty->lnext) {                   /* after VLNEXT: just the character */
+        tty->lnext = false;
+        if ((t->c_lflag & (ECHO | ECHOCTL)) == (ECHO | ECHOCTL) && (t->c_lflag & ICANON))
+            echo_str(tty, "\b");        /* over the ^ shown for VLNEXT */
+        if (t->c_lflag & ICANON)
+            line_add(tty, c);
+        else {
+            q_push(tty, (u8)c);
+            echo_char(tty, c);
+        }
+        return 0;
+    }
+
+    if (c == '\r') {
+        if (t->c_iflag & IGNCR)
+            return 0;
+        if (t->c_iflag & ICRNL)
+            c = '\n';
+    } else if (c == '\n' && (t->c_iflag & INLCR)) {
+        c = '\r';
+    }
+
+    if (t->c_iflag & IXON) {
+        if (is_cc(tty, VSTOP, c) && is_cc(tty, VSTART, c)) {
+            tty->stopped = !tty->stopped;
+            if (!tty->stopped)
+                wake_up(&tty->owait);
+            return 0;
+        }
+        if (is_cc(tty, VSTOP, c)) {
+            tty->stopped = true;
+            return 0;
+        }
+        if (is_cc(tty, VSTART, c)) {
+            tty->stopped = false;
+            wake_up(&tty->owait);
+            return 0;
+        }
+        if (tty->stopped && (t->c_iflag & IXANY)) {
+            tty->stopped = false;
+            wake_up(&tty->owait);
+        }
+    }
+
+    if (t->c_lflag & ISIG) {
+        int sig = is_cc(tty, VINTR, c) ? SIGINT : is_cc(tty, VQUIT, c) ? SIGQUIT
+                : is_cc(tty, VSUSP, c) ? SIGTSTP : 0;
+        if (sig) {
+            if (!(t->c_lflag & NOFLSH))
+                flush_input(tty);
+            if (tty->stopped) {         /* (a signal character restarts output) */
+                tty->stopped = false;
+                wake_up(&tty->owait);
+            }
+            echo_char(tty, c);
+            if (t->c_lflag & ECHO)
+                echo_out(tty, "\n", 1);
+            return sig;
+        }
+    }
+
+    if (t->c_lflag & IEXTEN) {
+        if (is_cc(tty, VLNEXT, c)) {
+            tty->lnext = true;
+            if ((t->c_lflag & (ECHO | ECHOCTL)) == (ECHO | ECHOCTL) && (t->c_lflag & ICANON))
+                echo_str(tty, "^");
+            return 0;
+        }
+        if (is_cc(tty, VDISCARD, c)) {
+            t->c_lflag ^= FLUSHO;
+            return 0;
+        }
+    }
+
+    if (t->c_lflag & ICANON) {
+        if (is_cc(tty, VERASE, c) || c == '\b') {
+            erase_one(tty);
+        } else if (is_cc(tty, VKILL, c)) {
+            kill_line(tty);
+        } else if ((t->c_lflag & IEXTEN) && is_cc(tty, VWERASE, c)) {
+            word_erase(tty);
+        } else if ((t->c_lflag & IEXTEN) && is_cc(tty, VREPRINT, c)) {
+            reprint(tty);
+        } else if (is_cc(tty, VEOF, c)) {
+            commit_line(tty, Q_EOF);
+        } else if (c == '\n') {
+            echo_char(tty, c);
+            commit_line(tty, '\n');
+        } else if (is_cc(tty, VEOL, c) || is_cc(tty, VEOL2, c)) {
+            echo_char(tty, c);
+            commit_line(tty, (u16)(Q_DELIM | (u8)c));
+        } else {
+            line_add(tty, c);
+        }
+    } else {
+        q_push(tty, (u8)c);
+        echo_char(tty, c);
+    }
+    return 0;
+}
+
+/* Send the signals input produced (outside the lock). */
+static void after_input(struct tty *tty, int sig, int sigpgrp, int winch)
+{
+    if (sig) {
+        tty->sigs++;
+        trace(tty_signal, sig, sigpgrp, 0);
+        if (sigpgrp)
+            signal_send_pgrp(sigpgrp, sig, 0);
+    }
+    if (winch)
+        signal_send_pgrp(winch, SIGWINCH, 0);
+    wake_up(&tty->rwait);
+}
+
+/* Run the kept characters rep[0..n) through as ordinary input. */
+static int release_report(struct tty *tty)
+{
+    char kept[sizeof(tty->rep)];
+    int n = tty->rep_len, sig = 0;
+    memcpy(kept, tty->rep, n);
+    tty->rep_len = 0;
+    for (int i = 0; i < n; i++) {
+        int s = process_char(tty, kept[i]);
+        if (s)
+            sig = s;
+    }
+    return sig;
 }
 
 /* One input character, from the UART interrupt. */
 void tty_input(char c)
 {
     struct tty *tty = &console_tty;
-    struct termios *t = &tty->t;
-    int sig = 0;
+    int sig = 0, winch = 0, sigpgrp = 0;
 
     unsigned long flags = spin_lock_irqsave(&tty->lock);
     tty->in++;
-    if (c == '\r' && (t->c_iflag & IGNCR))
-        goto out;
-    if (c == '\r' && (t->c_iflag & ICRNL))
-        c = '\n';
-
-    if (t->c_lflag & ISIG) {
-        if (c == t->c_cc[VINTR])
-            sig = SIGINT;
-        else if (c == t->c_cc[VQUIT])
-            sig = SIGQUIT;
-        else if (c == t->c_cc[VSUSP])
-            sig = SIGTSTP;
-        if (sig) {
-            if (!(t->c_lflag & NOFLSH))
-                flush_input(tty);
-            echo_char(tty, c);
-            if (t->c_lflag & ECHO)
-                out_raw(tty, "\n", 1);
+    if (!tty->lnext && (tty->rep_len || c == '\033')) {
+        int r = report_step(tty, c);
+        if (r == 2)
+            winch = apply_report(tty);
+        if (r)
             goto out;
-        }
+        sig = release_report(tty);   /* not a report after all */
+        if (c == '\033' && report_step(tty, c))
+            goto out;                   /* (an ESC starts the next one) */
     }
-
-    if (t->c_lflag & ICANON) {
-        if (c == t->c_cc[VERASE] || c == '\b') {
-            erase_chars(tty, 1);
-        } else if (c == t->c_cc[VKILL]) {
-            erase_chars(tty, tty->line_len);
-        } else if (c == t->c_cc[VWERASE]) {
-            while (tty->line_len && tty->line[tty->line_len - 1] == ' ')
-                erase_chars(tty, 1);
-            while (tty->line_len && tty->line[tty->line_len - 1] != ' ')
-                erase_chars(tty, 1);
-        } else if (c == t->c_cc[VEOF]) {
-            commit_line(tty, false);
-        } else if (c == '\n') {
-            echo_char(tty, c);
-            commit_line(tty, true);
-        } else if (tty->line_len < LINE_MAX) {
-            tty->line[tty->line_len++] = c;
-            echo_char(tty, c);
-        } else {
-            tty->dropped++;
-        }
-    } else {
-        q_push(tty, (u8)c);
-        echo_char(tty, c);
-    }
+    int s = process_char(tty, c);
+    if (s)
+        sig = s;
 out:
+    sigpgrp = tty->pgrp;
     spin_unlock_irqrestore(&tty->lock, flags);
-    if (sig) {
-        tty->sigs++;
-        trace(tty_signal, sig, tty->pgrp, 0);
-        if (tty->pgrp)
-            signal_send_pgrp(tty->pgrp, sig, 0);
-    }
-    wake_up(&tty->rwait);
+    after_input(tty, sig, sigpgrp, winch);
+}
+
+/* The end of a burst: a kept prefix short enough to be a key (ESC, ESC [,
+   ESC [ 8) goes on as input now, so the ESC key is never delayed. */
+void tty_input_end(void)
+{
+    struct tty *tty = &console_tty;
+    int sig = 0, sigpgrp = 0;
+    unsigned long flags = spin_lock_irqsave(&tty->lock);
+    if (tty->rep_len && tty->rep_len < 4)
+        sig = release_report(tty);
+    sigpgrp = tty->pgrp;
+    spin_unlock_irqrestore(&tty->lock, flags);
+    if (sig || tty->qhead != tty->qtail)
+        after_input(tty, sig, sigpgrp, 0);
+}
+
+/* Ask the terminal for its size; its answer arrives as a report (above). */
+void tty_query_size(void)
+{
+    const char *term = cmdline_get("term");
+    if (term && !strcmp(term, "dumb"))
+        return;
+    console_write_raw_locked("\033[18t", 5);
+}
+
+/* ---- reading ---- */
+
+static u32 queued(struct tty *tty)
+{
+    return tty->qhead - tty->qtail;
 }
 
 static bool readable(struct tty *tty)
@@ -243,52 +668,69 @@ static bool readable(struct tty *tty)
     return tty->qhead != tty->qtail;
 }
 
-/* Background process group touching the terminal? Stop it (SIGTTIN). */
-static long job_control(struct tty *tty)
-{
-    struct proc *p = current_proc();
-    if (!p || p->ctty != tty || !tty->pgrp || p->pgid == tty->pgrp)
-        return 0;
-    if (p->sigactions[SIGTTIN].handler == (uintptr_t)SIG_IGN || (p->sig_blocked & SIGBIT(SIGTTIN)))
-        return -EIO;
-    signal_send_pgrp(p->pgid, SIGTTIN, p->pid);
-    return -ERESTARTSYS;
-}
-
 static long tty_read(struct file *f, void *buf, size_t n, bool user)
 {
     struct tty *tty = &console_tty;
-    long r = job_control(tty);
+    long r = job_control(tty, SIGTTIN);
     if (r)
         return r;
-    if (!readable(tty)) {
-        if (f->flags & O_NONBLOCK)
-            return -EAGAIN;             /* nothing to read: don't block */
-        if (!(tty->t.c_lflag & ICANON) && tty->t.c_cc[VMIN] == 0)
-            return 0;                   /* raw mode, VMIN 0: don't block */
-    }
-    current->wait_what = "tty read";
-    if (wait_event_interruptible(&tty->rwait, readable(tty)))
-        return -ERESTARTSYS;
-
+    if (!n)
+        return 0;
     char tmp[256];
+    n = MIN(n, sizeof(tmp));
+    current->wait_what = "tty read";
+
+    bool canon = tty->t.c_lflag & ICANON;
+    if (canon || (f->flags & O_NONBLOCK)) {
+        if (!readable(tty)) {
+            if (f->flags & O_NONBLOCK)
+                return -EAGAIN;
+            if (wait_event_interruptible(&tty->rwait, readable(tty)))
+                return -ERESTARTSYS;
+        }
+    } else {
+        /* VMIN and VTIME: POSIX's four cases */
+        u32 min = tty->t.c_cc[VMIN];
+        u64 time = ms_to_rdtime((u64)tty->t.c_cc[VTIME] * 100);
+        u32 want = MIN((u32)n, min ? min : 1);
+        if (min == 0 && time == 0) {
+            /* return at once, with whatever there is */
+        } else if (min == 0) {
+            /* up to TIME for any input */
+            int w = wait_event_interruptible_until(&tty->rwait, readable(tty), rdtime() + time);
+            if (w < 0)
+                return -ERESTARTSYS;
+        } else {
+            if (wait_event_interruptible(&tty->rwait, readable(tty)))
+                return -ERESTARTSYS;
+            /* then MIN bytes, or (with TIME) until TIME passes without one */
+            while (queued(tty) < want) {
+                u32 had = queued(tty);
+                int w = wait_event_interruptible_until(&tty->rwait, queued(tty) != had,
+                                                       time ? rdtime() + time : 0);
+                if (w)
+                    break;              /* the timer (or a signal: return what we have) */
+            }
+        }
+    }
+
     size_t got = 0;
     unsigned long flags = spin_lock_irqsave(&tty->lock);
-    bool canon = tty->t.c_lflag & ICANON;
+    canon = tty->t.c_lflag & ICANON;
     /*
-     * Canonical: up to and including the next newline, or up to a ^D
-     * marker (consumed; nothing before it on the line means EOF, a 0 read).
-     * Raw: whatever is queued; ^D markers left from canonical input vanish.
+     * Canonical: up to and including the next delimiter, or up to a VEOF
+     * marker (consumed; nothing before it on the line means end of file).
+     * Raw: whatever is queued; VEOF markers left from canonical input vanish.
      */
-    while (got < MIN(n, sizeof(tmp)) && tty->qtail != tty->qhead) {
+    while (got < n && tty->qtail != tty->qhead) {
         u16 e = q_pop(tty);
         if (e == Q_EOF) {
             if (canon)
                 break;
             continue;
         }
-        tmp[got++] = (char)e;
-        if (canon && e == '\n')
+        tmp[got++] = (char)(e & 0xff);
+        if (canon && is_delim(e))
             break;
     }
     spin_unlock_irqrestore(&tty->lock, flags);
@@ -297,29 +739,51 @@ static long tty_read(struct file *f, void *buf, size_t n, bool user)
     return got;
 }
 
+/* ---- writing ---- */
+
 static long tty_write(struct file *f, const void *buf, size_t n, bool user)
 {
     (void)f;
     struct tty *tty = &console_tty;
-    char tmp[256];
+    if (tty->t.c_lflag & TOSTOP) {
+        long r = job_control(tty, SIGTTOU);
+        if (r)
+            return r;
+    }
+    char in[128], outb[128 * 8];
     size_t done = 0;
     while (done < n) {
-        size_t c = MIN(n - done, sizeof(tmp));
-        if (user ? copy_from_user(tmp, (uintptr_t)buf + done, c)
-                 : (memcpy(tmp, (const u8 *)buf + done, c), 0))
+        if (tty->stopped) {             /* ^S: wait for ^Q */
+            current->wait_what = "tty stopped";
+            if (wait_event_interruptible(&tty->owait, !tty->stopped))
+                return done ? (long)done : -ERESTARTSYS;
+        }
+        size_t c = MIN(n - done, sizeof(in));
+        if (user ? copy_from_user(in, (uintptr_t)buf + done, c)
+                 : (memcpy(in, (const u8 *)buf + done, c), 0))
             return done ? (long)done : -EFAULT;
-        out_raw(tty, tmp, c);
+        unsigned long flags = spin_lock_irqsave(&tty->lock);
+        int m = 0;
+        for (size_t i = 0; i < c; i++)
+            m += opost(tty, in[i], outb + m);
+        bool discard = tty->t.c_lflag & FLUSHO;
+        spin_unlock_irqrestore(&tty->lock, flags);
+        if (!discard)
+            console_write_raw_locked(outb, m);
         done += c;
     }
     tty->out += n;
     return n;
 }
 
+/* ---- ioctl ---- */
+
 static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
 {
     (void)f;
     struct tty *tty = &console_tty;
     struct proc *p = current_proc();
+    long r;
     switch (req) {
     case TCGETS:
         return copy_to_user(arg, &tty->t, sizeof(tty->t));
@@ -329,6 +793,8 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
         struct termios t;
         if (copy_from_user(&t, arg, sizeof(t)))
             return -EFAULT;
+        if ((r = job_control(tty, SIGTTOU)))
+            return r;
         unsigned long flags = spin_lock_irqsave(&tty->lock);
         if (req == TCSETSF)
             flush_input(tty);
@@ -336,11 +802,71 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
         tty->t = t;
         if (was_canon && !(t.c_lflag & ICANON) && tty->line_len) {
             for (int i = 0; i < tty->line_len; i++)      /* hand over a partial line */
-                q_push(tty, tty->line[i]);
+                q_push(tty, (u8)tty->line[i]);
             tty->line_len = 0;
+        }
+        if (!(t.c_iflag & IXON) && tty->stopped) {
+            tty->stopped = false;
+            wake_up(&tty->owait);
         }
         spin_unlock_irqrestore(&tty->lock, flags);
         wake_up(&tty->rwait);
+        return 0;
+    }
+    case TCSBRK:
+        /* tcdrain (arg != 0) or a break (arg 0): output is never queued, so
+           there is nothing to wait for, and a virtual line has no break */
+        return 0;
+    case TCXONC: {
+        if ((r = job_control(tty, SIGTTOU)))
+            return r;
+        unsigned long flags = spin_lock_irqsave(&tty->lock);
+        switch (arg) {
+        case TCOOFF:
+            tty->stopped = true;
+            break;
+        case TCOON:
+            tty->stopped = false;
+            break;
+        case TCIOFF:
+        case TCION: {
+            char c = (char)tty->t.c_cc[arg == TCIOFF ? VSTOP : VSTART];
+            if (c)
+                console_write_raw_locked(&c, 1);
+            break;
+        }
+        default:
+            spin_unlock_irqrestore(&tty->lock, flags);
+            return -EINVAL;
+        }
+        spin_unlock_irqrestore(&tty->lock, flags);
+        wake_up(&tty->owait);
+        return 0;
+    }
+    case TCFLSH: {
+        if (arg > TCIOFLUSH)
+            return -EINVAL;
+        if ((r = job_control(tty, SIGTTOU)))
+            return r;
+        unsigned long flags = spin_lock_irqsave(&tty->lock);
+        if (arg == TCIFLUSH || arg == TCIOFLUSH)
+            flush_input(tty);
+        spin_unlock_irqrestore(&tty->lock, flags);
+        return 0;                       /* (output is never queued) */
+    }
+    case TIOCOUTQ: {
+        int zero = 0;
+        return copy_to_user(arg, &zero, sizeof(zero));
+    }
+    case TIOCSTI: {
+        /* push a character into the input, as if typed: root only */
+        char c;
+        if (!p || p->euid != 0)
+            return -EPERM;
+        if (copy_from_user(&c, arg, 1))
+            return -EFAULT;
+        tty_input(c);
+        tty_input_end();
         return 0;
     }
     case TIOCGPGRP:
@@ -354,6 +880,10 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
         tty->pgrp = pgrp;
         return 0;
     }
+    case TIOCGSID:
+        if (!p || p->ctty != tty)
+            return -ENOTTY;
+        return copy_to_user(arg, &tty->sid, sizeof(int));
     case TIOCSCTTY:
         if (!p || p->sid != p->pid)
             return -EPERM;
@@ -368,17 +898,22 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
     case TIOCGWINSZ:
         return copy_to_user(arg, &tty->ws, sizeof(tty->ws));
     case TIOCSWINSZ: {
-        /* The serial line can't report a size; the shell measures the
-         * terminal (cursor-position query) and records it here for others. */
         struct winsize ws;
         if (copy_from_user(&ws, arg, sizeof(ws)))
             return -EFAULT;
-        if (ws.ws_row && ws.ws_col)
-            tty->ws = ws;
+        unsigned long flags = spin_lock_irqsave(&tty->lock);
+        int winch = set_size(tty, &ws);
+        spin_unlock_irqrestore(&tty->lock, flags);
+        if (winch)
+            signal_send_pgrp(winch, SIGWINCH, 0);
         return 0;
     }
     case FIONREAD: {
-        int n = (int)(tty->qhead - tty->qtail);
+        unsigned long flags = spin_lock_irqsave(&tty->lock);
+        int n = 0;                      /* the bytes a read could return */
+        for (u32 i = tty->qtail; i != tty->qhead; i++)
+            n += tty->q[i % QUEUE] != Q_EOF;
+        spin_unlock_irqrestore(&tty->lock, flags);
         return copy_to_user(arg, &n, sizeof(n));
     }
     }
@@ -398,11 +933,14 @@ static u32 tty_poll(struct file *f, struct poll_table *pt)
     (void)f;
     struct tty *tty = &console_tty;
     poll_wait(pt, &tty->rwait);
-    return (readable(tty) ? POLLIN : 0) | POLLOUT;
+    poll_wait(pt, &tty->owait);
+    return (readable(tty) ? POLLIN : 0) | (tty->stopped ? 0 : POLLOUT);
 }
 
 const struct chr_ops tty_ops = { .read = tty_read, .write = tty_write, .ioctl = tty_ioctl,
                                  .poll = tty_poll };
+
+/* ---- debugging ---- */
 
 struct flagname {
     tcflag_t bit;
@@ -411,7 +949,7 @@ struct flagname {
 
 static void flagstr(print_fn print, const char *what, tcflag_t v, const struct flagname *names, int n)
 {
-    char buf[160];
+    char buf[200];
     size_t len = ksnprintf(buf, sizeof(buf), "  %-6s", what);
     for (int i = 0; i < n; i++)
         len += ksnprintf(buf + len, sizeof(buf) - len, " %s%s", v & names[i].bit ? "" : "-",
@@ -423,17 +961,22 @@ void tty_print(print_fn print)
 {
     struct tty *tty = &console_tty;
     static const struct flagname lf[] = {
-        { ISIG, "isig" }, { ICANON, "icanon" }, { ECHO, "echo" }, { ECHOE, "echoe" },
-        { ECHOK, "echok" }, { ECHONL, "echonl" }, { NOFLSH, "noflsh" }, { ECHOCTL, "echoctl" },
-    }, inf[] = { { ICRNL, "icrnl" }, { IGNCR, "igncr" }, { IXON, "ixon" } },
-       of[] = { { OPOST, "opost" }, { ONLCR, "onlcr" } };
-    print("console tty: session %d, foreground process group %d, %dx%d\n", tty->sid, tty->pgrp,
-          tty->ws.ws_col, tty->ws.ws_row);
+        { ISIG, "isig" }, { ICANON, "icanon" }, { IEXTEN, "iexten" }, { ECHO, "echo" },
+        { ECHOE, "echoe" }, { ECHOK, "echok" }, { ECHONL, "echonl" }, { NOFLSH, "noflsh" },
+        { TOSTOP, "tostop" }, { ECHOCTL, "echoctl" }, { ECHOKE, "echoke" }, { FLUSHO, "flusho" },
+    }, inf[] = { { ISTRIP, "istrip" }, { INLCR, "inlcr" }, { IGNCR, "igncr" }, { ICRNL, "icrnl" },
+                 { IXON, "ixon" }, { IXANY, "ixany" }, { IMAXBEL, "imaxbel" }, { IUTF8, "iutf8" } },
+       of[] = { { OPOST, "opost" }, { OLCUC, "olcuc" }, { ONLCR, "onlcr" }, { OCRNL, "ocrnl" },
+                { ONOCR, "onocr" }, { ONLRET, "onlret" }, { TAB3, "tab3" } };
+    print("console tty: session %d, foreground process group %d, %d rows, %d columns%s\n",
+          tty->sid, tty->pgrp, tty->ws.ws_row, tty->ws.ws_col, tty->stopped ? ", output stopped" : "");
     flagstr(print, "lflag", tty->t.c_lflag, lf, ARRAY_SIZE(lf));
     flagstr(print, "iflag", tty->t.c_iflag, inf, ARRAY_SIZE(inf));
     flagstr(print, "oflag", tty->t.c_oflag, of, ARRAY_SIZE(of));
-    print("  line being edited: \"%.*s\" (%d chars); queued %u entries, %d complete lines\n",
-          tty->line_len, tty->line, tty->line_len, tty->qhead - tty->qtail, tty->delims);
-    print("  in %lu, out %lu, dropped %lu, signals sent %lu\n", (unsigned long)tty->in,
-          (unsigned long)tty->out, (unsigned long)tty->dropped, (unsigned long)tty->sigs);
+    print("  min %u, time %u; line being edited: \"%.*s\" (%d chars); queued %u entries, %d complete lines\n",
+          tty->t.c_cc[VMIN], tty->t.c_cc[VTIME], tty->line_len, tty->line, tty->line_len,
+          tty->qhead - tty->qtail, tty->delims);
+    print("  in %lu, out %lu, dropped %lu, signals sent %lu, size changes %lu\n",
+          (unsigned long)tty->in, (unsigned long)tty->out, (unsigned long)tty->dropped,
+          (unsigned long)tty->sigs, (unsigned long)tty->resizes);
 }

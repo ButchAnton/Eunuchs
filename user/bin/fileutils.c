@@ -1136,7 +1136,9 @@ static int truncate_main(int argc, char **argv)
         }
         long long unit = 1;
         if (*end) {
-            int k = strchr("KMGT", toupper((unsigned char)*end)) ? (int)(strchr("KMGT", toupper((unsigned char)*end)) - "KMGT") + 1 : 0;
+            static const char units[] = "KMGT";     /* (one array: tcc doesn't merge literals) */
+            const char *u = *end ? strchr(units, toupper((unsigned char)*end)) : NULL;
+            int k = u ? (int)(u - units) + 1 : 0;
             if (!k) {
                 eprintf("truncate: invalid size '%s'\n", size_arg);
                 return 1;

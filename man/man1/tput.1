@@ -1,0 +1,101 @@
+.TH TPUT 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+tput, clear, reset \- use the terminal's capabilities from the shell
+.SH SYNOPSIS
+.B tput
+.RB [ \-T
+.IR type ]
+.I capability
+.RI [ parameter ...]
+.br
+.B clear
+.RB [ \-T
+.IR type ]
+.RB [ \-x ]
+.br
+.B reset
+.SH DESCRIPTION
+.B tput
+looks up a
+.I capability
+of the terminal named by
+.B $TERM
+(or
+.IR type )
+in
+.BR terminfo (5)
+and uses it:
+.IP \(bu 3
+a string capability is sent to standard output, with its
+.IR parameter s
+put in by
+.BR tparm (3)
+(numbers as numbers, anything else as a string);
+.IP \(bu
+a number is printed
+.RB ( cols
+and
+.B lines
+are the window's real size, see
+.BR setupterm (3));
+.IP \(bu
+a boolean sets the exit status.
+.PP
+Besides the capabilities,
+.B tput
+knows
+.B init
+and
+.B reset
+(send the entry's
+.BR is1 ,
+.BR is2 ,
+.B is3
+or its
+.B rs
+strings, then
+.BR rmacs ),
+.B longname
+(print the entry's description), and
+.B columns
+for
+.BR cols .
+.PP
+.B clear
+clears the screen and puts the cursor at the top left
+.RB ( "tput clear" ).
+.B \-x
+is accepted and does nothing (the scrollback is never cleared).
+.PP
+.B reset
+puts a terminal left in a bad state back: the settings of
+.BR "stty sane" ,
+the entry's reset strings (for xterm,
+.B ESC c
+resets the terminal itself), and a clear screen.
+Type it blind if need be, ending with
+.B ^J
+if Return no longer works.
+.SH EXIT STATUS
+For
+.BR tput :
+0 on success or a true boolean; 1 for a false boolean or a capability the
+terminal doesn't have; 2 for a usage error; 3 for an unknown terminal type.
+.SH EXAMPLES
+.EX
+tput cup 10 4; echo here     # row 10, column 4 (from 0)
+echo "$(tput bold)bold$(tput sgr0) and $(tput setaf 1)red$(tput sgr0)"
+tput colors                  # 256 for xterm\-256color
+tput \-T vt100 longname       # dec vt100 (w/advanced video)
+.EE
+.SH SEE ALSO
+.BR stty (1),
+.BR resize (1),
+.BR terminfo (3),
+.BR terminfo (5),
+.BR environ (7)
+.SH BUGS
+A capability the terminal lacks and a misspelt name look the same (exit
+status 1).
+.B tput \-S
+(capabilities from standard input) is not there.

@@ -36,6 +36,7 @@ when it detects this.
 | `help` | List every boot option. Unknown options and bad values get a warning at boot, so typos don't go unnoticed |
 | `ip=<a.b.c.d>/<bits>[,<gateway>]` | eth0's address (default `10.0.2.15/24,10.0.2.2`, QEMU's user network) |
 | `net.drop=<percent>` | Drop that share of received packets (on `lo` too) at random, to exercise TCP's loss recovery |
+| `term=<type>` | The console's terminal type, which init passes on as `$TERM` (default `xterm-256color`; `make run` passes the Mac's). Unless `dumb`, the kernel asks the terminal its size at boot (`ESC [ 18 t`) |
 
 Every log line carries the time, the CPU that logged it, and the level: `[    2.622148] 1 E proc: ...` is CPU 1, error, subsystem `proc`.
 

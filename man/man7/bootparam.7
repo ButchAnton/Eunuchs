@@ -214,6 +214,23 @@ QEMU's user network).
 Throw away that share of received packets at random, on
 .B lo
 too, to exercise TCP's recovery from loss.
+.TP
+.BI term= type
+The console's terminal type, which init passes on as
+.B TERM
+(default
+.BR xterm\-256color ;
+see
+.BR terminfo (5)).
+Unless it is
+.BR dumb ,
+the kernel also asks the terminal its size at boot
+.RB ( "ESC [ 18 t" ;
+see
+.BR tty (4)).
+.B make run
+passes the Mac's
+.BR $TERM .
 .SH EXAMPLES
 .EX
 command make run APPEND="quiet"

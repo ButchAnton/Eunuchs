@@ -148,6 +148,7 @@ void kmain(unsigned long hartid, uintptr_t dtb)
     plic_init();
     tty_init();
     console_enable_irq();
+    tty_query_size();                   /* the answer comes in as input */
     timer_init();
     smp_init();
     profile_boot_option();

@@ -158,6 +158,16 @@ void console_write_locked(const char *s, size_t n)
         spin_unlock_irqrestore(&log_lock, flags);
 }
 
+/* The tty's output: bytes as they are, serialized with printk. */
+void console_write_raw_locked(const char *s, size_t n)
+{
+    bool locked = panic_depth == 0;
+    unsigned long flags = locked ? spin_lock_irqsave(&log_lock) : 0;
+    console_write_raw(s, n);
+    if (locked)
+        spin_unlock_irqrestore(&log_lock, flags);
+}
+
 void klog(int level, int subsys, const char *fmt, ...)
 {
     va_list ap;

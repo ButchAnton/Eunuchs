@@ -1,4 +1,4 @@
-.TH TTY 4 2026-12-14 "Eunuchs 0.1"
+.TH TTY 4 2026-12-15 "Eunuchs 0.1"
 .SH NAME
 tty \- the controlling terminal and the terminal line discipline
 .SH SYNOPSIS
@@ -30,190 +30,196 @@ open it.
 .PP
 Everything typed on the console goes through the
 .I line discipline
-before a program reads it, and its behaviour is set with the
+before a program reads it, and everything written to it goes through
+output processing.
+Both are set with the
 .B termios
 structure
 .RB ( termios (3)),
-in the Linux layout and with the Linux values:
-.PP
-.EX
-struct termios {
-    tcflag_t c_iflag;      /* input flags */
-    tcflag_t c_oflag;      /* output flags */
-    tcflag_t c_cflag;      /* control flags */
-    tcflag_t c_lflag;      /* local flags */
-    cc_t     c_line;
-    cc_t     c_cc[NCCS];   /* special characters; NCCS is 19 */
-};
-.EE
+in the Linux layout and with the Linux values and ioctl numbers;
+.BR stty (1)
+shows and changes them from the shell.
+The settings at boot are those of
+.BR "stty sane" .
+.SS Input processing
+In the order they apply to each character:
+.TP
+.B ISTRIP
+clears the eighth bit.
+.TP
+.B VLNEXT
+(^V, with
+.BR IEXTEN )
+takes the next character literally, whatever it is.
+.TP
+.BR IGNCR ", " ICRNL ", " INLCR
+drop CR, read CR as NL, or read NL as CR.
+.TP
+.BR IXON
+makes
+.B VSTOP
+(^S) stop output and
+.B VSTART
+(^Q) start it again; with
+.BR IXANY ,
+any character starts it.
+Writers wait while output is stopped.
+.TP
+.B ISIG
+makes
+.B VINTR
+(^C),
+.B VQUIT
+(^\e) and
+.B VSUSP
+(^Z) send
+.BR SIGINT ,
+.B SIGQUIT
+and
+.B SIGTSTP
+to the foreground process group, and flush the input unless
+.B NOFLSH
+is set.
+.TP
+.B VDISCARD
+(^O, with
+.BR IEXTEN )
+starts or stops throwing output away
+.RB ( FLUSHO ).
+.TP
+.B ICANON
+the line editor below; without it, characters are queued as they come.
 .SS Canonical mode
 With
-.B ICANON
-set (the default), input is collected a line at a time.
-The line being typed can be edited, and only becomes readable when it is
-ended by a newline or by the
-.B VEOF
-character.
-A
-.BR read (2)
-returns at most one line, with its newline; if the buffer is smaller, the
-rest of the line stays for the next read.
-.B VEOF
-ends the line without a newline (and is not passed on); on an empty line
-it makes the read return 0, which programs take as end of file.
-A line holds at most 255 characters; more are dropped.
-.PP
-With
-.B ICRNL
-(the default), a carriage return is turned into a newline, which is what
-the Return key sends; with
-.BR IGNCR ,
-carriage returns are thrown away.
-.SS Raw mode
-Without
 .BR ICANON ,
-characters are readable as soon as they arrive and no editing is done.
-A read waits for at least one character and returns what is queued, up to
-256 bytes.
-If
-.B VMIN
-is 0 and nothing is queued, it returns 0 at once (a polling read, as
-.BR top (1)
-uses).
-.B VTIME
-is ignored, and any
-.B VMIN
-above 1 behaves like 1.
-Switching from canonical to raw mode passes a half-typed line on as raw
-input.
-.PP
-With
-.B O_NONBLOCK
-on the descriptor (from
-.BR open (2)
-or
-.BR fcntl (2)),
-a read in either mode that finds nothing to read (no whole line in
-canonical mode) fails with
-.B EAGAIN
-instead of waiting.
-Writes never wait.
-.PP
-.B cfmakeraw
-.RB ( termios (3))
-clears
-.BR "ICRNL IXON OPOST ECHO ECHONL ICANON ISIG IEXTEN"
-and sets
-.B VMIN
-to 1 and
-.B VTIME
-to 0.
-.BR esh (1)
-puts the terminal in raw mode while you edit a command line and restores
-its saved modes before running a command.
-.SS Special characters
-Each is an entry of
-.IR c_cc ;
-the defaults are:
+input is collected a line at a time (up to 1023 characters; with
+.BR IMAXBEL ,
+the bell rings at a full line) and a
+.B read
+returns at most one line.
+While a line is being typed:
 .TP
-.BR VINTR " (^C)"
-Send
-.B SIGINT
-to the foreground process group (with
-.BR ISIG ).
-.TP
-.BR VQUIT " (^\e)"
-Send
-.B SIGQUIT
-to the foreground process group (with
-.BR ISIG ).
-.TP
-.BR VSUSP " (^Z)"
-Send
-.B SIGTSTP
-to the foreground process group, which stops it (with
-.BR ISIG ).
-.TP
-.BR VERASE " (DEL)"
-Erase the last character of the line (canonical mode).
-Backspace
-.RB ( ^H )
-always erases too.
+.BR VERASE " (DEL; backspace too)"
+rubs out the last character: its whole width with
+.BR IUTF8 ,
+and a tab by however many columns it took.
 .TP
 .BR VKILL " (^U)"
-Erase the whole line (canonical mode).
+discards the line: rubbed out on the screen with
+.BR ECHOKE ,
+else the kill character and a newline with
+.BR ECHOK .
 .TP
-.BR VWERASE " (^W)"
-Erase the last word: trailing spaces, then the characters back to the
-previous space (canonical mode).
+.BR VWERASE " (^W, with " IEXTEN )
+rubs out the last word.
+.TP
+.BR VREPRINT " (^R, with " IEXTEN )
+prints the line again on a new line.
 .TP
 .BR VEOF " (^D)"
-End the line without a newline; on an empty line, end of file (canonical
-mode).
+ends the line without a newline; at the start of a line, a
+.B read
+returns 0 (end of file).
 .TP
-.BR VMIN " (1)"
-In raw mode, whether a read waits (not 0) or not (0).
-.TP
-.BR VTIME " (0)"
-Not used.
-.PP
-When a signal character is typed, all pending input (the line being edited
-and any typed ahead) is thrown away unless
-.B NOFLSH
-is set, and with
-.B ECHO
-the character is echoed (as
-.BR ^C )
-followed by a newline.
-.B Ctrl\-]
-never reaches the line discipline: it enters the kernel debug monitor
-.RB ( monitor (7)).
-.SS Echo
-With
-.B ECHO
-(the default) every character typed is written back to the terminal; with
-.BR ECHOCTL ,
-control characters other than newline and tab are shown as
-.B ^
-followed by a letter.
-With
-.BR ECHOE ,
-an erased character is rubbed out with backspace, space, backspace (twice
-for a character shown as
-.BR ^X ).
+.RB "NL, " VEOL ", " VEOL2
+end the line, and are part of it.
+.SS Non-canonical mode
 Without
-.BR ECHO ,
-.B ECHONL
-still echoes newlines.
-.SS The flags that do something
-.TP
-.I c_iflag
-.BR ICRNL ,
-.BR IGNCR .
-The default is
-.BR "ICRNL IXON" .
-.TP
-.I c_oflag
-None: output is never processed, except that the console always sends a
-newline as carriage return and newline.
-The default is
-.BR "OPOST ONLCR" .
-.TP
-.I c_cflag
-None.
-The default is
-.BR "CS8 CREAD" .
-.TP
-.I c_lflag
-.BR ISIG ,
 .BR ICANON ,
-.BR ECHO ,
-.BR ECHOE ,
-.BR ECHONL ,
+.B VMIN
+and
+.B VTIME
+(tenths of a second) decide when a
+.B read
+returns, as POSIX says:
+.TP
+.B MIN 0, TIME 0
+at once, with what is there (perhaps nothing);
+.TP
+.B MIN 0, TIME > 0
+when a character comes, or after TIME with nothing;
+.TP
+.B MIN > 0, TIME 0
+when MIN characters have come;
+.TP
+.B MIN > 0, TIME > 0
+when MIN characters have come, or TIME after the last one (the timer starts
+with the first).
+.PP
+A read returns at most 256 bytes.
+.B O_NONBLOCK
+returns
+.B EAGAIN
+when nothing is queued.
+.SS Echo
+.B ECHO
+echoes what is typed.
+With
 .BR ECHOCTL ,
-.BR NOFLSH .
-The default is
-.BR "ISIG ICANON ECHO ECHOE ECHOK ECHOCTL IEXTEN" .
+control characters echo as
+.BI ^ X
+(DEL as
+.BR ^? ).
+.B ECHOE
+makes erasing rub out on the screen;
+.B ECHONL
+echoes NL even without
+.BR ECHO .
+.SS Output processing
+With
+.BR OPOST :
+.B ONLCR
+writes NL as CR NL,
+.B OCRNL
+CR as NL,
+.B ONOCR
+drops CR in the first column,
+.B ONLRET
+counts NL as a carriage return,
+.B OLCUC
+writes lower case as upper case, and
+.B TAB3
+expands tabs to spaces.
+The column is followed, for erasing tabs.
+With
+.BR TOSTOP ,
+a background process that writes is stopped with
+.BR SIGTTOU .
+.SS Window size
+A serial line can't report the size of the window at its other end, so
+the kernel finds it out three ways:
+.IP \(bu 3
+At boot, unless the boot option
+.B term=
+is
+.B dumb
+.RB ( bootparam (7)),
+it sends the terminal
+.BR "ESC [ 18 t" ,
+which xterm, macOS's Terminal, iTerm2 and most others answer with
+.BI "ESC [ 8 ; " rows " ; " cols " t" .
+.IP \(bu
+That answer is taken out of the input whenever it comes, and acts like
+.BR TIOCSWINSZ .
+.B make run
+sends one each time the Mac's window changes size.
+To leave a lone Esc key alone, the line discipline holds back input only
+once it has seen
+.BR "ESC [ 8 ;" ,
+which no key sends.
+.IP \(bu
+.BR TIOCSWINSZ ,
+as
+.BR stty (1)
+.BR rows / cols ,
+.BR resize (1)
+and the shell (which asks the cursor position at each prompt) use.
+.PP
+When the size changes, the foreground process group is sent
+.BR SIGWINCH ;
+the shell and
+.BR curses (3)
+programs draw again.
 .SS Sessions and job control
 The terminal belongs to one
 .I session
@@ -246,79 +252,72 @@ if it ignores or blocks
 the read fails with
 .B EIO
 instead.
-Writing from the background is always allowed.
+One that changes the settings, flushes, or stops or starts output
+.RB ( tcsetattr ,
+.BR tcflush ,
+.BR tcflow )
+is sent
+.B SIGTTOU
+in the same way, unless it ignores or blocks it, when the change is
+allowed; so is one that writes, when
+.B TOSTOP
+is set.
 .SS ioctls
 .TP
-.B TCGETS
-Get the
-.B termios
-settings
-.RB ( tcgetattr ).
+.BR TCGETS ", " TCSETS ", " TCSETSW ", " TCSETSF
+Get or set the
+.BR termios
+.RB ( tcgetattr ,
+.BR tcsetattr ).
+.B TCSETSF
+flushes the input first.
+Turning
+.B ICANON
+off hands a partly typed line to the reader.
 .TP
-.BR TCSETS ", " TCSETSW ", " TCSETSF
-Set them, at once
-.RB ( TCSANOW ),
-after output has drained
-.RB ( TCSADRAIN ;
-output is always drained already), or after throwing away pending input
-.RB ( TCSAFLUSH ).
+.BR TCSBRK
+.RB ( tcdrain ,
+.BR tcsendbreak )
+Returns at once: output is never queued, and a virtual line has no break.
 .TP
-.B TIOCGPGRP
-Get the foreground process group
-.RB ( tcgetpgrp ).
+.B TCXONC
+.RB ( tcflow )
+.BR TCOOFF / TCOON
+stop and start output;
+.BR TCIOFF / TCION
+send the stop and start characters.
 .TP
-.B TIOCSPGRP
-Set the foreground process group
-.RB ( tcsetpgrp );
-.B ENOTTY
-unless the terminal is the caller's controlling terminal and the caller is
-in its session.
+.B TCFLSH
+.RB ( tcflush )
+Throw away typed input that hasn't been read.
 .TP
-.B TIOCSCTTY
-Make the terminal the caller's controlling terminal, with the caller's
-session and process group as its own; the caller must be a session leader
-.RB ( EPERM ).
+.BR FIONREAD ", " TIOCINQ
+The number of bytes waiting to be read.
 .TP
-.B TIOCNOTTY
-Give up the controlling terminal.
+.B TIOCOUTQ
+Always 0.
 .TP
-.B TIOCGWINSZ
-Get the window size, a
-.B struct winsize
-of
-.IR ws_row ,
-.IR ws_col ,
-.I ws_xpixel
-and
-.IR ws_ypixel .
+.B TIOCSTI
+Push a byte into the input, as if typed (root only).
 .TP
-.B TIOCSWINSZ
-Set it; ignored if the rows or columns are 0.
+.BR TIOCGWINSZ ", " TIOCSWINSZ
+Get or set the size, a
+.BR "struct winsize" " { " ws_row ", " ws_col ", " ws_xpixel ", " ws_ypixel " }"
+.RB ( tcgetwinsize ,
+.BR tcsetwinsize ).
 .TP
-.B FIONREAD
-The number of bytes that can be read now (completed lines, not the line
-being edited).
-.PP
-Any other request fails with
-.BR ENOTTY ,
-as does any terminal request on a file that is not a terminal:
-.B isatty
-is a
-.B tcgetattr
-that succeeds.
-.PP
-.B ppoll
-reports the terminal readable when a read would not wait, and always
-writable.
-.SS Window size
-The serial line cannot say how big the terminal is.
-The size starts as 24 rows by 80 columns;
-.BR esh (1)
-measures the real terminal by a cursor-position query and records it with
-.BR TIOCSWINSZ ,
-again before each prompt, so programs that ask with
-.B TIOCGWINSZ
-get it.
+.BR TIOCGPGRP ", " TIOCSPGRP
+Get or set the foreground process group
+.RB ( tcgetpgrp ,
+.BR tcsetpgrp ).
+.TP
+.B TIOCGSID
+The session's id
+.RB ( tcgetsid ).
+.TP
+.BR TIOCSCTTY ", " TIOCNOTTY
+Make the terminal the caller's controlling terminal (a session leader
+without one), or give it up.
 .SH FILES
 .TP
 .I /dev/tty
@@ -329,7 +328,8 @@ The console.
 .TP
 .I /proc/tty
 The termios flags, session, foreground group, size, the line being edited,
-queued input and counters
+queued input and counters (characters in and out, signals sent, size
+changes)
 .RB ( proc (5));
 the monitor's
 .B tty
@@ -347,7 +347,20 @@ char c;
 read(0, &c, 1);
 tcsetattr(0, TCSADRAIN, &saved);
 .EE
+.PP
+Follow the window's size:
+.PP
+.EX
+static volatile sig_atomic_t resized;
+static void on_winch(int sig) { resized = 1; }
+\&...
+signal(SIGWINCH, on_winch);
+struct winsize ws;
+ioctl(1, TIOCGWINSZ, &ws);     /* ws.ws_row, ws.ws_col */
+.EE
 .SH SEE ALSO
+.BR stty (1),
+.BR resize (1),
 .BR console (4),
 .BR termios (3),
 .BR ioctl (2),
@@ -360,32 +373,19 @@ There is only the console: no pseudo-terminals, so
 .BR rshd (8)
 sessions have no terminal and no job control.
 .PP
-.B VTIME
-is ignored and
-.B VMIN
-is only 0 or not 0.
-.PP
-Output flags are ignored.
-.BR IXON " (^S/^Q),"
-.BR ECHOK ,
+The speed, character size, parity, the delays and
 .B CREAD
+are kept and reported but change nothing: the line is QEMU's virtual UART.
+.BR IXOFF ,
+.BR XCASE ,
+.B ECHOPRT
 and
-.B IEXTEN
-do nothing, and a
-.I c_cc
-entry of 0 does not disable that character: a NUL byte then triggers it.
-Erasing a tab rubs out one column.
+.B PENDIN
+do nothing.
 .PP
-There is no
-.BR SIGTTOU :
-background jobs may write and change the settings or the foreground group.
 .B TIOCSPGRP
 does not check that the group exists in the session,
 .B TIOCSCTTY
 takes the terminal from another session without asking, and no
 .B SIGHUP
 is sent when the session leader exits.
-.PP
-There is no
-.BR SIGWINCH :
-a program notices a new size only by asking again.

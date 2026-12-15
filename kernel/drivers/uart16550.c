@@ -21,7 +21,11 @@
 
 #define LCR_DLAB  0x80
 #define LCR_8N1   0x03
-#define FCR_FIFO  0x07   /* enable + clear RX/TX FIFOs */
+/* Enable and clear the FIFOs, interrupting at 14 received bytes (or when
+   input pauses: the character timeout). At the default level of 1, QEMU
+   hands over one byte per interrupt, so on a busy host the bytes of an
+   escape sequence could arrive far enough apart to look like a lone ESC. */
+#define FCR_FIFO  0xc7
 #define LSR_DR    0x01   /* data ready */
 #define LSR_THRE  0x20   /* transmit holding register empty */
 

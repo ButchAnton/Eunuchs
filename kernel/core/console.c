@@ -19,20 +19,32 @@ void console_init(void)
     }
 }
 
-void console_putc(char c)
+/* One byte as it is (the tty does its own output processing). */
+void console_putc_raw(char c)
 {
-    if (c == '\n')
-        console_putc('\r');
     if (uart_ready)
         uart_putc(c);
     else
         sbi_console_putchar(c);
 }
 
+void console_putc(char c)
+{
+    if (c == '\n')
+        console_putc_raw('\r');
+    console_putc_raw(c);
+}
+
 void console_write(const char *s, size_t n)
 {
     while (n--)
         console_putc(*s++);
+}
+
+void console_write_raw(const char *s, size_t n)
+{
+    while (n--)
+        console_putc_raw(*s++);
 }
 
 int console_getc_nowait(void)
@@ -56,6 +68,7 @@ static void uart_irq(void *arg)
     int c;
     while ((c = uart_getc()) >= 0)
         console_rx_char((char)c);
+    tty_input_end();                    /* the burst is over (see tty.c) */
 }
 
 void console_enable_irq(void)

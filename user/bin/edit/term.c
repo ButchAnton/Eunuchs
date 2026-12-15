@@ -94,6 +94,8 @@ static void raw(void)
     out_flush();
 }
 
+/* A resume (SIGCONT) or a new window size (SIGWINCH): term_getkey
+   measures again and returns K_RESIZE, and the screen is drawn anew. */
 static void on_cont(int sig)
 {
     (void)sig;
@@ -120,6 +122,7 @@ int term_init(void)
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_cont;
     sigaction(SIGCONT, &sa, 0);
+    sigaction(SIGWINCH, &sa, 0);
     return 0;
 }
 
@@ -160,11 +163,8 @@ static int readbyte(int timeout)
         if (timeout >= 0) {
             struct pollfd p = { .fd = tty, .events = POLLIN };
             int r = poll(&p, 1, timeout);
-            if (r < 0 && errno == EINTR) {
-                if (resumed)
-                    return -2;
-                continue;
-            }
+            if (r < 0 && errno == EINTR)
+                continue;               /* (inside a key sequence: finish it first) */
             if (r <= 0)
                 return -1;
         }

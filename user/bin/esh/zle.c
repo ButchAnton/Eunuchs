@@ -1164,6 +1164,27 @@ static void paste(void)
     sb_free(&p);
 }
 
+/* The window changed size: take the new size and draw the prompt and the
+   line again from where the prompt starts. */
+static void on_resize(void)
+{
+    got_sigwinch = 0;
+    struct winsize ws;
+    if (ioctl(0, TIOCGWINSZ, &ws) < 0 || !ws.ws_col || !ws.ws_row)
+        return;
+    if (ws.ws_col == sh.cols && ws.ws_row == sh.rows)
+        return;
+    sh.cols = ws.ws_col;
+    sh.rows = ws.ws_row;
+    out_flush();
+    char b[32];
+    int up = z.cur_row + z.prompt_rows;
+    int n = up > 0 ? snprintf(b, sizeof(b), "\033[%dA\r\033[J", up) : snprintf(b, sizeof(b), "\r\033[J");
+    write(1, b, n);
+    print_prompt();
+    refresh();
+}
+
 static void clear_screen(void)
 {
     write(1, "\033[H\033[2J", 7);
@@ -1475,6 +1496,8 @@ char *zle_read(const char *ps, int pw, const char *rps, int rpw)
         }
         int k = readkey();
         if (k == K_INTR) {
+            if (got_sigwinch)
+                on_resize();
             if (got_sigchld && opts[OPT_NOTIFY])
                 notify_above();
             if (pending_traps) {

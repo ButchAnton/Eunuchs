@@ -1292,6 +1292,10 @@ or
 .TP
 .BR LINES ", " COLUMNS
 The screen size, instead of the kernel's window size.
+.PP
+When the window is resized
+.RB ( SIGWINCH ),
+or after a suspend, the size is read again and the screen redrawn.
 .SH FILES
 .TP
 .IB dir /. name .edit pid
@@ -1383,9 +1387,6 @@ Indentation always uses spaces.
 .SH BUGS
 Display width is one column per character: wide characters and combining
 marks put the cursor in the wrong place.
-There is no
-.BR SIGWINCH ;
-the screen size is read again only after a suspend.
 .PP
 Undo works by whole commands (or runs of typed characters, Backspaces
 included).

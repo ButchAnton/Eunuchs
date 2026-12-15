@@ -35,8 +35,8 @@ This document covers the hardware-facing half of Eunuchs: the PLIC interrupt rou
 | `kernel/core/console.c` | 84 | Console abstraction over the UART (or SBI before it); UART IRQ handler; `Ctrl-]` to the monitor |
 | `kernel/core/printk.c: console_write_locked` | — | Console output serialized with kernel log lines (used by the TTY) |
 | `kernel/include/console.h` | — | Console and UART prototypes |
-| `kernel/drivers/tty.c` | 394 | Console TTY: line discipline, termios, job control, `tty_ops` |
-| `lib/include/uapi/termios.h` | 71 | `struct termios` (Linux layout), flag bits, `c_cc` indexes, ioctl numbers, `struct winsize` |
+| `kernel/drivers/tty.c` | 982 | Console TTY: line discipline, output processing, termios, VMIN/VTIME, window size and size reports, job control, `tty_ops` |
+| `lib/include/uapi/termios.h` | 201 | `struct termios` (Linux layout), every Linux flag, speed and `c_cc` index, ioctl numbers, `struct winsize` |
 | `kernel/include/virtio.h` | 94 | Virtqueue/ring structures, `struct virtio_dev`, transport and block API |
 | `kernel/drivers/virtio.c` | 254 | virtio-mmio transport, feature negotiation, `virtq_*`, `dma_addr`, `/proc/virtio` |
 | `kernel/drivers/virtio_blk.c` | — | virtio-blk: `blk_init`, `blk_disk_rw`, completion IRQ, statistics; the GPT scan and volumes (`blk_scan_volumes`, `blk_rw`, `blk_name`, `blk_label`) |
@@ -47,7 +47,8 @@ This document covers the hardware-facing half of Eunuchs: the PLIC interrupt rou
 | `kernel/mm/vmm.c: ioremap` | — | Map an MMIO range into the direct map |
 | `kernel/fs/devfs.c` | — | `/dev` filesystem: device table, `/dev/tty` redirection, `kmsg`, whole disks and partitions |
 | `kernel/core/fdt.c` (match code) | — | Fills `platform.uart`, `.plic`, `.rtc`, `.virtio[]` from `compatible` strings |
-| `user/lib/libc.c` | — | `tcgetattr`, `tcsetattr`, `cfmakeraw`, `tcgetpgrp`/`tcsetpgrp`, `isatty` (user-side termios) |
+| `user/lib/libc.c` | — | The termios API: `tcgetattr`, `tcsetattr`, `cfmakeraw`, the speed functions, `tcdrain`, `tcflush`, `tcflow`, `tcsendbreak`, `tcgetpgrp`/`tcsetpgrp`, `tcgetsid`, `tcgetwinsize`/`tcsetwinsize`, `isatty` |
+| `tools/console.py` | — | `make run`'s wrapper: QEMU on a pty, a size report on each Mac window resize |
 
 ## Concepts and data structures
 
@@ -199,36 +200,20 @@ There is exactly one TTY, `console_tty` (`kernel/drivers/tty.c`):
 |---|---|
 | `lock` | Spinlock `"tty"` |
 | `t` | Current `struct termios` |
-| `line[LINE_MAX + 1]`, `line_len` | Canonical-mode line being edited (`LINE_MAX` = 255) |
-| `q[QUEUE]`, `qhead`, `qtail` | Readable input ring of 1024 16-bit entries: a byte, or the marker `Q_EOF` (0x100) where `^D` ended a line; free-running u32 indexes |
-| `delims` | Entries in `q` that end a canonical read (`'\n'` and `Q_EOF`); maintained by `q_push`/`q_pop` in every mode |
-| `rwait` | Wait queue `"tty-read"`, woken on every input character and on termios changes |
+| `line[LINE_MAX + 1]`, `line_len` | Canonical-mode line being edited (`LINE_MAX` = 1023) |
+| `q[QUEUE]`, `qhead`, `qtail` | Readable input ring of 2048 16-bit entries: a byte; the marker `Q_EOF` (0x100) where `VEOF` ended a line; or `Q_DELIM` (0x200) OR'd with a `VEOL`/`VEOL2` byte that ended one. Free-running u32 indexes |
+| `delims` | Entries in `q` that end a canonical read (`'\n'`, `Q_EOF`, `Q_DELIM`); kept exact by `q_push`/`q_pop` in every mode |
+| `rwait`, `owait` | Wait queues: readers (woken on input and termios changes); writers waiting for `^Q` |
+| `stopped`, `lnext` | Output stopped by `VSTOP`; the next character is literal (`VLNEXT`) |
+| `column`, `canon_column` | The output column (for tab erasing), and where the line being edited started |
+| `rep[16]`, `rep_len` | A size report being recognized (below) |
 | `sid`, `pgrp` | Session and foreground process group |
-| `ws` | `struct winsize`, initialized to 24 rows × 80 columns; set by `TIOCSWINSZ` (the shell does, when the terminal reports its size) |
-| `in`, `out`, `dropped`, `sigs` | Counters for `tty` / `/proc/tty` |
+| `ws` | `struct winsize`, 24 × 80 until the terminal or `TIOCSWINSZ` says otherwise |
+| `in`, `out`, `dropped`, `sigs`, `resizes` | Counters for `tty` / `/proc/tty` |
 
 Two-stage input buffering in canonical mode: characters accumulate in `line` while being edited, and are copied to `q` (`commit_line`) when the line ends. In raw mode characters go straight to `q`. Readers only take from `q`.
 
-`struct termios` (`lib/include/uapi/termios.h`) uses the Linux layout and values: four `tcflag_t` (u32) flag words, `c_line`, and `c_cc[NCCS]` with `NCCS` = 19. Default settings (`tty_defaults`):
-
-| Word | Default | Bits that the kernel acts on |
-|---|---|---|
-| `c_iflag` | `ICRNL \| IXON` | `ICRNL`, `IGNCR` |
-| `c_oflag` | `OPOST \| ONLCR` | none (see Limitations) |
-| `c_cflag` | `CS8 \| CREAD` | none |
-| `c_lflag` | `ISIG ICANON ECHO ECHOE ECHOK ECHOCTL IEXTEN` | `ISIG`, `ICANON`, `ECHO`, `ECHOE`, `ECHONL`, `NOFLSH`, `ECHOCTL` |
-
-| `c_cc` index | Default | Meaning here |
-|---|---|---|
-| `VINTR` (0) | `^C` (3) | SIGINT to the foreground group (ISIG) |
-| `VQUIT` (1) | `^\` (0x1c) | SIGQUIT (ISIG) |
-| `VERASE` (2) | DEL (0x7f) | erase one character (`\b` also always erases) |
-| `VKILL` (3) | `^U` (0x15) | erase the line |
-| `VEOF` (4) | `^D` (4) | end the line without a newline; on an empty line, EOF |
-| `VTIME` (5) | 0 | ignored |
-| `VMIN` (6) | 1 | only "0 or not 0" matters in raw mode |
-| `VSUSP` (10) | `^Z` (0x1a) | SIGTSTP (ISIG) |
-| `VWERASE` (14) | `^W` (0x17) | erase the previous word (canonical) |
+`struct termios` (`lib/include/uapi/termios.h`) uses the Linux layout, flag values, `c_cc` indexes (`NCCS` = 19) and ioctl numbers, and defines every Linux flag and speed. The defaults (`tty_defaults`, also what `stty sane` sets) are `c_iflag` = `BRKINT ICRNL IXON IMAXBEL IUTF8`, `c_oflag` = `OPOST ONLCR`, `c_cflag` = `B115200 CS8 CREAD HUPCL CLOCAL`, `c_lflag` = `ISIG ICANON ECHO ECHOE ECHOK ECHOCTL ECHOKE IEXTEN`, and the control characters `^C ^\ DEL ^U ^D`, `VMIN` 1, `VTIME` 0, `^Q ^S ^Z ^R ^O ^W ^V` (`VEOL`, `VEOL2`, `VSWTC` disabled: 0 is `_POSIX_VDISABLE`). Speed, character size, parity, the delay fields and `CREAD` are kept but change nothing on QEMU's UART; `IXOFF`, `XCASE`, `ECHOPRT` and `PENDIN` do nothing.
 
 ## How it works
 
@@ -240,7 +225,7 @@ From `kernel/core/main.c: kmain` and `kinit`:
 2. `vm_init` maps every range `ioremap`ped so far (the UART at least).
 3. `plic_init` maps the PLIC, sets this context's threshold to 0 and sets `SIE_SEIE` in `sie`.
 4. `tty_init` loads the default termios.
-5. `console_enable_irq` registers `uart_irq` for `platform.uart.irq` and enables the UART's receive interrupt. From here on, keystrokes reach the TTY.
+5. `console_enable_irq` registers `uart_irq` for `platform.uart.irq` and enables the UART's receive interrupt. From here on, keystrokes reach the TTY. `tty_query_size` then asks the terminal its size (see [Window size](#window-size)).
 6. `kinit` (first kernel thread) calls `blk_init`, which returns the number of disks found (`kinit` panics if it is 0: `"no disk: the root filesystem lives on a virtio block device ..."`), then `p9_init` (every virtio-9p device; none is fine), then `vfs_init` (mounts `/`, `/home`, devfs on `/dev`, procfs, and each 9P share on `/mnt/<tag>`), then `net_init`, which calls `virtio_net_init`.
 7. `proc_spawn` opens `/dev/console` three times for fds 0–2 of `init`, makes it a session leader and calls `tty_set_ctty`, giving it the console as controlling terminal and its group as the foreground group.
 
@@ -272,9 +257,9 @@ Details:
 
 ### Console output
 
-`console_putc` (`kernel/core/console.c`) turns `\n` into `\r\n` unconditionally and writes through `uart_putc`, which busy-waits on `LSR_THRE` and writes `THR`. Output is fully synchronous and works with interrupts off, which printk and panic rely on. `console_write_locked` (`kernel/core/printk.c`) wraps `console_write` in `log_lock` (with interrupts off) unless a panic is in progress, so user output and kernel log lines do not interleave mid-line. All TTY output (`out_raw`) goes through it.
+`console_putc` (`kernel/core/console.c`) turns `\n` into `\r\n` unconditionally and writes through `uart_putc`, which busy-waits on `LSR_THRE` and writes `THR`. Output is fully synchronous and works with interrupts off, which printk and panic rely on. `console_write_locked` (`kernel/core/printk.c`) wraps `console_write` in `log_lock` (with interrupts off) unless a panic is in progress, so user output and kernel log lines do not interleave mid-line. TTY output goes through `console_write_raw_locked`, the same without the `\r` (the line discipline's `ONLCR` adds it).
 
-`uart_init` disables UART interrupts, sets divisor 3 (38400 baud; QEMU ignores it), 8N1, and enables and clears the FIFOs. `uart_enable_rx_irq` sets `MCR.OUT2` and `IER_RX`.
+`uart_init` disables UART interrupts, sets divisor 3 (38400 baud; QEMU ignores it), 8N1, and enables and clears the FIFOs with a receive trigger level of 14 bytes (`FCR` 0xc7); fewer bytes interrupt through the character timeout. At the default level of 1, QEMU hands over one byte per interrupt, so on a busy host the bytes of an escape sequence could arrive further apart than curses' `ESCDELAY` and read as a lone Esc. `uart_enable_rx_irq` sets `MCR.OUT2` and `IER_RX`.
 
 ### Console input: monitor vs. TTY
 
@@ -292,63 +277,82 @@ UART RX --> PLIC --> plic_handle --> console.c: uart_irq
 
 ### TTY input: `tty_input`
 
-Called once per character from the UART interrupt, with `tty->lock` held for the processing:
+Called for each character from the UART interrupt. First the **size report parser** (`report_step`) looks at it: the terminal's answer to `ESC [ 18 t`, `ESC [ 8 ; rows ; cols t`, is taken out of the input and applied like `TIOCSWINSZ` (`apply_report` → `set_size`). To leave a lone Esc key alone, characters are held in `rep` only once they are past `ESC [ 8 ;`, which no key sends; anything else is released to the line discipline as it comes, and a shorter prefix still held when the burst of input ends is released by `tty_input_end`, which `uart_irq` calls after draining the FIFO. Each number is limited to 4 digits.
 
-1. `in++`. If `c == '\r'`: drop it if `IGNCR`; otherwise turn it into `'\n'` if `ICRNL`.
-2. **Signals** (if `ISIG`): `VINTR` → SIGINT, `VQUIT` → SIGQUIT, `VSUSP` → SIGTSTP. Unless `NOFLSH`, all pending input is flushed (`flush_input`: edited line, queue, `delims`). The character is echoed (`^C`) followed by a newline if `ECHO`. Processing stops.
-3. **Canonical mode** (`ICANON`):
-   - `VERASE` or `'\b'`: `erase_chars(1)`. With `ECHO` and `ECHOE`, each erased character is rubbed out with `"\b \b"`, twice for a control character shown as `^X` (when `ECHOCTL`).
-   - `VKILL`: erase the whole line the same way.
-   - `VWERASE`: erase trailing spaces, then the preceding non-space run (only `' '` counts as a separator).
-   - `VEOF`: `commit_line(false)`: copy the line to `q` followed by a `Q_EOF` marker. `^D` is not echoed.
-   - `'\n'`: echo it, `commit_line(true)`: copy the line plus `'\n'` to `q`.
-   - `commit_line` is all or nothing: if the line and its delimiter don't fit in `q`, the whole line is dropped (and counted in `dropped`), so a line is never committed without its end.
-   - Any other character: append to `line` and echo it, unless the line already has 255 characters, in which case `dropped++` and the character is lost.
-4. **Raw mode**: push the character to `q` (or count it in `dropped` if `q` holds 1024 entries) and echo it.
-5. After unlocking: if a signal was recognized, `sigs++`, emit the `tty_signal` trace event and, if there is a foreground group, `signal_send_pgrp(tty->pgrp, sig, 0)`. Always `wake_up(&tty->rwait)`.
+Then `process_char`, with `tty->lock` held, in this order:
 
-Echo (`echo_char`): nothing unless `ECHO`, except a newline when `ECHONL`. With `ECHOCTL`, bytes below 0x20 other than `\n` and `\t` print as `^` followed by `c + '@'`. Echo is written synchronously from the interrupt handler.
+1. `in++`; `ISTRIP` clears bit 7.
+2. After `VLNEXT`, the character is taken literally (skips everything below but the line or queue).
+3. CR and NL: `IGNCR` drops CR, `ICRNL` reads CR as NL, `INLCR` NL as CR.
+4. **Flow control** (`IXON`): `VSTOP` stops output, `VSTART` (or any character with `IXANY`) starts it and wakes `owait`.
+5. **Signals** (`ISIG`): `VINTR` → SIGINT, `VQUIT` → SIGQUIT, `VSUSP` → SIGTSTP. Unless `NOFLSH`, pending input is flushed (`flush_input`); stopped output starts again. The character is echoed (`^C`) with a newline.
+6. **`IEXTEN`**: `VLNEXT` echoes `^` and backspace and sets `lnext`; `VDISCARD` toggles `FLUSHO` (output is thrown away).
+7. **Canonical mode** (`ICANON`):
+   - `VERASE` or `'\b'`: `erase_one`. With `ECHOE`, the character is rubbed out on the screen: its display width (with `IUTF8`, a whole UTF-8 sequence; `^X` takes two columns), worked out by replaying the line from `canon_column`, so a tab rubs out exactly the columns it took.
+   - `VKILL`: `kill_line`: with `ECHOKE` each character is rubbed out; else, with `ECHOK`, the kill character and a newline are echoed.
+   - `VWERASE`: the last word. `VREPRINT`: the line again on a new line.
+   - `VEOF`: `commit_line(Q_EOF)`; not echoed.
+   - `'\n'`, `VEOL`, `VEOL2`: echoed (NL with `ECHONL` even without `ECHO`), then `commit_line`, the delimiter included.
+   - `commit_line` is all or nothing: if the line and its delimiter don't fit in `q`, the line is dropped (and counted), so a line is never committed without its end.
+   - Any other character: appended to `line` and echoed; at 1023 characters it is dropped, with a bell if `IMAXBEL`.
+8. **Raw mode**: pushed to `q` (or counted in `dropped` when full) and echoed.
+9. After unlocking (`after_input`): a signal recognized is counted, traced (`tty_signal`) and sent to the foreground group; a size change sends SIGWINCH to it; `rwait` is woken.
+
+Echo (`echo_char`): nothing unless `ECHO`, except NL with `ECHONL`. With `ECHOCTL`, control characters other than NL and tab print as `^X`, DEL as `^?`. Echo goes through output processing and is written synchronously from the interrupt handler, but not while `FLUSHO` is set.
+
+### Window size
+
+A serial line can't report its size, so (besides `TIOCSWINSZ`):
+
+- `tty_query_size` (`kmain`, right after `console_enable_irq`) writes `ESC [ 18 t` unless `term=dumb`. xterm and its followers answer with the report above.
+- `tools/console.py`, which `make run` puts between the Mac's terminal and QEMU, sends a report each time the Mac's window is resized.
+- The shell asks the cursor position at each prompt and sets `TIOCSWINSZ` from it ([12-shell.md](12-shell.md)); `resize` does the same on demand.
+
+`set_size` returns the foreground group when the size really changed, and SIGWINCH goes to it. The shell's line editor redraws; curses programs get `KEY_RESIZE`.
 
 ### TTY read: `tty_read`
 
-1. **Job control** (`job_control`): if the caller's process has this TTY as controlling terminal, a foreground group is set and the caller is not in it, then: if SIGTTIN is ignored or blocked, return `-EIO`; otherwise send SIGTTIN to the caller's group and return `-ERESTARTSYS` (the read restarts after `SIGCONT`). Processes without the TTY as controlling terminal (e.g. after `setsid`) read without this check.
-2. Nothing readable and **`O_NONBLOCK`** on the file (`open` or `fcntl(F_SETFL)`): return `-EAGAIN`. Otherwise, **raw mode with `VMIN` = 0** and nothing queued: return 0 at once (a polling read; `top` uses this).
-3. Otherwise sleep interruptibly on `rwait` until `readable()`: in canonical mode `delims > 0` (a complete line or a `^D` is queued); in raw mode `q` non-empty. A signal returns `-ERESTARTSYS`. The thread's `wait_what` is `"tty read"`.
-4. Under the lock, pop entries into a 256-byte stack buffer, up to `min(n, 256)` bytes:
-   - canonical mode stops after a `'\n'` (included), or at a `Q_EOF` marker (consumed, not returned). A marker with nothing before it is end of file: the read returns 0;
-   - raw mode returns whatever is queued; `Q_EOF` markers left over from canonical input are skipped.
-5. Copy to the caller (`copy_to_user` or `memcpy` for kernel callers); `-EFAULT` on a bad pointer.
-
-Lines and `^D`s come out in the order they were typed, whatever mixture of modes reads them. So a canonical read returns at most one line (or part of one if `n` is smaller; the rest stays queued), and a raw read returns whatever is queued, up to 256 bytes, as soon as there is at least one byte. `VMIN` values above 1 and `VTIME` are not implemented.
+1. **Job control** (`job_control(tty, SIGTTIN)`): if the caller's process has this TTY as controlling terminal, a foreground group is set and the caller is not in it, then: if SIGTTIN is ignored or blocked, return `-EIO`; otherwise send SIGTTIN to the caller's group and return `-ERESTARTSYS` (the read restarts after `SIGCONT`).
+2. Canonical mode, or `O_NONBLOCK`: wait (or `-EAGAIN`) until `readable()` — `delims > 0` in canonical mode, `q` non-empty otherwise.
+3. Non-canonical mode, POSIX's four cases with `MIN` = `VMIN` and `TIME` = `VTIME` tenths of a second (deadlines in `rdtime` ticks, waits with `wait_event_interruptible_until`, which returns 0, -4 on a signal, 1 at the deadline):
+   - `MIN` 0, `TIME` 0: return at once with whatever is queued;
+   - `MIN` 0, `TIME` > 0: wait up to `TIME` for any input;
+   - `MIN` > 0: wait for the first byte, then until `MIN` are queued; with `TIME` > 0, stop when `TIME` passes without a new byte.
+4. Under the lock, pop entries into a 256-byte stack buffer, up to `min(n, 256)` bytes: canonical mode stops after a delimiter (included) or at a `Q_EOF` marker (consumed; with nothing before it, end of file); raw mode returns whatever is queued, skipping `Q_EOF` markers left from canonical input.
+5. Copy to the caller; `-EFAULT` on a bad pointer.
 
 ### TTY write: `tty_write`
 
-Copies from the caller in 256-byte chunks and writes each chunk with `out_raw` → `console_write_locked`. Output is synchronous (the call returns after the UART has accepted every byte), not subject to job control, and not processed by termios (`OPOST`/`ONLCR` are ignored; `console_putc` always emits `\r\n`). A fault after some bytes returns the count written so far.
+With `TOSTOP`, a background writer gets SIGTTOU (`job_control`). While output is stopped (`^S`), writers sleep on `owait`. Each 128-byte chunk is run through `opost` under the lock: with `OPOST`, `ONLCR` (NL → CR NL), `OCRNL`, `ONOCR`, `ONLRET`, `OLCUC` and `TAB3` (tabs to spaces), tracking `column`. Unless `FLUSHO`, the result goes out with `console_write_raw_locked` (no `\r` added: `console_putc` adds one before `\n` only for kernel messages). Output is synchronous; a fault after some bytes returns the count written so far.
 
 ### termios and other ioctls: `tty_ioctl`
 
 | Request | Behavior |
 |---|---|
 | `TCGETS` | Copy `tty->t` out |
-| `TCSETS`, `TCSETSW`, `TCSETSF` | Copy in a `struct termios`; under the lock, `TCSETSF` first flushes all input. Install it. If leaving canonical mode with a partially edited line, move that line into `q` so it can be read raw. Wake readers. `TCSETSW` does not wait for anything: output is already synchronous. |
-| `TIOCGPGRP` | Return the foreground group |
-| `TIOCSPGRP` | Set the foreground group; `-ENOTTY` unless the caller's controlling terminal is this TTY and its session is the TTY's session. The group id is not validated. |
-| `TIOCSCTTY` | Caller must be a session leader (`sid == pid`), else `-EPERM`. Makes the console its controlling terminal and sets the TTY's session and foreground group to the caller's. |
+| `TCSETS`, `TCSETSW`, `TCSETSF` | SIGTTOU check for background callers (allowed if they ignore or block it). Copy in; `TCSETSF` flushes input first. Leaving canonical mode with a partly edited line moves it into `q`; turning `IXON` off starts stopped output. Wake readers. |
+| `TCSBRK` | 0 (output is never queued; no break on a virtual line) |
+| `TCXONC` | `TCOOFF`/`TCOON` stop or start output; `TCIOFF`/`TCION` send `VSTOP`/`VSTART` |
+| `TCFLSH` | Flush input |
+| `TIOCOUTQ` | 0 |
+| `TIOCSTI` | Root only: `tty_input` + `tty_input_end` on one byte |
+| `TIOCGPGRP`, `TIOCSPGRP` | The foreground group; setting needs this TTY as the caller's controlling terminal in the TTY's session. The group id is not validated. |
+| `TIOCGSID` | The session |
+| `TIOCSCTTY` | Caller must be a session leader, else `-EPERM`; makes the console its controlling terminal |
 | `TIOCNOTTY` | Clear the caller's controlling terminal if it is this TTY |
-| `TIOCGWINSZ` | Return `ws` (24 × 80 until set) |
-| `TIOCSWINSZ` | Set `ws`; ignored if rows or columns is 0. No `SIGWINCH` is sent. |
+| `TIOCGWINSZ`, `TIOCSWINSZ` | The size; setting a new one sends SIGWINCH to the foreground group |
 | `FIONREAD` | Bytes in `q` (committed input; not the line being edited) |
 | other | `-ENOTTY` |
 
-User space maps these in `user/lib/libc.c`: `tcsetattr(TCSANOW/TCSADRAIN/TCSAFLUSH)` → `TCSETS/TCSETSW/TCSETSF`; `isatty` is `tcgetattr` succeeding; `cfmakeraw` clears `ICRNL IXON OPOST ECHO ECHONL ICANON ISIG IEXTEN` and sets `VMIN` 1, `VTIME` 0.
+User space (`user/lib/libc.c`) maps `tcsetattr` (`TCSANOW`/`TCSADRAIN`/`TCSAFLUSH` → `TCSETS`/`TCSETSW`/`TCSETSF`), `tcdrain`/`tcsendbreak` (`TCSBRK`), `tcflow` (`TCXONC`), `tcflush` (`TCFLSH`), `tcgetsid`, `tcgetwinsize`/`tcsetwinsize`, and the speed functions (`cfgetospeed`, `cfsetspeed`, ...) on `c_cflag`; `cfmakeraw` is Linux's.
 
-`tty_poll` registers `rwait` and reports `POLLIN` when `readable()`, and always `POLLOUT`.
+`tty_poll` registers both wait queues and reports `POLLIN` when `readable()`, and `POLLOUT` unless output is stopped.
 
 ### Controlling terminal and sessions
 
 - `tty_set_ctty(p)` (called by `proc_spawn` for kernel-spawned processes such as init) sets `p->ctty` and makes `p`'s session and group the TTY's.
 - `fork` copies `ctty` (`signal_fork`); `setsid` clears it (`do_setsid`). Only `TIOCSCTTY` or `tty_set_ctty` set it again. Opening `/dev/console` does not make it the controlling terminal; `O_NOCTTY` is defined but unused.
-- The shell (`esh`) uses `tcsetpgrp` (`TIOCSPGRP`) to move jobs to the foreground and `TCSETSW` to restore its saved modes after a job. While you edit a command line it puts the TTY in raw mode (no `ICANON`, `ECHO`, `ISIG`, `ICRNL`), and reads keys with `ppoll` timeouts to tell a lone Escape from an escape sequence ([12-shell.md](12-shell.md#the-line-editor)).
+- The shell (`esh`) uses `tcsetpgrp` (`TIOCSPGRP`) to move jobs to the foreground. After a job that stopped or was killed by a signal it restores its saved modes (`TCSETSW`); after one that exited it keeps the terminal's settings as its own, so `stty` changes last (as in bash). While you edit a command line it puts the TTY in raw mode and reads keys with `ppoll` timeouts to tell a lone Escape from an escape sequence ([12-shell.md](12-shell.md#the-line-editor)).
 
 ### virtio-mmio initialization handshake: `virtio_find`
 
@@ -568,7 +572,7 @@ Lock order observed in this code: `tty` → `log_lock` (echo and erase output ha
 | `int virtio_net_init(void)` | `drivers/virtio_net.c` | `net/net.c: net_init` |
 | `void console_init/putc/write`, `console_write_locked`, `console_getc[_nowait]` | `core/console.c`, `core/printk.c` | printk, monitor, TTY |
 | `void console_enable_irq(void)`, `console_rx_char(char)` | `core/console.c` | `kmain`, UART IRQ |
-| `void tty_init(void)`, `void tty_input(char)` | `drivers/tty.c` | `kmain`, console |
+| `void tty_init(void)`, `void tty_input(char)`, `void tty_input_end(void)`, `void tty_query_size(void)` | `drivers/tty.c` | `kmain`, console |
 | `void tty_set_ctty(struct proc *)`, `struct tty *tty_console(void)` | `drivers/tty.c` | `proc/proc.c` |
 | `const struct chr_ops tty_ops` | `drivers/tty.c` | devfs |
 | `u64 rtc_time_ns(void)` | `drivers/goldfish_rtc.c` | time syscalls, efs, VFS |
@@ -684,12 +688,9 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 **TTY**
 
 - Only the console TTY exists; no pseudo-terminals, so `rshd` sessions do not get a terminal.
-- `VTIME` is ignored; `VMIN` > 1 behaves like 1.
-- Output processing flags are ignored: `\n` always becomes `\r\n`, even with `OPOST` cleared.
-- `IXON` (`^S`/`^Q`), `ECHOK`, `IEXTEN` gating of `^W`, `CREAD`, and `_POSIX_VDISABLE` (a `c_cc` value of 0 disabling a character) are not implemented. Setting a control character to 0 makes NUL bytes trigger it. `'\b'` always erases.
-- The window size is whatever was last set with `TIOCSWINSZ` (24 × 80 at boot); the serial line can't report resizes, and there is no `SIGWINCH`.
-- No `SIGTTOU`: background jobs may write and change termios or the foreground group freely. `TIOCSPGRP` does not check that the group exists in the session; `TIOCSCTTY` takes the terminal from another session without checking. No `SIGHUP` on session leader exit.
-- Erasing a tab rubs out one column.
+- Speed, character size, parity, the delays and `CREAD` change nothing; `IXOFF`, `XCASE`, `ECHOPRT` and `PENDIN` are not implemented.
+- The size is only as good as the terminal's reports: a terminal that answers neither `ESC [ 18 t` nor cursor-position queries stays at 24 × 80 until `stty rows`/`cols`.
+- `TIOCSPGRP` does not check that the group exists in the session; `TIOCSCTTY` takes the terminal from another session without checking. No `SIGHUP` on session leader exit.
 - Console output is polled with interrupts off under `log_lock`, 256 bytes per chunk; a large write delays interrupts on that CPU for the time it takes the UART to accept 256 bytes.
 - `Ctrl-]` cannot be passed through to programs.
 
@@ -701,18 +702,15 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 
 ## Potential improvements
 
-1. **Implement `VMIN`/`VTIME` for the TTY** — Wait until `VMIN` bytes are available, and use `VTIME` as an inter-byte or overall timeout per POSIX (`O_NONBLOCK` is done: `-EAGAIN`). Editors and serial tools depend on this. Impact: medium. Effort: medium.
-2. **Retry RX refills and expose driver counters** — When `post_rx` fails, remember the deficit and refill from the next interrupt or from `netd`; print `rx_refill_failures`, `tx_queue_full`, posted RX buffers and TX in-flight in `/proc/net` or the `net` command. Today a burst of allocation failures silently and permanently starves receive. Impact: medium. Effort: small.
-3. **Add a read barrier in `virtq_get` and use the config generation counter** — Fence after reading `used->idx` and before reading the element; read 64-bit config fields under ConfigGeneration (0x0fc); wait for Status to read 0 after reset. Cheap spec compliance that matters on real hardware or other hypervisors. Impact: medium. Effort: small.
-4. **Per-request completion for block I/O** — Give each `blk_req` its own wait entry (or wake only the owner thread) instead of waking every waiter on `done_wq`. Reduces wakeups and context switches under concurrent I/O. Impact: medium. Effort: small.
-5. **Negotiate `VIRTIO_BLK_F_FLUSH` and issue flushes at log commit** — The efs log's crash guarantees assume durable completed writes; a flush after the commit block makes that explicit and holds with write-back caches. Impact: medium. Effort: small.
-6. **Implement `SIGTTOU`, validate `TIOCSPGRP`/`TIOCSCTTY`** — Stop background writers when `TOSTOP` is set and background callers of `TCSETS*`/`TIOCSPGRP`; check the target group belongs to the session; refuse to steal a terminal owned by another session. Completes job control. Impact: medium. Effort: small.
-7. **Honor `OPOST`/`ONLCR` and add `SIGWINCH`** — Move `\n` → `\r\n` translation from `console_putc` into the TTY output path (printk keeps its own), and send `SIGWINCH` to the foreground group when `TIOCSWINSZ` changes the size, so full-screen programs can adapt. Impact: low. Effort: small.
-8. **Buffered, interrupt-driven UART output for the TTY** — Queue user output and drain it on the THR-empty interrupt, keeping polled output for printk and panics. Removes long interrupts-off windows during large writes. Impact: medium. Effort: medium.
-9. **Unit tests for the line discipline** — `KTEST`s that feed `tty_input` character sequences (erase, kill, word erase, `^D` placement, mode switches, queue overflow) and check `tty_read` results. The line accounting bug fixed earlier (H5 in IMPROVEMENTS.md) is the kind of thing they would catch. Impact: medium. Effort: small.
-10. **Notification suppression and TX batching** — Negotiate `VIRTIO_F_EVENT_IDX` or honor `used->flags`, and avoid a kick per packet; reap TX completions without an interrupt per frame. Fewer VM exits under load. Impact: low. Effort: medium.
-11. **Scatter-gather and indirect descriptors for block requests** — Allow multi-segment buffers (respecting `seg_max`/`size_max`) so larger I/O and non-contiguous buffers (kernel stacks, user pages) work without the page-crossing panic. Impact: low. Effort: medium.
-12. **`/dev` nodes for every disk** — Generate whole-disk `diskN` entries from `blk_disk_count()` instead of the two fixed enum values, so disks 2 and 3 (which the driver already supports) can be read; partitions already get nodes. Impact: low. Effort: small.
-13. **A small driver registry** — A table of `{ virtio device id or DT compatible, init function }` walked at boot, plus a common place to register `/proc` and monitor printers, instead of hard-coded calls in `kinit`/`net_init`. Makes adding drivers a one-file change. Impact: low. Effort: medium.
-14. **Implement `IXON`, `_POSIX_VDISABLE` and `IEXTEN` gating** — Treat a `c_cc` value of 0 as disabled, gate `^W` on `IEXTEN`, and implement `^S`/`^Q` or clear `IXON` from the defaults so `stty`-style output is truthful. Impact: low. Effort: small.
-15. **Thread-safe `ioremap` and eager RTC mapping** — Take `kpt_lock` around the region table in `ioremap` and map the RTC at boot, so no MMIO mapping happens lazily on a hot path. Impact: low. Effort: small.
+1. **Retry RX refills and expose driver counters** — When `post_rx` fails, remember the deficit and refill from the next interrupt or from `netd`; print `rx_refill_failures`, `tx_queue_full`, posted RX buffers and TX in-flight in `/proc/net` or the `net` command. Today a burst of allocation failures silently and permanently starves receive. Impact: medium. Effort: small.
+2. **Add a read barrier in `virtq_get` and use the config generation counter** — Fence after reading `used->idx` and before reading the element; read 64-bit config fields under ConfigGeneration (0x0fc); wait for Status to read 0 after reset. Cheap spec compliance that matters on real hardware or other hypervisors. Impact: medium. Effort: small.
+3. **Per-request completion for block I/O** — Give each `blk_req` its own wait entry (or wake only the owner thread) instead of waking every waiter on `done_wq`. Reduces wakeups and context switches under concurrent I/O. Impact: medium. Effort: small.
+4. **Negotiate `VIRTIO_BLK_F_FLUSH` and issue flushes at log commit** — The efs log's crash guarantees assume durable completed writes; a flush after the commit block makes that explicit and holds with write-back caches. Impact: medium. Effort: small.
+5. **Validate `TIOCSPGRP`/`TIOCSCTTY`, send `SIGHUP`** — Check the target group belongs to the session; refuse to steal a terminal owned by another session; hang up the session when its leader exits. Impact: medium. Effort: small.
+6. **Buffered, interrupt-driven UART output for the TTY** — Queue user output and drain it on the THR-empty interrupt, keeping polled output for printk and panics. Removes long interrupts-off windows during large writes. Impact: medium. Effort: medium.
+7. **Unit tests for the line discipline** — `KTEST`s that feed `tty_input` character sequences (erase, kill, word erase, `^D` placement, mode switches, queue overflow) and check `tty_read` results. The line accounting bug fixed earlier (H5 in IMPROVEMENTS.md) is the kind of thing they would catch. Impact: medium. Effort: small.
+8. **Notification suppression and TX batching** — Negotiate `VIRTIO_F_EVENT_IDX` or honor `used->flags`, and avoid a kick per packet; reap TX completions without an interrupt per frame. Fewer VM exits under load. Impact: low. Effort: medium.
+9. **Scatter-gather and indirect descriptors for block requests** — Allow multi-segment buffers (respecting `seg_max`/`size_max`) so larger I/O and non-contiguous buffers (kernel stacks, user pages) work without the page-crossing panic. Impact: low. Effort: medium.
+10. **`/dev` nodes for every disk** — Generate whole-disk `diskN` entries from `blk_disk_count()` instead of the two fixed enum values, so disks 2 and 3 (which the driver already supports) can be read; partitions already get nodes. Impact: low. Effort: small.
+11. **A small driver registry** — A table of `{ virtio device id or DT compatible, init function }` walked at boot, plus a common place to register `/proc` and monitor printers, instead of hard-coded calls in `kinit`/`net_init`. Makes adding drivers a one-file change. Impact: low. Effort: medium.
+12. **Thread-safe `ioremap` and eager RTC mapping** — Take `kpt_lock` around the region table in `ioremap` and map the RTC at boot, so no MMIO mapping happens lazily on a hot path. Impact: low. Effort: small.

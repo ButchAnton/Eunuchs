@@ -314,7 +314,19 @@ int job_wait_fg(struct job *j)
     if (opts[OPT_MONITOR] && sh.tty_fd >= 0) {
         if (j->stopped && tcgetattr(sh.tty_fd, &j->tmodes) == 0)
             j->has_tmodes = 1;
-        term_take();
+        /* As bash does: a job that exits leaves its settings (that is what
+           stty is for); one that stops or is killed may have left the
+           terminal raw, so the shell's own go back. */
+        int killed = 0;
+        for (int i = 0; i < j->nprocs; i++)
+            if (WIFSIGNALED(j->status[i]))
+                killed = 1;
+        if (j->stopped || killed) {
+            term_take();
+        } else {
+            tcsetpgrp(sh.tty_fd, sh.pgid);
+            term_save_shell_modes();
+        }
     }
 
     /* $pipestatus */

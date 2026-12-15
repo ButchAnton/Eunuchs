@@ -580,7 +580,7 @@ static void help(void)
     wattrset(win, A_NORMAL);
     for (int i = 0; i < n; i++)
         mvwaddstr(win, i + 1, 2, text[i]);
-    refresh();
+    wrefresh(win);
     delwin(win);
     timeout(-1);
     getch();

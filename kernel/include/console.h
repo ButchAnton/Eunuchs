@@ -8,6 +8,9 @@ void console_init(void);
 void console_putc(char c);
 void console_write(const char *s, size_t n);
 void console_write_locked(const char *s, size_t n);   /* serialized with printk */
+void console_putc_raw(char c);                        /* no \n -> \r\n */
+void console_write_raw(const char *s, size_t n);
+void console_write_raw_locked(const char *s, size_t n);
 int console_getc_nowait(void);   /* -1 if no input */
 int console_getc(void);          /* blocks (polling) */
 
