@@ -399,9 +399,13 @@ make files that Eunuchs cannot load, since it has no dynamic loader.
 .B \-bt
 (backtraces) are not built in.
 .B \-pthread
-asks for
-.BR \-lpthread ,
-and there is no thread library.
+defines
+.B _REENTRANT
+and links
+.IR \-lpthread ,
+an empty library: there are no threads, but build commands that pass
+.B \-pthread
+still work.
 .SH "SEARCH PATHS"
 .B #include
 .RI \(dq file \(dq
@@ -601,6 +605,12 @@ and
 .I curses.h
 functions.
 .TP
+.IR /usr/lib/libm.a ", " /usr/lib/libpthread.a
+Empty archives, for
+.B \-lm
+and
+.BR \-pthread .
+.TP
 .IR /usr/lib/crt1.o ", " /usr/lib/crti.o ", " /usr/lib/crtn.o
 The start-up files.
 .TP
@@ -651,18 +661,21 @@ Executables keep their symbol table (unlike upstream tcc without
 .BR \-g ),
 so the kernel's fault reports and backtraces name their functions.
 .PP
-There is no
-.IR libm.a ,
-.I libcurses.a
-or
-.IR libpthread.a :
-the math and curses functions are in
-.IR libc.a ,
+The math and curses functions are in
+.IR libc.a .
+.I /usr/lib/libm.a
 and
+.I /usr/lib/libpthread.a
+are empty archives, so portable build commands that pass
 .B \-lm
-fails with
-.BR "library \(aqm\(aq not found" .
-Leave it out.
+or
+.B \-pthread
+link.
+There is no
+.IR libcurses.a :
+leave
+.B \-lcurses
+out.
 .PP
 The programs in
 .I /bin

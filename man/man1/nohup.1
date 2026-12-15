@@ -47,7 +47,9 @@ goes if the working directory is not writable.
 .I nohup.out
 The command's output, when it would have gone to a terminal.
 .SH EXIT STATUS
-125 if
+2 if no command is given (a lone
+.B \-\-
+included); 125 if
 .I nohup.out
 could not be opened, 126 if the command was found but could not be run,
 127 if it was not found; otherwise the command's exit status (as

@@ -56,7 +56,9 @@ A directory of the host shared through virtio-9p.
 is the share's mount tag.
 .PP
 .I target
-must be an existing directory with nothing mounted on it.
+must be an existing directory with nothing mounted on it, other than
+.IR / :
+the root filesystem stays mounted.
 A relative
 .I target
 is taken from the working directory.
@@ -84,7 +86,10 @@ is not one of the above, or there is no such volume or 9p share.
 The volume is mounted already, or is the swap space in use; or
 something is mounted on
 .I target
-already.
+already; or
+.I target
+is
+.IR / .
 .TP
 .B EINVAL
 The volume holds no efs filesystem, or
@@ -101,7 +106,9 @@ does not exist.
 .TP
 .B ENAMETOOLONG
 .I target
-as an absolute path is 64 bytes or longer;
+as an absolute path is 256 bytes
+.RB ( PATH_MAX )
+or longer;
 .I source
 is 64 bytes or longer; or
 .I fstype
@@ -128,7 +135,3 @@ is defined but has no effect.
 .BR umount (8),
 .BR efs (5),
 .BR proc (5)
-.SH BUGS
-Mounting on
-.I /
-is not refused: it makes the new filesystem the root.

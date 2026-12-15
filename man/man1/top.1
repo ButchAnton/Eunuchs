@@ -40,7 +40,8 @@ swapped in and swapped out, all per second, and the dirty pages.
 The processes, one per line:
 .B PID
 and
-.BR USER ;
+.B USER
+(the effective user);
 .B S
 the state;
 .B CPU%
@@ -73,6 +74,7 @@ The time between refreshes (default 1.5, at least 0.1).
 .B \-o cpu\fR|\fPmem\fR|\fPswap\fR|\fPtime\fR|\fPpid
 The column to sort by (default
 .BR cpu ).
+Any other name is a usage error.
 .TP
 .B \-b
 Batch mode: no terminal and no curses; each frame is written to standard
@@ -163,13 +165,6 @@ top \-b \-n 1 | head \-20
 .BR vmstat (8)
 .SH BUGS
 At most 256 processes and 8 CPUs are shown.
-The
-.B USER
-column is the real user, not the effective one.
-An unknown
-.B \-o
-field means
-.BR cpu .
 The
 .B k
 key takes only a signal number, not a name.

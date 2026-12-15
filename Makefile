@@ -261,7 +261,8 @@ $(foreach p,$(UMULTI),$(eval $(call MULTI_RULE,$(p))))
 # /bin/tcc is built by gcc against our libc. The host cross compiler
 # build/tcc/xtcc (same configuration) builds tcc's runtime library. The
 # "sysroot" is what goes into the image: /usr/include (our headers),
-# /usr/lib/{crt1.o,crti.o,crtn.o,libc.a} and /usr/lib/tcc/{include,libtcc1.a}.
+# /usr/lib/{crt1.o,crti.o,crtn.o,libc.a,libm.a,libpthread.a} and
+# /usr/lib/tcc/{include,libtcc1.a}.
 TCC_SRC   := third_party/tinycc
 TCC_DEPS  := $(wildcard $(TCC_SRC)/*.c $(TCC_SRC)/*.h) ports/tcc/config.h
 XTCC      := $(BUILD)/tcc/xtcc
@@ -271,7 +272,7 @@ TCC_RT    := $(addprefix $(BUILD)/tcc/rt/,stdatomic.o atomic.o builtin.o alloca.
 SYS_HDRS  := $(patsubst user/include/%,$(SYSROOT)/usr/include/%,$(shell find user/include -name '*.h')) \
              $(patsubst lib/include/%,$(SYSROOT)/usr/include/%,$(shell find lib/include -name '*.h')) \
              $(patsubst $(TCC_SRC)/include/%,$(SYSROOT)/usr/lib/tcc/include/%,$(wildcard $(TCC_SRC)/include/*.h))
-SYS_LIBS  := $(addprefix $(SYSROOT)/usr/lib/,crt1.o crti.o crtn.o libc.a tcc/libtcc1.a tcc/runmain.o)
+SYS_LIBS  := $(addprefix $(SYSROOT)/usr/lib/,crt1.o crti.o crtn.o libc.a libm.a libpthread.a tcc/libtcc1.a tcc/runmain.o)
 # /usr/src: the programs' sources and a Makefile to rebuild them with tcc
 USR_SRC   := $(wildcard user/bin/*.c user/bin/*/*.c user/bin/*/*.h) user/usr-src/Makefile
 # /usr/src/eunuchs: the source tree Eunuchs builds itself from (user/build.mk,
@@ -322,6 +323,13 @@ $(SYSROOT)/usr/lib/libc.a: $(ULIB)
 	@mkdir -p $(dir $@)
 	$(call msg,AR,$@)
 	$(Q)rm -f $@ && $(CROSS)ar rcs $@ $(filter-out %/crt0.o,$(ULIB)) && $(CROSS)strip -g $@
+
+# The math functions are in libc.a, and there are no threads: empty libm.a
+# and libpthread.a let portable build commands (cc ... -lm, -pthread) link.
+$(SYSROOT)/usr/lib/libm.a $(SYSROOT)/usr/lib/libpthread.a:
+	@mkdir -p $(dir $@)
+	$(call msg,AR,$@)
+	$(Q)printf '!<arch>\n' > $@
 
 $(SYSROOT)/usr/lib/crt1.o: user/lib/crt0.S
 	@mkdir -p $(dir $@)

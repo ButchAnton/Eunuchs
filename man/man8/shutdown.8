@@ -3,7 +3,7 @@
 shutdown \- bring the system down, now or at a given time
 .SH SYNOPSIS
 .B shutdown
-.RB [ \-r " | " \-h " | " \-p ]
+.RB [ \-r " | " \-h " | " \-p " | " \-P ]
 .RB [ \-k ]
 .RI [ time
 .RI [ message ...]]
@@ -69,10 +69,10 @@ later than now,
 prints when it will happen and the process number of a copy of itself
 that waits in the background, in a session of its own (so it is not one
 of the shell's jobs, and hanging up or typing the interrupt character does
-not stop it); the command returns at once.
-That copy writes its process number to
-.IR /tmp/shutdown.pid ,
-warns when it starts, and again 60, 30, 15, 10, 5, 2 and 1 minutes and 30
+not stop it); the command returns at once, having written that number
+to
+.IR /tmp/shutdown.pid .
+The copy warns when it starts (just after that message), and again 60, 30, 15, 10, 5, 2 and 1 minutes and 30
 and 10 seconds before the time (those that are still to come), and a last
 time when the time comes.
 Then it syncs and signals
@@ -95,9 +95,10 @@ Options can be combined
 .RB ( \-rk ),
 and the last of
 .BR \-r ,
-.B \-h
-and
+.BR \-h ,
 .B \-p
+and
+.B \-P
 counts.
 .TP
 .B \-r
@@ -117,9 +118,15 @@ powers off too.
 Only send the warnings, at the same times; do not shut down.
 A delayed
 .B \-k
-does not write
-.I /tmp/shutdown.pid
-and is not refused when a real shutdown is pending.
+is a pending shutdown like any other: it writes
+.IR /tmp/shutdown.pid ,
+is refused while another is pending, and
+.B \-c
+cancels it.
+.B \-k
+with
+.B now
+only warns, and works whatever is pending.
 .TP
 .B \-c
 Cancel the pending shutdown: terminate the waiting process with
@@ -168,11 +175,5 @@ Nothing stops new sessions while a shutdown is pending (there is no
 and the warnings go only to the console, not to
 .BR rshd (8)
 sessions.
-.PP
-A delayed
-.B "shutdown \-k"
-cannot be cancelled with
-.BR \-c ;
-kill its process instead (its number is printed when it starts).
 .PP
 The message is cut to 511 characters.

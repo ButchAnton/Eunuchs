@@ -43,22 +43,32 @@ void __stdio_flush_all(void);
 
 /* ---- low level ---- */
 
-static int flush_out(FILE *f)
+/* Write out the buffer. On an error the rest of it is dropped; *SENT (if
+   not null) is how many bytes did get written. */
+static int flush_sent(FILE *f, size_t *sent)
 {
     size_t done = 0;
+    int r = 0;
     while (done < f->pos) {
         long n = write(f->fd, f->buf + done, f->pos - done);
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0) {
             f->flags |= F_ERR;
-            f->pos = 0;
-            return EOF;
+            r = EOF;
+            break;
         }
         done += n;
     }
     f->pos = 0;
-    return 0;
+    if (sent)
+        *sent = done;
+    return r;
+}
+
+static int flush_out(FILE *f)
+{
+    return flush_sent(f, 0);
 }
 
 int fflush(FILE *f)
@@ -76,9 +86,12 @@ int fflush(FILE *f)
         f->writing = 0;
         return r;
     }
-    if (f->pos < f->len && (f->flags & F_READ)) {
-        /* drop read-ahead: put the file position back where the reader is */
-        lseek(f->fd, -(long)(f->len - f->pos), SEEK_CUR);
+    if (f->len && (f->flags & F_READ)) {
+        /* drop the read-ahead, putting the file position back where the
+           reader is; a pipe or terminal can't seek, so there the data stays
+           in the buffer to be read */
+        if (f->pos < f->len && lseek(f->fd, -(long)(f->len - f->pos), SEEK_CUR) < 0)
+            return 0;
         f->pos = f->len = 0;
     }
     return 0;
@@ -103,19 +116,27 @@ static int ensure_buf(FILE *f)
     return 0;
 }
 
-static int put_bytes(FILE *f, const char *p, size_t n)
+/* Write N bytes; returns how many of them were written or buffered, less
+   than N after an error. */
+static size_t put_count(FILE *f, const char *p, size_t n)
 {
+    size_t taken = 0;
     if (!(f->flags & F_WRITE)) {
         f->flags |= F_ERR;
         errno = EBADF;
-        return EOF;
+        return 0;
     }
     if (!f->writing && f->len) {
         /* switching from reading: give back the read-ahead */
         fflush(f);
     }
-    f->writing = 1;
-    ensure_buf(f);
+    /* Read-ahead that couldn't be given back (a pipe or terminal) stays in
+       the buffer, and the output goes straight out. */
+    int direct = !f->writing && f->pos < f->len;
+    if (!direct) {
+        f->writing = 1;
+        ensure_buf(f);
+    }
     static int registered;
     if (!registered) {
         /* Our exit() flushes anyway; this is for an exit() that doesn't know
@@ -123,33 +144,44 @@ static int put_bytes(FILE *f, const char *p, size_t n)
         registered = 1;
         atexit(__stdio_flush_all);
     }
-    if (f->mode == _IONBF || !f->buf) {
-        while (n) {
-            long w = write(f->fd, p, n);
+    if (direct || f->mode == _IONBF || !f->buf) {
+        while (taken < n) {
+            long w = write(f->fd, p + taken, n - taken);
             if (w < 0 && errno == EINTR)
                 continue;
             if (w <= 0) {
                 f->flags |= F_ERR;
-                return EOF;
+                break;
             }
-            p += w;
-            n -= w;
+            taken += w;
         }
-        return 0;
+        return taken;
     }
-    while (n) {
+    /* What a failed flush drops of ours: the part that was in the buffer
+       (after OLD bytes from earlier calls) and didn't get written. */
+    size_t old, sent, k;
+    while (taken < n) {
         size_t room = f->size - f->pos;
-        size_t k = n < room ? n : room;
-        memcpy(f->buf + f->pos, p, k);
+        k = n - taken < room ? n - taken : room;
+        old = f->pos;
+        memcpy(f->buf + f->pos, p + taken, k);
         f->pos += k;
-        p += k;
-        n -= k;
-        if (f->pos == f->size && flush_out(f))
-            return EOF;
+        if (f->pos == f->size && flush_sent(f, &sent))
+            return taken + (sent > old ? sent - old : 0);
+        taken += k;
     }
-    if (f->mode == _IOLBF && f->pos && memchr(f->buf, '\n', f->pos))
-        return flush_out(f);
-    return 0;
+    if (f->mode == _IOLBF && f->pos && memchr(f->buf, '\n', f->pos)) {
+        k = f->pos < n ? f->pos : n;            /* ours: the end of the buffer */
+        old = f->pos - k;
+        if (flush_sent(f, &sent))
+            return n - k + (sent > old ? sent - old : 0);
+    }
+    return n;
+}
+
+static int put_bytes(FILE *f, const char *p, size_t n)
+{
+    return put_count(f, p, n) == n ? 0 : EOF;
 }
 
 static int fill(FILE *f)
@@ -471,7 +503,8 @@ size_t fwrite(const void *p, size_t size, size_t n, FILE *f)
 {
     if (!size || !n)
         return 0;
-    return put_bytes(f, p, size * n) ? 0 : n;
+    /* after an error, the number of complete items that got out */
+    return put_count(f, p, size * n) / size;
 }
 
 /* ---- positioning ---- */
@@ -527,7 +560,14 @@ int remove(const char *path)
 {
     if (unlink(path) == 0)
         return 0;
-    return rmdir(path);
+    if (errno != EISDIR && errno != EPERM)  /* (EPERM: what POSIX allows for a directory) */
+        return -1;
+    int saved = errno;
+    if (rmdir(path) == 0)
+        return 0;
+    if (errno == ENOTDIR)                   /* not a directory after all: unlink's error */
+        errno = saved;
+    return -1;
 }
 
 static unsigned tmp_seq;

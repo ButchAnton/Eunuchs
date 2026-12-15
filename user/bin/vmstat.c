@@ -5,13 +5,14 @@
  *   vmstat -s                     every counter, with what it counts
  *
  *   procs   r  runnable processes        b  blocked (uninterruptible) ones
- *   memory  free, page cache, swap cache, swap used (KiB)
- *   swap    si/so  pages read from / written to swap, per second
+ *   memory  free, page cache, swap used (KiB); -w adds the swap cache
+ *   swap    si/so  KiB read from / written to swap, per second
  *   faults  min/maj  faults per second; maj read a file or swap
  *   reclaim scan  PTEs looked at   free  pages freed, per second
- *   cpu     busy and idle, % of all CPUs
+ *   cpu     us user, sy system (kernel), id idle: % of all CPUs' time
  *
- * -w: wider columns. From /proc/vmstat and /proc/stat.
+ * The default table fits 71 columns; -w: wider columns and longer names.
+ * From /proc/vmstat and /proc/stat.
  */
 #include <fcntl.h>
 #include <stdio.h>
@@ -43,7 +44,7 @@ static unsigned long num(const char *buf, const char *key)
 }
 
 struct snap {
-    unsigned long ms, idle_ms, ncpu, running, blocked;
+    unsigned long ms, idle_ms, user_ms, sys_ms, ncpu, running, blocked;
     unsigned long freep, file, swapcache, swap_used;
     unsigned long faults, major, swap_ins, swap_outs, scanned, freed;
 };
@@ -58,9 +59,15 @@ static void take(struct snap *s)
         for (unsigned long i = 0; i < s->ncpu; i++) {
             char key[16];
             snprintf(key, sizeof(key), "cpu%lu", i);
-            const char *l = strstr(b, key);
-            if (l && (l = strstr(l, "idle_ms ")))
-                s->idle_ms += strtoul(l + 8, 0, 10);
+            const char *l = strstr(b, key), *e = l ? strchr(l, '\n') : NULL, *v;
+            if (!l)
+                continue;
+            if ((v = strstr(l, "idle_ms ")) && (!e || v < e))
+                s->idle_ms += strtoul(v + 8, 0, 10);
+            if ((v = strstr(l, "user_ms ")) && (!e || v < e))
+                s->user_ms += strtoul(v + 8, 0, 10);
+            if ((v = strstr(l, "system_ms ")) && (!e || v < e))
+                s->sys_ms += strtoul(v + 10, 0, 10);
         }
         s->running = num(b, "procs_running");
         s->blocked = num(b, "procs_blocked");
@@ -84,13 +91,13 @@ static int wide;
 static void header(void)
 {
     if (wide) {
-        printf("--procs-- ---------------memory (KiB)--------------- ---swap/s--- -----faults/s---- "
-               "--reclaim/s-- ---cpu---\n");
-        printf("   r    b       free      cache   swpcache       swpd     si     so    minor  major "
-               "    scan  free  busy idle\n");
+        printf("--procs-- ---------------memory (KiB)--------------- -swap (KiB/s)- -----faults/s---- "
+               "--reclaim/s-- -----cpu-----\n");
+        printf("   r    b       free      cache   swpcache       swpd      si      so    minor  major "
+               "    scan  free   us   sy   id\n");
     } else {
-        printf("procs -----------memory (KiB)----------- -swap/s-- --faults/s-- -reclaim- -cpu-\n");
-        printf(" r  b    free   cache swpcach    swpd   si   so  minor major  scan free  us id\n");
+        printf("procs -----memory (KiB)----- -swap/s-- -faults/s- -reclaim- ----cpu----\n");
+        printf(" r  b    free   cache   swpd   si   so   min  maj scan free  us  sy  id\n");
     }
 }
 
@@ -101,20 +108,24 @@ static void line(const struct snap *a, const struct snap *b)
     if (secs <= 0)
         secs = 1;
 #define R(f) ((double)(b->f - a->f) / secs)
-    unsigned long all = (b->ms - a->ms) * (b->ncpu ? b->ncpu : 1);
-    unsigned long idle = b->idle_ms - a->idle_ms;
-    int id = all ? (int)(idle * 100 / all) : 100;
-    if (id > 100)
-        id = 100;
+    /* shares of user, system and idle time; idle takes what rounding leaves */
+    unsigned long user = b->user_ms - a->user_ms, sys = b->sys_ms - a->sys_ms;
+    unsigned long all = user + sys + (b->idle_ms - a->idle_ms);
+    int us = all ? (int)((user * 100 + all / 2) / all) : 0;
+    int sy = all ? (int)((sys * 100 + all / 2) / all) : 0;
+    if (us + sy > 100)
+        sy = 100 - us;
+    int id = 100 - us - sy;
     double minor = R(faults) - R(major);
+    double si = R(swap_ins) * 4, so = R(swap_outs) * 4;      /* 4 KiB pages */
     if (wide)
-        printf("%4lu %4lu %10lu %10lu %10lu %10lu %6.0f %6.0f %8.0f %6.0f %8.0f %5.0f  %4d %4d\n",
-               b->running, b->blocked, b->freep, b->file, b->swapcache, b->swap_used, R(swap_ins),
-               R(swap_outs), minor, R(major), R(scanned), R(freed), 100 - id, id);
+        printf("%4lu %4lu %10lu %10lu %10lu %10lu %7.0f %7.0f %8.0f %6.0f %8.0f %5.0f %4d %4d %4d\n",
+               b->running, b->blocked, b->freep, b->file, b->swapcache, b->swap_used, si, so, minor,
+               R(major), R(scanned), R(freed), us, sy, id);
     else
-        printf("%2lu %2lu %7lu %7lu %7lu %7lu %4.0f %4.0f %6.0f %5.0f %5.0f %4.0f %3d %3d\n", b->running,
-               b->blocked, b->freep, b->file, b->swapcache, b->swap_used, R(swap_ins), R(swap_outs), minor,
-               R(major), R(scanned), R(freed), 100 - id, id);
+        printf("%2lu %2lu %7lu %7lu %6lu %4.0f %4.0f %5.0f %4.0f %4.0f %4.0f %3d %3d %3d\n", b->running,
+               b->blocked, b->freep, b->file, b->swap_used, si, so, minor, R(major), R(scanned),
+               R(freed), us, sy, id);
 #undef R
     fflush(stdout);
 }

@@ -32,7 +32,8 @@ static int fail(const char *what)
 static void die_usage(const char *usage)
 {
     eprintf("usage: %s %s\n", prog, usage);
-    exit(prog[0] == 'e' || prog[0] == 't' || prog[0] == '[' ? 2 : 1);
+    /* test, [ and expr use 1 for "false", so their errors are 2 */
+    exit(!strcmp(prog, "test") || !strcmp(prog, "[") || !strcmp(prog, "expr") ? 2 : 1);
 }
 
 /* ================================================================ du */
@@ -241,22 +242,30 @@ static int dd_main(int argc, char **argv)
     long long in_full = 0, in_part = 0, out_full = 0, out_part = 0, bytes = 0;
     size_t on = 0;
     unsigned long t0 = uptime_ms();
-    int rc = 0;
+    int rc = 0, bad_run = 0;
     while (count < 0 || in_full + in_part < count) {
         long n = read(in, ib, ibs);
         if (n < 0) {
             fail(ifile ? ifile : "standard input");
             rc = 1;
-            if (!noerror)
+            if (!noerror || ++bad_run > 16)
                 break;
-            continue;
-        }
-        if (n == 0)
-            break;
-        if (n == ibs)
-            in_full++;
-        else
+            /* noerror: count the block as a partial one and step over it
+               (zeros in its place with sync), as GNU dd does */
             in_part++;
+            lseek(in, ibs, SEEK_CUR);
+            if (!sync_)
+                continue;
+            n = 0;
+        } else {
+            bad_run = 0;
+            if (n == 0)
+                break;
+            if (n == ibs)
+                in_full++;
+            else
+                in_part++;
+        }
         if (sync_ && n < ibs) {
             memset(ib + n, 0, ibs - n);
             n = ibs;
@@ -264,9 +273,17 @@ static int dd_main(int argc, char **argv)
         for (long i = 0; i < n; i++)
             ib[i] = ucase ? toupper((unsigned char)ib[i]) : lcase ? tolower((unsigned char)ib[i]) : ib[i];
         if (bs) {
-            /* bs=: each input block is written as it came */
-            long w = write(out, ib, n);
-            if (w < 0) {
+            /* bs=: each input block is written as it came (all of it,
+               however many writes that takes) */
+            long w = 0;
+            while (w < n) {
+                long k = write(out, ib + w, n - w);
+                if (k <= 0)
+                    break;
+                w += k;
+            }
+            bytes += w;
+            if (w < n) {
                 fail(ofile ? ofile : "standard output");
                 rc = 1;
                 break;
@@ -275,7 +292,6 @@ static int dd_main(int argc, char **argv)
                 out_full++;
             else
                 out_part++;
-            bytes += w;
             continue;
         }
         memcpy(ob + on, ib, n);
@@ -424,12 +440,81 @@ static void normalize(const char *path, char *out, size_t size)
     out[o] = 0;
 }
 
+/*
+ * The canonical form of PATH in OUT, symbolic links resolved.  MODE says
+ * what may be missing: 'e' nothing, 'f' the last component, 'm' anything.
+ * For a path that does not exist, the longest prefix that does is resolved
+ * (links and all), a dangling link where it stops is followed, and the rest
+ * is appended with ".", ".." and repeated slashes tidied up.
+ */
+static int canon_path(const char *path, int mode, char *out, int depth)
+{
+    if (realpath(path, out))
+        return 0;
+    if (mode == 'e')
+        return -1;
+    int saved = errno;
+    char abs[PATH_MAX * 2], res[PATH_MAX];
+    if (path[0] == '/')
+        snprintf(abs, sizeof(abs), "%s", path);
+    else {
+        char cwd[PATH_MAX];
+        if (!getcwd(cwd, sizeof(cwd)))
+            strcpy(cwd, "/");
+        snprintf(abs, sizeof(abs), "%s/%s", cwd, path);
+    }
+    size_t len = strlen(abs);
+    while (len > 1 && abs[len - 1] == '/')
+        abs[--len] = 0;
+    /* the longest prefix that resolves ("/" always does) */
+    size_t i = len;
+    for (;;) {
+        while (i > 0 && abs[i] != '/')
+            i--;
+        char c = abs[i ? i : 1];
+        abs[i ? i : 1] = 0;
+        int ok = realpath(abs, res) != 0;
+        abs[i ? i : 1] = c;
+        if (ok || i == 0)
+            break;
+        i--;
+    }
+    const char *rest = abs + i;         /* "/first/missing/..." */
+    while (*rest == '/')
+        rest++;
+    const char *slash = strchr(rest, '/');
+    size_t first = slash ? (size_t)(slash - rest) : strlen(rest);
+    char next[PATH_MAX * 2];
+    snprintf(next, sizeof(next), "%s%s%.*s", res, strcmp(res, "/") ? "/" : "", (int)first, rest);
+    struct stat st;
+    if (lstat(next, &st) == 0 && S_ISLNK(st.st_mode)) {
+        /* a dangling link: carry on from its target */
+        char target[PATH_MAX];
+        long n = readlink(next, target, sizeof(target) - 1);
+        if (n < 0 || depth >= 40) {
+            errno = n < 0 ? errno : ELOOP;
+            return -1;
+        }
+        target[n] = 0;
+        char again[PATH_MAX * 3];
+        snprintf(again, sizeof(again), "%s%s%s%s", target[0] == '/' ? "" : res,
+                 target[0] == '/' || !strcmp(res, "/") ? "" : "/", target, slash ? slash : "");
+        return canon_path(again, mode, out, depth + 1);
+    }
+    if (mode == 'f' && (slash || stat(res, &st) < 0 || !S_ISDIR(st.st_mode))) {
+        errno = saved;
+        return -1;
+    }
+    snprintf(next, sizeof(next), "%s/%s", res, rest);
+    normalize(next, out, PATH_MAX);
+    return 0;
+}
+
 static int realpath_main(int argc, char **argv)
 {
-    int c, missing_ok = 0, all_exist = 0, quiet = 0, rc = 0;
+    int c, mode = 'f', quiet = 0, rc = 0;
     while ((c = getopt(argc, argv, "emq")) != -1) {
-        if (c == 'e') all_exist = 1;
-        else if (c == 'm') missing_ok = 1;
+        if (c == 'e' || c == 'm') mode = c;
         else if (c == 'q') quiet = 1;
         else die_usage("[-e | -m] [-q] PATH...");
     }
@@ -437,25 +522,11 @@ static int realpath_main(int argc, char **argv)
         die_usage("[-e | -m] [-q] PATH...");
     for (int i = optind; i < argc; i++) {
         char out[PATH_MAX];
-        if (realpath(argv[i], out)) {   /* exists: links resolved */
-            puts(out);
+        if (canon_path(argv[i], mode, out, 0) < 0) {
+            if (!quiet)
+                fail(argv[i]);
+            rc = 1;
             continue;
-        }
-        normalize(argv[i], out, sizeof(out));
-        struct stat st;
-        if (!missing_ok && stat(out, &st) < 0) {
-            /* without -e, the last component may be missing (GNU) */
-            char parent[PATH_MAX];
-            snprintf(parent, sizeof(parent), "%s", out);
-            char *slash = strrchr(parent, '/');
-            if (slash)
-                *(slash == parent ? slash + 1 : slash) = 0;
-            if (all_exist || stat(parent, &st) < 0 || !S_ISDIR(st.st_mode)) {
-                if (!quiet)
-                    fail(argv[i]);
-                rc = 1;
-                continue;
-            }
         }
         puts(out);
     }
@@ -479,32 +550,11 @@ static int readlink_main(int argc, char **argv)
     for (int i = optind; i < argc; i++) {
         char out[PATH_MAX];
         if (canon) {
-            if (realpath(argv[i], out)) {
-                printf("%s%s", out, no_newline ? "" : "\n");
-                continue;
-            }
-            if (canon == 'e') {
+            /* -f: the last component may be missing; -m: any may; -e: none */
+            if (canon_path(argv[i], canon, out, 0) < 0)
                 rc = 1;
-                continue;
-            }
-            /* -f: the last component may be missing; -m: any may */
-            char dir[PATH_MAX], res[PATH_MAX];
-            snprintf(dir, sizeof(dir), "%s", argv[i]);
-            char *slash = strrchr(dir, '/');
-            const char *base = slash ? slash + 1 : argv[i];
-            if (slash)
-                *(slash == dir ? slash + 1 : slash) = 0;
             else
-                strcpy(dir, ".");
-            if (realpath(dir, res)) {
-                size_t l = strlen(res);
-                printf("%s%s%s%s", res, l > 1 ? "/" : "", base, no_newline ? "" : "\n");
-            } else if (canon == 'm') {
-                normalize(argv[i], out, sizeof(out));
                 printf("%s%s", out, no_newline ? "" : "\n");
-            } else {
-                rc = 1;
-            }
             continue;
         }
         long n = readlink(argv[i], out, sizeof(out) - 1);
@@ -556,50 +606,54 @@ static int mktemp_main(int argc, char **argv)
             eprintf("mktemp: too few X's in template '%s'\n", tmpl);
         return 1;
     }
-    /* the library wants at least six: pad short templates while we work */
-    char work[PATH_MAX];
-    snprintf(work, sizeof(work), "%s%s", path, n - x < 6 ? "XXXXXX" + (n - x) : "");
-    int r;
-    if (dry)
-        r = mktemp(work) && *work ? 0 : -1;
-    else if (dir)
-        r = mkdtemp(work) ? 0 : -1;
-    else {
-        int fd = mkstemp(work);
-        r = fd < 0 ? -1 : 0;
-        if (fd >= 0)
-            close(fd);
+    /* fill the X's ourselves (the library wants six or more), creating the
+       name exclusively and retrying on a clash, so an existing file is never
+       replaced whatever the number of X's */
+    static const char chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    unsigned long long r = (unsigned long long)getpid() * 2654435761ULL + uptime_ms();
+    srand((unsigned)(r ^ (r >> 32)));
+    int err = EEXIST;
+    for (int tries = 0; tries < 1000 && err == EEXIST; tries++) {
+        for (size_t i = x; i < n; i++) {
+            r = r * 6364136223846793005ULL + 1442695040888963407ULL + (unsigned)rand();
+            path[i] = chars[(r >> 33) % 62];
+        }
+        struct stat st;
+        if (dry)
+            err = lstat(path, &st) < 0 ? 0 : EEXIST;
+        else if (dir)
+            err = mkdir(path, 0700) == 0 ? 0 : errno;
+        else {
+            int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+            err = fd < 0 ? errno : 0;
+            if (fd >= 0)
+                close(fd);
+        }
     }
-    if (r < 0) {
+    if (err) {
         if (!quiet)
             eprintf("mktemp: failed to create %s via template '%s': %s\n", dir ? "directory" : "file",
-                    path, strerror(errno));
+                    tmpl, strerror(err));
         return 1;
     }
-    if (n - x < 6) {
-        /* rename onto the requested length */
-        char final[PATH_MAX];
-        snprintf(final, sizeof(final), "%.*s", (int)n, work);
-        if (!dry && rename(work, final) < 0) {
-            fail(work);
-            return 1;
-        }
-        puts(final);
-    } else {
-        puts(work);
-    }
+    puts(path);
     return 0;
 }
 
 /* ================================================================ chgrp */
 
-static int chgrp_one(const char *path, int gid, int recurse)
+/* A named link has its target's group changed; -R never descends through a
+   link (named or found), and links found inside a tree are left alone, as
+   there is no lchown to change a link itself. */
+static int chgrp_one(const char *path, int gid, int recurse, int depth)
 {
     int rc = 0;
+    struct stat st;
+    if (depth && lstat(path, &st) == 0 && S_ISLNK(st.st_mode))
+        return 0;
     if (chown(path, -1, gid) < 0)
         rc = fail(path);
-    struct stat st;
-    if (recurse && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (recurse && lstat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
         DIR *d = opendir(path);
         if (!d)
             return fail(path);
@@ -609,7 +663,7 @@ static int chgrp_one(const char *path, int gid, int recurse)
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
                 continue;
             snprintf(child, sizeof(child), "%s/%s", path, e->d_name);
-            rc |= chgrp_one(child, gid, 1);
+            rc |= chgrp_one(child, gid, 1, depth + 1);
         }
         closedir(d);
     }
@@ -637,7 +691,7 @@ static int chgrp_main(int argc, char **argv)
         gid = gr->gr_gid;
     }
     for (int i = optind + 1; i < argc; i++)
-        rc |= chgrp_one(argv[i], gid, recurse);
+        rc |= chgrp_one(argv[i], gid, recurse, 0);
     return rc;
 }
 
@@ -954,6 +1008,21 @@ static int df_main(int argc, char **argv)
     return rc;
 }
 
+/* mount's -o: the kernel has no mount options, so only those that ask for
+   what it does anyway (rw, defaults) are accepted; others are refused */
+static int mount_options(const char *opts)
+{
+    char *copy = strdup(opts), *save, *t;
+    int ok = 1;
+    for (t = strtok_r(copy, ",", &save); t; t = strtok_r(0, ",", &save))
+        if (strcmp(t, "rw") && strcmp(t, "defaults")) {
+            eprintf("mount: unsupported option '%s'\n", t);
+            ok = 0;
+        }
+    free(copy);
+    return ok;
+}
+
 static int mount_main(int argc, char **argv)
 {
     int c;
@@ -961,8 +1030,11 @@ static int mount_main(int argc, char **argv)
     while ((c = getopt(argc, argv, "t:o:")) != -1) {
         if (c == 't')
             type = optarg;
-        else if (c != 'o')
-            die_usage("[-t TYPE] SOURCE DIR  |  mount");
+        else if (c == 'o') {
+            if (!mount_options(optarg))
+                return 1;
+        } else
+            die_usage("[-t TYPE] [-o rw] SOURCE DIR  |  mount");
     }
     if (optind == argc) {
         struct mnt *m;
@@ -975,7 +1047,7 @@ static int mount_main(int argc, char **argv)
         return 0;
     }
     if (argc - optind != 2)
-        die_usage("[-t TYPE] SOURCE DIR  |  mount");
+        die_usage("[-t TYPE] [-o rw] SOURCE DIR  |  mount");
     const char *src = argv[optind], *dir = argv[optind + 1];
     if (!type)
         type = !strcmp(src, "proc") ? "proc" : !strcmp(src, "devfs") ? "devfs" : "efs";
@@ -996,14 +1068,27 @@ static int umount_main(int argc, char **argv)
         const char *target = argv[i];
         char dir[256];
         if (target[0] != '/') {
-            /* a source (disk0p4): where it is mounted */
+            /* a source (disk0p4): where it is mounted; if it is mounted in
+               several places, which one is meant is not guessed */
             struct mnt *m;
-            int n = read_mounts(&m);
+            int n = read_mounts(&m), found = 0;
             for (int k = 0; k < n; k++)
                 if (!strcmp(m[k].source, target)) {
-                    snprintf(dir, sizeof(dir), "%s", m[k].dir);
-                    target = dir;
+                    if (!found++)
+                        snprintf(dir, sizeof(dir), "%s", m[k].dir);
                 }
+            if (found > 1) {
+                eprintf("umount: %s is mounted on several directories:", argv[i]);
+                for (int k = 0; k < n; k++)
+                    if (!strcmp(m[k].source, target))
+                        eprintf(" %s", m[k].dir);
+                eprintf("\numount: name the directory to unmount\n");
+                free(m);
+                rc = 1;
+                continue;
+            }
+            if (found)
+                target = dir;
             if (n >= 0)
                 free(m);
         }
@@ -1041,7 +1126,7 @@ static int truncate_main(int argc, char **argv)
         size = st.st_size;
     } else {
         const char *s = size_arg;
-        if (strchr("+-<>/%", *s))
+        if (*s && strchr("+-<>/%", *s))
             op = *s++;
         char *end;
         size = strtoll(s, &end, 10);
@@ -1073,7 +1158,11 @@ static int truncate_main(int argc, char **argv)
     for (int i = optind; i < argc; i++) {
         struct stat st;
         if (stat(argv[i], &st) < 0) {
-            if (errno != ENOENT || no_create)
+            if (errno != ENOENT) {
+                rc = fail(argv[i]);
+                continue;
+            }
+            if (no_create)
                 continue;
             int fd = open(argv[i], O_WRONLY | O_CREAT, 0666);
             if (fd < 0) {
@@ -1108,6 +1197,34 @@ static int decimals(const char *s)
     return strlen(dot + 1);
 }
 
+/* seq -f's FORMAT: literal text (%% included) and exactly one floating-point
+   conversion, with flags, width and precision; anything else is refused */
+static int seq_format_ok(const char *f)
+{
+    int convs = 0;
+    for (; *f; f++) {
+        if (*f != '%')
+            continue;
+        if (f[1] == '%') {
+            f++;
+            continue;
+        }
+        f++;
+        f += strspn(f, "-+ #0");
+        while (isdigit((unsigned char)*f))
+            f++;
+        if (*f == '.') {
+            f++;
+            while (isdigit((unsigned char)*f))
+                f++;
+        }
+        if (!*f || !strchr("eEfFgGaA", *f))
+            return 0;
+        convs++;
+    }
+    return convs == 1;
+}
+
 static int seq_main(int argc, char **argv)
 {
     const char *fmt = 0, *sep = "\n";
@@ -1135,8 +1252,12 @@ static int seq_main(int argc, char **argv)
     }
     int prec = decimals(a_first) > decimals(a_inc) ? decimals(a_first) : decimals(a_inc);
     char f[64];
+    if (fmt && !seq_format_ok(fmt)) {
+        eprintf("seq: format '%s' must have exactly one floating-point conversion (%%e %%f %%g %%a)\n", fmt);
+        return 1;
+    }
     if (fmt) {
-        snprintf(f, sizeof(f), "%s", fmt);
+        /* FORMAT is used as it is (it can be longer than f) */
     } else if (equal) {
         /* the widest of first and last, as printed */
         char b1[64], b2[64];
@@ -1154,7 +1275,7 @@ static int seq_main(int argc, char **argv)
             break;
         if (count++)
             fputs(sep, stdout);
-        printf(f, v);
+        printf(fmt ? fmt : f, v);
     }
     if (count)
         putchar('\n');

@@ -21,15 +21,21 @@ as many whole entries as fit in
 .I count
 bytes, starting at the descriptor's offset, and moves the offset past
 them.
-Each entry is a fixed-size record of 64 bytes:
+Each entry is a fixed-size record of 68 bytes:
 .PP
 .EX
 struct dirent {
     uint32_t d_ino;       /* inode number */
     uint8_t  d_type;      /* DT_REG, DT_DIR, DT_CHR or DT_LNK */
-    char     d_name[59];  /* NUL-terminated */
+    uint8_t  d_pad[3];
+    char     d_name[60];  /* NUL-terminated */
 };
 .EE
+.PP
+.I d_name
+holds the longest name there is
+.RB ( NAME_MAX ,
+59 bytes) and its NUL.
 .PP
 The entries come in the order the directory keeps them, including
 .B .
@@ -46,7 +52,7 @@ and
 .BR readdir ,
 which call this.
 .SH RETURN VALUE
-The number of bytes stored (a multiple of 64), 0 at the end of the
+The number of bytes stored (a multiple of 68), 0 at the end of the
 directory, or the negated error number.
 .SH ERRORS
 .TP
@@ -61,6 +67,10 @@ is not a directory.
 .B EFAULT
 .I buf
 is not writable memory of the process, and no entry was stored.
+.TP
+.B EINVAL
+.I count
+is smaller than one record, and the directory has another entry.
 .SH NOTES
 This is system call 61, as on Linux for RISC-V, but the records are
 Eunuchs's own: Linux's
@@ -76,14 +86,3 @@ fields.
 .BR lseek (2),
 .BR opendir (3),
 .BR ls (1)
-.SH BUGS
-A
-.I count
-smaller than one record returns 0, as at the end of the directory,
-instead of failing with
-.BR EINVAL .
-.PP
-A name of 59 bytes, the longest efs allows, comes back with its last
-byte cut off:
-.I d_name
-has room for 58 and the NUL.

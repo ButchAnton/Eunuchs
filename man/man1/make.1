@@ -92,7 +92,12 @@ Print the version and exit.
 .PP
 An argument
 .IB var = value
-sets a variable, overriding any assignment to it in the makefile.
+sets a variable, overriding any assignment to it in the makefile; it is
+also put in the environment of the commands and passed on to a
+recursive
+.B $(MAKE)
+through
+.BR MAKEFLAGS .
 .SH MAKEFILES
 .SS Rules
 .EX
@@ -111,9 +116,23 @@ The recipe may also follow a
 .B ;
 on the rule's line.
 A target may appear in several rules; the prerequisites add up.
+Only one of the rules may have a recipe: a later recipe replaces an
+earlier one, with a warning
+.RB ( "overriding recipe for target" ).
 Order-only prerequisites, after
 .BR | ,
 are made first but do not make the target out of date.
+.PP
+In double-colon rules,
+.IB target " :: " prerequisites\fR,
+each rule for the target is separate, with its own prerequisites and
+recipe: a rule's recipe runs when the target does not exist, one of
+that rule's prerequisites is newer, or the rule has no prerequisites.
+A target cannot have both
+.B :
+and
+.B ::
+rules.
 .PP
 Each recipe line is expanded and run on its own with
 .BR "$(SHELL) \-c" ,
@@ -126,6 +145,13 @@ A line may start with
 .B +
 (run it even with
 .BR \-n ).
+A line whose expansion has several lines (a
+.B define
+variable) gives several recipe lines, each with its own
+.BR @ ,
+.B \-
+and
+.BR + .
 If a line fails,
 .B make
 stops (unless
@@ -229,6 +255,12 @@ Run
 .I command
 with the shell and set the variable to its output, newlines turned into
 spaces.
+.TP
+.BI define " var" "\fR [\fB=\fR|\fB:=\fR|\fB+=\fR|\fB?=\fR] ... " endef
+The lines in between, as they are and joined by newlines, are the
+value (recursive unless
+.B :=
+is given).
 .PP
 Values are used as
 .BR $( \fIvar\fP ) ,
@@ -266,7 +298,7 @@ the first prerequisite,
 .B $^
 all the prerequisites,
 .B $+
-the same,
+the same with any repeated ones kept,
 .B $?
 those newer than the target, and
 .B $*
@@ -292,7 +324,10 @@ sets
 .B \-k
 and
 .BR \-B ,
-also exported to the environment).
+then
+.B \-\-
+and the command-line variables, blanks in them escaped with a
+backslash; also exported to the environment).
 .SS Functions
 .BI $( function " " arguments )
 calls a function; arguments are separated by commas.
@@ -391,6 +426,35 @@ Stop with
 .IR text ;
 print it on standard error with the file and line; print it on
 standard output.
+.TP
+.BI call " var" , arg ,...
+The value of
+.I var
+expanded with
+.B $(1)
+the first
+.IR arg ,
+.B $(2)
+the second, and so on, and
+.B $(0)
+the name
+.IR var .
+.TP
+.BI eval " text"
+.I text
+(after expansion) is read as makefile lines, defining variables and
+rules; it expands to nothing.
+.TP
+.BI value " var"
+The value of
+.I var
+without expanding it.
+.PP
+A line made only of function calls that expand to nothing (such as
+.B $(eval ...)
+or
+.BR "$(info ...)" )
+is allowed.
 .SS Directives
 .TP
 .BI include " files\fR, " "\fB\-include \fIfiles\fR, " "\fBsinclude \fIfiles"
@@ -440,6 +504,10 @@ With no prerequisites, the same as
 .B .SUFFIXES
 Its prerequisites are added to the known suffixes; with none, the list
 is emptied.
+.TP
+.B .DEFAULT
+Its recipe is used for any target for which there is no rule at all
+(no explicit rule and no pattern rule), when it has to be made.
 .SH ENVIRONMENT
 Every environment variable but
 .B SHELL
@@ -448,6 +516,21 @@ and
 is a
 .B make
 variable.
+.B MAKEFLAGS
+from a parent
+.B make
+is read at the start: its option letters
+.RB ( n ,
+.BR s ,
+.BR i ,
+.BR k ,
+.BR B ,
+.BR p ,
+.BR q ,
+.BR d )
+are used and the variables after
+.B \-\-
+are set as on the command line (the command line coming after them).
 .B MAKEFLAGS
 is set for the commands.
 .SH EXIT STATUS
@@ -494,36 +577,28 @@ make CFLAGS=\-g bin/esh
 .BR db (1)
 .SH BUGS
 There is no
-.BR define / endef ,
-no
-.BR call ,
-.BR eval ,
-.BR value ,
 .B abspath
 or
 .B realpath
-function, no target-specific or pattern-specific variables, no
-.B .DEFAULT
-(a target nobody can make is an error), and no
+function, no
+.B override define
+or
+.BR undefine ,
+no target-specific or pattern-specific variables, and no
 .BR \-t ,
 .BR \-e ,
 .B \-r
 or
 .BR \-W .
+.B $(call)
+takes at most 15 arguments.
 .PP
-Double-colon rules are read as ordinary rules, and when several rules
-for one target have recipes, the recipes are run one after the other
-instead of the last replacing the others.
-A prerequisite listed twice is kept once, so
-.B $+
-is the same as
-.BR $^ .
-.PP
-.B MAKEFLAGS
-is put in the environment but not read from it, and variables set on
-the command line are not passed on, so a recursive
-.B $(MAKE)
-does not inherit the options or the variables.
+A variable changed in the makefile is not exported with its new value
+unless
+.B export
+is used; nor is
+.B MAKELEVEL
+kept.
 .PP
 Pattern rules are chained only through rules whose prerequisites exist
 or can themselves be made by a rule, at most a few levels deep, and never

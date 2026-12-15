@@ -15,6 +15,7 @@
 #endif
 int ftruncate(int fd, long length);
 int truncate(const char *path, long length);
+unsigned sleep(unsigned seconds);
 int isatty(int fd);
 int fsync(int fd);
 int usleep(unsigned long usec);

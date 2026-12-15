@@ -49,7 +49,8 @@ A partial item at the end is stored but not counted.
 .B fwrite
 returns
 .IR n ,
-or 0 if anything could not be written.
+or, if an error stopped it, the number of whole items written (or left
+in the buffer) before the error.
 Both return 0 if
 .I size
 or
@@ -80,7 +81,5 @@ while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
 .B fread
 does not check
 .IB size " * " n
-for overflow.
-.B fwrite
-returns 0 rather than the number of items written when an error stops
-it part way.
+for overflow, nor does
+.BR fwrite .

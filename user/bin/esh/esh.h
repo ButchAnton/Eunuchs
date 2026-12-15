@@ -141,6 +141,7 @@ struct sh {
     long long start_ms;
     const char *script_name;    /* $0 */
     int lineno;
+    int file_depth;             /* running a script or sourced file (errors say file:line) */
     int term_ok;                /* the terminal answers escape queries */
     int cols, rows;
     char *home;
@@ -425,7 +426,7 @@ int jobs_pending_report(void);
 struct job *job_find(const char *spec);         /* %n %+ %- %str %?str; NULL: current */
 struct job *job_by_index(int i);
 int job_continue(struct job *j, int fg);
-void job_print(struct job *j, int longfmt, int pids);
+void job_print(struct job *j, int longfmt, int pids, int to);  /* to: 1 stdout, 2 stderr */
 void job_free(struct job *j);
 int jobs_any_stopped(void);
 void jobs_hup_all(void);

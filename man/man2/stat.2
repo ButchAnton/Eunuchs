@@ -60,9 +60,11 @@ has one of the types
 .B S_IFCHR
 (device),
 .B S_IFLNK
-(symbolic link) or
+(symbolic link),
 .B S_IFIFO
-(pipe, from
+(pipe) or
+.B S_IFSOCK
+(socket; these two from
 .B fstat
 only), tested with
 .BR S_ISREG ()
@@ -76,7 +78,14 @@ and
 are the seconds of the two times.
 The modification time changes when the file's data is written or
 truncated (for a directory, when an entry is added or removed); the status
-change time is set when the file is created, and by
+change time is set when the file is created, with the modification time,
+and whenever its inode changes:
+.BR chmod (2),
+.BR chown (2),
+.BR link (2),
+.BR unlink (2)
+of one of its names,
+.BR rename (2),
 .BR truncate (2)
 and
 .BR utimensat (2).
@@ -164,7 +173,11 @@ is empty.
 .B ENOTDIR
 A component of
 .I path
-used as a directory is not one.
+used as a directory is not one, or
+.I path
+ends in a slash and does not name a directory (or a symbolic link to one,
+which is then followed, even by
+.BR lstat ).
 .TP
 .B EIO
 An inode could not be read.
@@ -186,16 +199,3 @@ and no separate access time.
 .BR statfs (2),
 .BR ls (1),
 .BR path_resolution (7)
-.SH BUGS
-.BR chmod (2),
-.BR chown (2),
-.BR link (2),
-.BR unlink (2)
-and
-.BR write (2)
-do not change
-.IR st_ctim .
-.PP
-.B fstat
-of a socket reports a pipe
-.RB ( S_IFIFO ).

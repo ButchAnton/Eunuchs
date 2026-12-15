@@ -13,13 +13,14 @@ creates a new, empty file whose name is
 .I template
 with its trailing
 .BR X s
-replaced by random lower-case letters and digits, and prints the name.
+replaced by random letters and digits, and prints the name.
 The template must end with at least three
-.BR X s.
-The file is made with
-.BR mkstemp (3),
-so it did not exist before and is readable and writable only by its
-owner.
+.BR X s;
+each is replaced, however many there are.
+The file is created exclusively (as
+.BR mkstemp (3)
+does), trying other names until one is free, so it did not exist
+before and is readable and writable only by its owner.
 .PP
 Without a
 .IR template ,
@@ -55,8 +56,8 @@ Put the file in the temporary directory, as above (when the template has
 no slash).
 .TP
 .B \-u
-Create nothing; only print a name that did not exist when it was
-chosen.
+Create nothing; only print a name that did not exist (not even as a
+dangling symbolic link) when it was chosen.
 This is unsafe: another program may take the name first.
 .TP
 .B \-q
@@ -82,12 +83,11 @@ mktemp ./log.XXX
 .BR mkstemp (3),
 .BR environ (7)
 .SH BUGS
-A template with fewer than six
+With only three
 .BR X s
-is filled with six and the file then renamed to the shorter name;
-the rename replaces any file that already has that name, so such names
-are not guaranteed unique.
-Use six or more.
+there are 238328 names; when they are taken,
+.B mktemp
+fails after 1000 tries.
 .PP
 There are no long options
 .RB ( \-\-suffix ,

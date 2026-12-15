@@ -321,10 +321,12 @@ static int absolute_path(const char *path, char *out, size_t size)
 
 int vfs_mount_named(const char *source, const char *target, const char *fstype)
 {
-    char path[64];
+    char path[PATH_MAX];
     int r = absolute_path(target, path, sizeof(path));
     if (r)
         return r;
+    if (!strcmp(path, "/"))
+        return -EBUSY;                          /* the root is mounted for good */
     if (!strcmp(fstype, "efs")) {
         int v = swap_find_volume(source);       /* a volume by name or GPT label */
         if (v < 0)
@@ -440,6 +442,12 @@ int vfs_permission(struct inode *ip, int mask)
 {
     u16 uid, gid;
     creds(&uid, &gid);
+    return vfs_access(ip, mask, uid, gid);
+}
+
+/* vfs_permission for given ids (access(2) checks the real ones). ip is locked. */
+int vfs_access(struct inode *ip, int mask, u16 uid, u16 gid)
+{
     if (uid == 0) {
         /* root may do anything, but only executes files with some x bit */
         if ((mask & X_OK) && ip->type == I_FILE && !(ip->mode & 0111))
@@ -508,21 +516,26 @@ static long read_link(struct inode *ip, char *buf, size_t size)
     return n;
 }
 
-/* Is there a component after the current one? */
-static bool more_components(const char *p)
+/* Does the path end in a slash after a name ("dir/")? Then it names a directory. */
+static bool trailing_slash(const char *path)
 {
-    while (*p == '/')
-        p++;
-    return *p != 0;
+    size_t n = strlen(path);
+    if (!n || path[n - 1] != '/')
+        return false;
+    while (n && path[n - 1] == '/')
+        n--;
+    return n > 0;
 }
 
 enum { W_PARENT = 1, W_FOLLOW = 2 };
 
 /*
  * Walk `path`. With W_PARENT, stop at the last component's directory and
- * copy the last component into `name`. Symbolic links met on the way are
- * followed (their target replaces them in the path still to walk); a final
- * one only with W_FOLLOW. More than MAXSYMLINKS of them: ELOOP.
+ * copy the last component into `name` (a trailing slash is the caller's
+ * business: see trailing_slash). Symbolic links met on the way are followed
+ * (their target replaces them in the path still to walk); a final one only
+ * with W_FOLLOW, or when a slash follows it. A path ending in a slash names
+ * a directory: anything else is ENOTDIR. More than MAXSYMLINKS links: ELOOP.
  */
 static struct inode *walk(const char *path, int how, char *name, int *err)
 {
@@ -592,7 +605,7 @@ static struct inode *walk(const char *path, int how, char *name, int *err)
             goto fail;
         }
         ilock(next);
-        if (next->type == I_LNK && (more_components(p) || (how & W_FOLLOW))) {
+        if (next->type == I_LNK && (*p == '/' || (how & W_FOLLOW))) {     /* "/": more, or a trailing slash */
             if (++links > MAXSYMLINKS) {
                 iunlockput(next);
                 iput(ip);
@@ -630,12 +643,23 @@ static struct inode *walk(const char *path, int how, char *name, int *err)
         iput(ip);
         goto fail;
     }
+    bool slash = trailing_slash(buf);   /* the path as rewritten by links */
     kfree(buf);
     kfree(tmp);
     if (parent) {                       /* path was "/" or only "." components */
         iput(ip);
         *err = -EEXIST;
         return NULL;
+    }
+    if (slash) {
+        ilock(ip);
+        bool dir = ip->type == I_DIR;
+        iunlock(ip);
+        if (!dir) {
+            iput(ip);
+            *err = -ENOTDIR;
+            return NULL;
+        }
     }
     return ip;
 fail:
@@ -765,11 +789,13 @@ struct file *vfs_open(const char *path, int flags, int mode, int *err)
         fs_begin_op(sb);
         ilock(dp);
         u32 ino = sb->ops->lookup(dp, name);
-        if (!ino && vfs_permission(dp, W_OK | X_OK)) {
+        int perm = ino ? 0 : trailing_slash(path) ? -EISDIR     /* "new/": only a directory could be */
+                 : vfs_permission(dp, W_OK | X_OK) ? -EACCES : 0;
+        if (perm) {
             iunlockput(dp);
             fs_end_op(sb);
             mutex_unlock(&sb->ns_lock);
-            *err = -EACCES;
+            *err = perm;
             return NULL;
         }
         if (ino) {
@@ -941,6 +967,8 @@ int vfs_symlink(const char *target, const char *linkpath)
     struct inode *ip = NULL;
     if (sb->ops->lookup(dp, name))
         err = -EEXIST;
+    else if (trailing_slash(linkpath))
+        err = -ENOENT;                  /* "new/" would have to be a directory */
     else if (vfs_permission(dp, W_OK | X_OK))
         err = -EACCES;
     else if ((ip = create_in(dp, name, I_LNK, 0777, &err)) != NULL) {
@@ -1058,9 +1086,17 @@ int vfs_unlink(const char *path, bool want_dir)
 {
     char name[EFS_NAMELEN + 1];
     int err;
+    if (!want_dir && trailing_slash(path)) {
+        /* "x/" names a directory: ENOTDIR (or ENOENT) unless it is one, then EISDIR */
+        struct inode *ip = namei(path, &err);
+        if (!ip)
+            return err;
+        iput(ip);
+        return -EISDIR;
+    }
     struct inode *dp = nameiparent(path, name, &err);
     if (!dp)
-        return err;
+        return err == -EEXIST ? (want_dir ? -EBUSY : -EISDIR) : err;   /* "/" */
     struct super_block *sb = dp->sb;
     bool can = sb->ops->unlink || sb->ops->remove;
     if (!strcmp(name, ".") || !strcmp(name, "..") || !can) {
@@ -1110,6 +1146,9 @@ int vfs_link(const char *oldpath, const char *newpath, bool follow)
         iunlock(ip);
     } else if (ip->type == I_DIR) {
         err = -EPERM;                   /* no hard links to directories */
+        iunlock(ip);
+    } else if (trailing_slash(newpath)) {
+        err = -ENOENT;                  /* "new/" would have to be a directory */
         iunlock(ip);
     } else {
         ip->nlink++;
@@ -1161,11 +1200,11 @@ int vfs_rename(const char *oldpath, const char *newpath)
     int err;
     struct inode *odp = nameiparent(oldpath, oname, &err);
     if (!odp)
-        return err;
+        return err == -EEXIST ? -EBUSY : err;   /* "/" */
     struct inode *ndp = nameiparent(newpath, nname, &err);
     if (!ndp) {
         iput(odp);
-        return err;
+        return err == -EEXIST ? -EBUSY : err;
     }
     struct super_block *sb = odp->sb;
     if (ndp->sb != sb) {
@@ -1208,6 +1247,10 @@ int vfs_rename(const char *oldpath, const char *newpath)
     ilock(ip);
     bool isdir = ip->type == I_DIR;
     iunlock(ip);
+    if (!isdir && (trailing_slash(oldpath) || trailing_slash(newpath))) {
+        err = -ENOTDIR;                 /* "x/" names a directory */
+        goto out_ip;
+    }
     if (isdir && is_ancestor(ip, ndp)) {
         err = -EINVAL;                  /* moving a directory into itself */
         goto out_ip;
@@ -1254,12 +1297,14 @@ int vfs_rename(const char *oldpath, const char *newpath)
         sb->ops->write_inode(odp);
     }
     iunlock(odp);
+    ilock(ip);
     if (isdir && ndp != odp) {          /* fix the moved directory's ".." */
-        ilock(ip);
         sb->ops->unlink(ip, "..");
         sb->ops->link(ip, "..", ndp->ino);
-        iunlock(ip);
     }
+    ip->ctime = rtc_time_ns();          /* a status change, as POSIX allows (and Linux does) */
+    sb->ops->write_inode(ip);
+    iunlock(ip);
 out_ip:
     iput(ip);
 out:
@@ -1270,7 +1315,12 @@ out:
     return err;
 }
 
-/* Build the absolute path of directory `cwd` by walking "..". */
+/*
+ * Build the absolute path of directory `cwd` by walking "..", up to the root
+ * however deep: each level adds at least two bytes, so a path that does not
+ * fit ends the climb with ERANGE. A directory its parent doesn't list (it
+ * was removed): ENOENT.
+ */
 int vfs_getcwd(struct inode *cwd, char *buf, size_t size)
 {
     char tmp[PATH_MAX];
@@ -1278,9 +1328,7 @@ int vfs_getcwd(struct inode *cwd, char *buf, size_t size)
     tmp[pos] = '\0';
     struct inode *cur = idup(cwd);
 
-    for (int depth = 0; depth < 64; depth++) {
-        if (cur == root_inode)
-            break;
+    while (cur != root_inode) {
         if (cur == cur->sb->root) {     /* climb out of a mount */
             struct inode *c = idup(cur->sb->covered);
             iput(cur);
@@ -1290,7 +1338,11 @@ int vfs_getcwd(struct inode *cwd, char *buf, size_t size)
         ilock(cur);
         u32 up = cur->sb->ops->lookup(cur, "..");
         iunlock(cur);
-        struct inode *parent = iget(cur->sb, up);
+        struct inode *parent = up ? iget(cur->sb, up) : NULL;
+        if (!parent) {
+            iput(cur);
+            return up ? -ENOMEM : -ENOENT;
+        }
         ilock(parent);
         struct kdirent de;
         u64 off = 0;
@@ -1304,10 +1356,14 @@ int vfs_getcwd(struct inode *cwd, char *buf, size_t size)
         iunlock(parent);
         iput(cur);
         cur = parent;
-        size_t len = strlen(de.name);
-        if (!found || len + 1 > pos) {
+        if (!found) {
             iput(cur);
-            return found ? -ERANGE : -ENOENT;
+            return -ENOENT;
+        }
+        size_t len = strlen(de.name);
+        if (len + 1 > pos) {
+            iput(cur);
+            return -ERANGE;
         }
         pos -= len;
         memcpy(tmp + pos, de.name, len);
@@ -1328,8 +1384,8 @@ void *vfs_read_all(const char *path, size_t *size, int *err)
         return NULL;
     ilock(ip);
     if (ip->type != I_FILE) {
+        *err = ip->type == I_DIR ? -EISDIR : -EACCES;     /* before iunlockput frees it */
         iunlockput(ip);
-        *err = ip->type == I_DIR ? -EISDIR : -EACCES;
         return NULL;
     }
     if (ip->size > (16UL << 20)) {

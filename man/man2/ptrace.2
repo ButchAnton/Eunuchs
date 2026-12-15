@@ -200,14 +200,20 @@ after
 .BR SEGV_MAPERR ,
 .BR SEGV_ACCERR ,
 .BR ILL_ILLOPC ,
-.BR BUS_ADRALN )
+.B BUS_ADRALN
+for a misaligned access,
+.B BUS_ADRERR
+for a page that could not be had: past the end of a mapped file, out of
+memory, an I/O error)
 and
 .I si_addr
 (the faulting address, or the pc of the
 .B ebreak
 or illegal instruction, or the entry point after
 .BR execve );
-otherwise
+otherwise (a signal sent by
+.BR kill (2),
+even one for which an earlier fault was reported)
 .B SI_USER
 and 0.
 .TP
@@ -331,18 +337,6 @@ and its fork, exec and exit events,
 .BR PTRACE_INTERRUPT ,
 .BR PTRACE_LISTEN ,
 hardware breakpoints and watchpoints.
-.PP
-.I si_code
-is 1 for every fault but
-.BR SEGV_ACCERR :
-a
-.B SIGBUS
-from a page fault (out of memory, past the end of a mapped file, an I/O
-error) is reported as
-.BR BUS_ADRALN .
-A later stop for the same signal sent by
-.BR kill (2)
-reports the code and address of the earlier fault.
 .PP
 A
 .B PTRACE_READ

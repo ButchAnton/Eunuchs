@@ -67,6 +67,7 @@ extern struct buffer *buffers, *cur;
 struct buffer *buf_new(const char *path);
 int buf_load(struct buffer *b, const char *path);   /* 0, or -1 with message set */
 int buf_save(struct buffer *b, const char *path);
+int buf_write(struct buffer *b, const char *path, int adopt);   /* adopt: take the name */
 void buf_free(struct buffer *b);
 void buf_insert(struct buffer *b, int y, int x, const char *text, int len, int *ey, int *ex);
 char *buf_delete(struct buffer *b, int y1, int x1, int y2, int x2);  /* heap, the deleted text */

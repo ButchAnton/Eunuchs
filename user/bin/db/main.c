@@ -994,7 +994,8 @@ static void help(void)
 static int repeatable(const char *cmd)
 {
     static const char *const r[] = { "s", "step", "n", "next", "si", "stepi", "ni", "nexti", "c",
-                                     "continue", "x", "l", "list", "u", "until", "finish", "up", "down", 0 };
+                                     "cont", "continue", "x", "l", "list", "u", "until", "advance",
+                                     "fin", "finish", "up", "down", 0 };
     for (int i = 0; r[i]; i++)
         if (!strcmp(cmd, r[i]))
             return 1;
@@ -1390,10 +1391,49 @@ static char *find_program(const char *name)
     return xstrdup(name);
 }
 
+static void usage_help(void)
+{
+    printf("usage: db [OPTIONS] PROG [ARGS...]\n"
+           "       db [OPTIONS] --args PROG ARGS...\n"
+           "       db [OPTIONS] -p PID [PROG]\n"
+           "\n"
+           "Debug PROG (found in $PATH like a command), running it with ARGS, or the\n"
+           "running process PID. Compile with tcc -g for source-level debugging.\n"
+           "\n"
+           "Options:\n"
+           "  -ex CMD     run the db command CMD at start-up (up to 16, in order)\n"
+           "  -x FILE|CMD run the commands in FILE, one per line (if it names a\n"
+           "              readable file), or else the command CMD itself\n"
+           "  -batch      exit after the start-up commands\n"
+           "  --args      PROG's arguments follow it (they may begin with -)\n"
+           "  -p PID      attach to a running process\n"
+           "  --help      show this help\n"
+           "\n"
+           "Commands (help at the (db) prompt shows these too; Enter repeats\n"
+           "step, next, continue, finish, until, up, down, x and list):\n");
+    help();
+}
+
+/* Run the db commands in a file (-x FILE), as if typed; returns 1 after quit. */
+static int run_command_file(FILE *f)
+{
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char *t = trim(line);
+        if (!*t || *t == '#')
+            continue;
+        printf("(db) %s\n", t);
+        if (command(t))
+            return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int attach_pid = 0, batch = 0;
     char *cmds[16];
+    int cmd_file[16];           /* -x: try cmds[k] as a file of commands first */
     int ncmds = 0;
     int i = 1;
     for (; i < argc; i++) {
@@ -1404,11 +1444,17 @@ int main(int argc, char **argv)
             break;
         } else if (!strcmp(argv[i], "-batch") || !strcmp(argv[i], "--batch"))
             batch = 1;
-        else if ((!strcmp(argv[i], "-ex") || !strcmp(argv[i], "-x")) && i + 1 < argc && ncmds < 16)
+        else if ((!strcmp(argv[i], "-ex") || !strcmp(argv[i], "-x")) && i + 1 < argc && ncmds < 16) {
+            cmd_file[ncmds] = argv[i][1] == 'x';
             cmds[ncmds++] = argv[++i];
-        else if (argv[i][0] == '-') {
-            fprintf(stderr, "usage: db [-ex CMD]... [-batch] PROG [ARGS...]\n"
-                            "       db --args PROG ARGS...\n       db -p PID [PROG]\n");
+        } else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-help") || !strcmp(argv[i], "-h")) {
+            usage_help();
+            return 0;
+        } else if (argv[i][0] == '-') {
+            fprintf(stderr, "db: unknown option: %s\n"
+                            "usage: db [-ex CMD]... [-x FILE]... [-batch] PROG [ARGS...]\n"
+                            "       db --args PROG ARGS...\n       db -p PID [PROG]\n"
+                            "(db --help for more)\n", argv[i]);
             return 2;
         } else
             break;
@@ -1449,6 +1495,17 @@ int main(int argc, char **argv)
         report((struct stop){ .kind = STOP_STEP }, 1);
     }
     for (int k = 0; k < ncmds; k++) {
+        if (cmd_file[k]) {
+            struct stat st;
+            FILE *f = stat(cmds[k], &st) == 0 && S_ISREG(st.st_mode) ? fopen(cmds[k], "r") : 0;
+            if (f) {
+                int quit = run_command_file(f);
+                fclose(f);
+                if (quit)
+                    return 0;
+                continue;
+            }
+        }
         printf("(db) %s\n", cmds[k]);
         char buf[512];
         snprintf(buf, sizeof(buf), "%s", cmds[k]);

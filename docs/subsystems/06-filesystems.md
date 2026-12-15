@@ -21,7 +21,7 @@ This subsystem turns one or more virtio disks, and directories shared by the hos
 - The TTY line discipline (`tty_ops`, `kernel/drivers/tty.c`). devfs only exposes it as `/dev/console`, `/dev/tty0` and `/dev/tty`.
 - Sockets (`kernel/net/socket.c`). They are `struct file`s with their own `chr_ops`, and they plug into `ppoll` through `chr_ops.poll`.
 - Credentials and the `chmod`/`chown`/`access`/`utimensat` system calls. These live in `kernel/proc/cred.c`, but they use `vfs_permission`, `namei` and `write_inode` from this subsystem.
-- `exec`, which reads a whole program with `vfs_read_all` (`kernel/proc/proc.c`).
+- `exec`, which reads a whole program (or a `#!` script, then its interpreter) with `vfs_read_all` (`kernel/proc/proc.c`).
 - The generators behind most `/proc` files (`pmm_print`, `tcp_print`, ...). procfs only calls them.
 
 ## Source map
@@ -141,7 +141,7 @@ file block bn            where
   - `root`: the root inode of this filesystem.
   - `covered`: the directory it is mounted on, `NULL` for `/`.
   - `ns_lock`: a mutex that serializes all namespace changes.
-  - `path[64]` (where it is mounted), `source[32]` (what: `disk0p4`, a 9P tag, `devfs`, `proc`), `priv` (efs: `struct efs_info`), and `errors`, which counts `fs_error` reports.
+  - `path[PATH_MAX]` (where it is mounted; `mount(2)` takes targets up to `PATH_MAX`), `source[32]` (what: `disk0p4`, a 9P tag, `devfs`, `proc`), `priv` (efs: `struct efs_info`), and `errors`, which counts `fs_error` reports.
   - `dev`: the mount's number, 1, 2, … in the order `vfs_mount_disk` is called (`/` is 1, then `/home`, `/boot` and `/boot.old` when those volumes exist, `/dev`, `/proc`, and the 9P shares), reported as `st_dev`.
 - **`struct inode`**: one in-memory copy per (sb, ino) while referenced.
   - `refcnt` is protected by `icache_lock`. Everything else is protected by `lock`, a mutex.
@@ -407,15 +407,16 @@ All directory operations run with the directory's inode locked:
    4. `..` at the root of a mounted filesystem continues from the covered directory in the parent filesystem; at `/` it stays at `/`.
    5. It looks up the name with `ops->lookup`; a missing name is `-ENOENT`.
    6. It `iget`s the result and unlocks the directory, so only one inode is locked at a time.
-   7. If the result is a symbolic link, and either more components follow or the caller wants a final link followed (`W_FOLLOW`), it reads the target and puts it in place of the link in the path still to walk (a 2 × `PATH_MAX` buffer). An absolute target continues from `/`, a relative one from the directory that holds the link. More than `MAXSYMLINKS` (40) links in one lookup is `-ELOOP`; an empty target is `-ENOENT`.
+   7. If the result is a symbolic link, and either a slash follows it (more components, or a trailing slash) or the caller wants a final link followed (`W_FOLLOW`), it reads the target and puts it in place of the link in the path still to walk (a 2 × `PATH_MAX` buffer). An absolute target continues from `/`, a relative one from the directory that holds the link. More than `MAXSYMLINKS` (40) links in one lookup is `-ELOOP`; an empty target is `-ENOENT`.
    8. Otherwise it releases the directory and continues with the result, or with the root of the filesystem mounted on it (`cross_mount`).
-3. If `parent` is set and the loop ran out (the path was `/` or only `.`), it returns `-EEXIST`.
+3. If `parent` is set and the loop ran out (the path was `/` or only `.`), it returns `-EEXIST`. `vfs_unlink` turns that into `-EBUSY` for `rmdir` and `-EISDIR` for `unlink`, and `vfs_rename` into `-EBUSY`.
+4. A path (as rewritten by links) that ends in a slash after a name (`trailing_slash`) must name a directory: anything else is `-ENOTDIR`. In `parent` mode the slash is the caller's business: `vfs_open` with `O_CREAT` gives `-EISDIR` for a new `name/`, `vfs_symlink` and `vfs_link` `-ENOENT`, `vfs_unlink` (not `rmdir`) resolves the path with `namei` (so `-ENOTDIR`, `-ENOENT`, or `-EISDIR` for a directory), and `vfs_rename` `-ENOTDIR` when the source is not a directory.
 
 `..` after a link goes to the parent of where the link led (the physical parent), as in Linux. Only `AT_FDCWD` is accepted as `dirfd`: `get_path` in `file.c` returns `-EINVAL` for any other `dirfd` with a relative path.
 
 ### Permission checks
 
-`vfs_permission(ip, mask)` uses the current process's effective uid and gid; kernel threads count as root.
+`vfs_permission(ip, mask)` uses the current process's effective uid and gid; kernel threads count as root. It calls `vfs_access(ip, mask, uid, gid)`, which does the check for given ids (`faccessat` passes the real ones).
 
 - **uid 0:** everything is allowed, except executing a regular file that has no `x` bit at all.
 - **Everyone else:** exactly one class of bits applies: owner if the euid matches, else group if the egid matches, else other. All bits in `mask & 7` must be present.
@@ -427,13 +428,14 @@ Where the checks happen:
 | Operation | Check |
 |---|---|
 | each directory searched by `walk` | `X_OK` |
+| `chdir` | `X_OK` on the directory itself |
 | create (`vfs_open` with `O_CREAT`), `mkdir`, `unlink`, `link`, `rename` | `W_OK\|X_OK` on the parent; for `rename`, both parents |
 | `open` | `R_OK` for `O_RDONLY`/`O_RDWR`; `W_OK` for `O_WRONLY`/`O_RDWR`, or whenever `O_TRUNC` is given |
 | `open` of a device or `/proc` file | `-EACCES` for an access mode its `chr_ops` cannot serve (no `write` or no `read`) |
 | `exec` (`kernel/proc/proc.c`) | `X_OK` on a regular file |
 | `chmod` (`cred.c: chmod_inode`) | owner or root |
 | `chown` | root only |
-| `faccessat` | `vfs_permission` with the effective ids |
+| `faccessat` | `vfs_access` with the real ids (POSIX `access`); `EINVAL` for a mode with bits other than `R_OK\|W_OK\|X_OK` |
 
 ### Opening and creating (`vfs_open`)
 
@@ -498,8 +500,8 @@ All of these take `sb->ns_lock` and run as one transaction, so each is atomic ac
   - `openat` sets `FD_CLOEXEC` from `O_CLOEXEC`.
   - `dup` takes the lowest free slot.
   - `fcntl(F_DUPFD / F_DUPFD_CLOEXEC)` takes the lowest free slot at or after the argument.
-  - `dup3` replaces a slot (`-EINVAL` if `oldfd == newfd`) and closes the old file.
-- **`fcntl`** supports `F_GETFD`/`F_SETFD` (only `FD_CLOEXEC`), `F_GETFL`, and `F_SETFL`, which may change only `O_APPEND` and `O_NONBLOCK`.
+  - `dup3` replaces a slot (`-EINVAL` if `oldfd == newfd`, or for a flag other than `O_CLOEXEC`) and closes the old file.
+- **`fcntl`** supports `F_GETFD`/`F_SETFD` (only `FD_CLOEXEC`), `F_GETFL`, and `F_SETFL`, which may change only `O_APPEND` and `O_NONBLOCK`. `O_NONBLOCK` is honoured by pipes (below), the tty (`tty_read`: `-EAGAIN` when nothing is readable) and sockets.
 - **`fork`** (`files_fork`): dups every file and copies the flags and `idup(cwd)`. **`exec`** (`files_exec`): closes `FD_CLOEXEC` descriptors. **`exit`** (`files_close_all`): closes everything and drops `cwd`, clearing the `cwd` pointer under `proc_lock`.
 - **`file_close`**: drops `refcnt` under `file_lock`. On the last reference it calls `cops->close` and `iput(ip)` (which may free an unlinked inode) and frees the file.
 - **`lseek`**:
@@ -508,31 +510,33 @@ All of these take `sb->ns_lock` and run as one transaction, so each is atomic ac
   - Seeking past EOF is allowed, and a later write leaves a hole.
 - **`fstat` / `fstatat`**: `vfs_stat` fills `struct stat`.
   - `st_mode` = mode | `S_IFDIR`/`S_IFCHR`/`S_IFREG`; `st_blocks` = ⌈size/512⌉ (0 for devices); `st_dev` is the mount's number, `sb->dev`, so (`st_dev`, `st_ino`) identifies a file across filesystems. Times are POSIX `struct timespec`s: `st_mtim` and `st_ctim` hold seconds and nanoseconds split from the inode's nanosecond `mtime`/`ctime`, and `st_mtime`/`st_ctime` are macros for their `tv_sec` (until this change they were `u64` nanosecond fields). efs keeps no access time, so `st_atim`/`st_atime` are macros for the modification time. Filesystems that keep no times (devfs, procfs) report the boot time (`boot_time_ns`, from the RTC minus the uptime).
-  - A pipe gets `S_IFIFO|0600`. For a procfs snapshot, `st_size` is the snapshot's length.
+  - A pipe gets `S_IFIFO|0600`, a socket (`cops == &sock_ops`) `S_IFSOCK|0600`. For a procfs snapshot, `st_size` is the snapshot's length.
 - **`utimensat`** (88, `kernel/proc/cred.c: do_utimensat`), behind libc's `utimensat`, `futimens` and `touch`:
   - A NULL path means the open file `dirfd` (that is `futimens`); otherwise `dirfd` must be `AT_FDCWD` (`EINVAL`) and the path is looked up.
   - `times` NULL means now. Otherwise `times[0]` (access time) is ignored and `times[1]` gives the modification time: `UTIME_NOW`, `UTIME_OMIT` (change nothing), or an explicit time (`tv_nsec` must be in 0..999,999,999 and `tv_sec` ≥ 0, else `EINVAL`).
   - Permissions: root, or the owner, may do anything. Others may only set the time to now, and only with write permission through the group or other bits; an explicit time gives `EPERM`, a missing write permission `EACCES`. A filesystem without `write_inode` (devfs, procfs) gives `EPERM`.
   - It sets `mtime` and sets `ctime` to now, inside a transaction, and writes the inode. Like `chmod`, it begins the transaction before taking the inode lock (see Concurrency).
-- **`getdents64`**: fills fixed 64-byte `struct dirent` records (`d_ino`, `d_type`, `d_name[59]`) and advances `f->off` after each record it copies.
-- **`chdir`**: requires a directory and swaps `p->cwd` under `proc_lock`.
-- **`getcwd`**: returns the length including the NUL.
+- **`getdents64`**: fills fixed 68-byte `struct dirent` records (`d_ino`, `d_type`, 3 bytes of padding, `d_name[60]`: a 59-byte name and its NUL; a static assertion keeps it larger than `EFS_NAMELEN`) and advances `f->off` after each record it copies. A `count` too small for one record gives `-EINVAL` when there is an entry to return (0 still means the end).
+- **`chdir`**: requires a directory with search permission (`-ENOTDIR`, `-EACCES`) and swaps `p->cwd` under `proc_lock`.
+- **`getcwd`**: returns the length including the NUL. `vfs_getcwd` climbs `..` to the root however deep (each level adds at least two bytes to a `PATH_MAX` buffer, so the climb ends with `-ERANGE` if the path does not fit), and gives `-ENOENT` when a parent does not list the directory (it was removed).
+- **`symlinkat`**: `strncpy_from_user` already fails with `-ENAMETOOLONG` for a target of `PATH_MAX` bytes or more.
+- **`mount`**: `vfs_mount_named` refuses `/` as the target (`-EBUSY`; the boot mounts `/` with `vfs_mount_disk`).
 - **`sync` and `fsync`**: both first write back file pages dirtied through shared mappings (`pc_writeback`: all files for `sync`, the file for `fsync`). `sync` then calls `vfs_sync_all`, which calls the optional `fs_ops.sync` of every mount (the mount list only grows at boot, so it is walked without a lock); `fsync(fd)` calls `vfs_sync` on the file's filesystem (pipes and sockets: nothing). For efs, `efs_sync` is `log_sync`: if the log holds blocks or is committing, it increments `syncing` (which stops `log_begin` from starting new top-level operations), sleeps on the log's wait queue (`wait_what = "log commit"`) until `seq` passes its current value + 1, that is, until the next commit has finished, or until the log is idle and empty, then decrements `syncing` and wakes the queue. The wait is therefore bounded by the operations already running, not by a stream of new ones: with a shell loop appending to a file nonstop, `sync` takes about 44 ms. Calling `log_sync` inside a transaction panics (it would wait for its own commit). So every write that had returned before the call is on disk when it returns. (They used to do nothing, on the claim that every transaction is already on disk, which is false when an operation ends while others run: its blocks wait in the log until the last of them ends.) `reboot(2)` calls `vfs_sync_all` before restarting or powering off. 9pfs has no `sync`.
 
 ### Pipes
 
-`pipe_create` allocates the `struct pipe` and a page, plus two files that share it (`f->priv`); `pipe2` installs them. `O_CLOEXEC` is honored; `O_NONBLOCK` is ignored.
+`pipe_create` allocates the `struct pipe` and a page, plus two files that share it (`f->priv`), with `f->flags` `O_RDONLY` and `O_WRONLY`; `pipe2` installs them. `O_CLOEXEC` sets `FD_CLOEXEC` on both; `O_NONBLOCK` is added to both files' flags (as `fcntl(F_SETFL)` can later); any other flag is `-EINVAL`.
 
 **`pipe_read`:**
 
-- While the pipe is empty and writers remain, it releases the mutex and waits interruptibly on `rwait` (`"pipe read"`); a signal gives `-ERESTARTSYS`.
+- While the pipe is empty and writers remain, it releases the mutex and waits interruptibly on `rwait` (`"pipe read"`); a signal gives `-ERESTARTSYS`. With `O_NONBLOCK` it returns `-EAGAIN` instead of waiting.
 - It then copies `min(n, buffered)` bytes, handling the wrap at 4096, and wakes `wwait`.
 - An empty pipe with no writers returns 0 (EOF).
 
 **`pipe_write`:**
 
 - With no readers left it sends `SIGPIPE` and returns `-EPIPE` (or the partial count).
-- When the pipe is full it wakes the readers and waits interruptibly on `wwait` (`"pipe write"`).
+- When the pipe is full it wakes the readers and waits interruptibly on `wwait` (`"pipe write"`). With `O_NONBLOCK` it returns the count so far, or `-EAGAIN`; and a non-blocking write of at most `PIPE_BUF` (= `PIPE_SIZE`, 4096) bytes that does not fit in the free space writes nothing (`-EAGAIN`), as POSIX asks.
 - It copies as much as fits and loops until all `n` bytes are written. Writes larger than the free space are therefore split, and **concurrent writers can interleave**.
 
 **`pipe_close`:** decrements `readers` or `writers` under the mutex and wakes both queues. Then it decrements `ends` atomically **as its very last access to the pipe**; whoever reaches 0 unlinks the pipe from the list and frees it. This lets both ends close at the same time on different CPUs.
@@ -577,7 +581,7 @@ Reads (`proc_read`) and seeks then work on this snapshot, so a reader always see
 
 **Generators:**
 
-- **Global files**: the same print functions the monitor uses (`pmm_print`, `bcache_print`, `vfs_mounts_print`, ...). `uptime`, `loadavg` (`loadavg_print`: three averages, running/total threads, the last pid), `mounts` (`vfs_mounts_list`), `trace` (the last 200 events), `stat` (`uptime_ms`, `cpus`, a `cpuN idle_ms X switches Y` line per CPU, `procs`, `procs_running`, `procs_blocked`) and `drop_caches` are local.
+- **Global files**: the same print functions the monitor uses (`pmm_print`, `bcache_print`, `vfs_mounts_print`, ...). `uptime`, `loadavg` (`loadavg_print`: three averages, running/total threads, the last pid), `mounts` (`vfs_mounts_list`), `trace` (the last 200 events), `stat` (`uptime_ms`, `cpus`, a `cpuN idle_ms W user_ms X system_ms Y switches Z` line per CPU, `procs`, `procs_running`, `procs_blocked`) and `drop_caches` are local.
 - **`/proc/net/*`**: generated with the network mutex `net_lock` held (`NET_GEN`).
 - **`/proc/<pid>/*`** (`gen_pid`): generated with `proc_lock` held, so the process cannot be freed meanwhile.
   - `status`: pid, ppid, name, state, tid, waiting, switches, syscalls, RSS, ids, umask, process group, session, and signal masks plus caught and ignored signals; then the fields `ps` needs: `ustate` (the Unix state letter: R, S, D for an uninterruptible sleep, T, t for a tracing stop, Z), `start_ms` (start time, ms since boot), `cpu_ms` (CPU time including the current slice, `thread_cpu_ticks`), `vsz_kib` (sum of the VMAs), `tty` (`console` or `-`), `tpgid` (the terminal's foreground group), `psr` (the CPU it last ran on), and the memory fields `swap_kib`, `min_flt`, `maj_flt` and `cow` (pages copied on write).
@@ -909,24 +913,21 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 **Missing features:**
 - No `*at` system calls relative to a directory fd, no read-only or remount mounts (`mount(2)` ignores its flags), no forced or lazy unmount (`umount2` ignores `MNT_FORCE` and `MNT_DETACH`), no atime.
 - Symbolic links are efs only (9pfs shows the host's as regular files; devfs and procfs have none). `open(O_CREAT)` of a dangling link fails with `ENOENT` instead of creating the target. A link's own mode is always 0777 and `chmod`/`chown` follow it (there is no `lchown`).
-- `ctime` is set only when the inode is allocated and by `utimensat`: `chmod`, `chown` and `link` do not update it.
 - No access time: `utimensat` ignores `times[0]` and `stat` reports the modification time as `st_atime`.
 - `utimensat` accepts only `AT_FDCWD` (or a NULL path with an fd) and ignores its flags, so `AT_SYMLINK_NOFOLLOW` sets the target's time, not the link's.
 - `st_dev` is a mount sequence number, not derived from the disk: it can change between boots if the set of mounts changes (for example `/home` attached or not), and a failed mount still uses up a number.
 - Ids are 16 bits; there are no supplementary groups and no sticky bit.
-- `faccessat` checks the effective ids, where POSIX uses the real ids.
-- `chdir` does not require search (`X`) permission on the target directory itself.
+- `faccessat` (system call 48) has no flags argument, so there is no `AT_EACCESS`; Linux's `faccessat2` is missing. Path search during `faccessat` still uses the effective ids.
 
 **Limits:**
-- 32 descriptors per process. `PATH_MAX` 256. Names up to 59 bytes, but `struct dirent.d_name` is 59 bytes including the NUL, so `getdents64` truncates a 59-byte name to 58 bytes (`do_getdents64` uses `strlcpy`).
+- 32 descriptors per process. `PATH_MAX` 256. Names up to 59 bytes (`struct dirent.d_name` holds 60 with the NUL).
 - The inode count is fixed when mkfs makes the disk (one per 32 KiB, at least 1024). A 64-block log per filesystem.
 - Up to four disks (`MAX_DISKS`) and 16 volumes (`MAX_VOLUMES`), of which four are mounted at boot, by name: `root` (or the first non-boot efs volume, else volume 0) on `/`, and `home`, `boot`, `boot.old` on their directories; others with `mount(2)`. Only disks 0 and 1 have whole-disk `/dev` nodes (and their partitions `disk0p1`, ...). If two volumes carry the same name, the lower-numbered one wins silently. The kernel uses the backup GPT when the primary is damaged, but never repairs the primary.
 - All volumes share the 128 buffers of the cache.
 - Directories never shrink.
 
 **Pipes:**
-- `O_NONBLOCK` is ignored, whether given to `pipe2` or set later with `fcntl`.
-- Writes of at most 4096 bytes are not atomic with respect to other writers (no `PIPE_BUF` guarantee).
+- Blocking writes of at most 4096 bytes are not atomic with respect to other writers (no `PIPE_BUF` guarantee; non-blocking ones are).
 - A zero-length `read` on an empty pipe that still has writers blocks.
 
 **`ppoll`:**
@@ -958,8 +959,6 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 **Mount-time validation:** `efs_mount` checks only magic, block size and version. A damaged superblock with bad region boundaries is trusted. This now matters more, since `disk.img` persists across kernel changes.
 
 **Bugs found while reading:**
-- `vfs_read_all` reads `ip->type` after `iunlockput(ip)` on its error path, a use after free when that was the last reference.
-- `vfs_getcwd` stops after 64 levels and returns the partial path as success. It also calls `strlen(de.name)` before checking `found`, which reads an uninitialized buffer when the parent directory has no entries.
 - There is a window between `free_inode` and the final `--refcnt` in `iput`. A concurrent `efs_alloc_inode` can claim the just-freed inode number and `iget` the stale in-memory inode, which is still `valid` with `type == I_FREE`. `create_in` would then write the inode back as free.
 - `DBG_FSCRASH` has no privilege check, so any user can stop the machine at the next commit.
 
@@ -976,7 +975,7 @@ Export them to Perfetto as described in `DEBUGGING.md`.
    - Alternatively, have `efs_alloc_inode` refuse an inode number that is still in the cache.
 
    This prevents a new file from being written back as `EFS_T_FREE`. Impact: high. Effort: small.
-4. **Fix the use after free in `vfs_read_all`**: save `ip->type` before calling `iunlockput`. Impact: medium. Effort: small.
+4. **Fix the use after free in `vfs_read_all`**: done; it reads `ip->type` before `iunlockput`.
 5. **Use `alloc_lock` (or atomics) for `bhint` and the free counters**: the lock is already declared in `struct efs_info`. Unsynchronized `nfree_blocks--`/`++` can drift under SMP, and `mounts` and the ktest rely on the counter. Impact: medium. Effort: small.
 6. **Bound transaction size in truncate and unlink**:
    - Stop logging indirect blocks that `free_ind` is about to free.
@@ -997,13 +996,13 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 
     Impact: medium. Effort: small.
 11. **Pipe semantics**:
-    - Honor `O_NONBLOCK`, both from `pipe2` flags and from `F_SETFL`, returning `-EAGAIN`.
+    - Honor `O_NONBLOCK`, both from `pipe2` flags and from `F_SETFL`, returning `-EAGAIN`: done.
     - Return 0 immediately for zero-length reads.
-    - Make writes of ≤ `PIPE_SIZE` bytes atomic by waiting until the whole write fits.
+    - Make blocking writes of ≤ `PIPE_SIZE` bytes atomic by waiting until the whole write fits (non-blocking ones are).
 
     Programs like shells and `select` loops depend on these. Impact: medium. Effort: small.
-12. **Fix the `getdents64` name truncation**: widen `struct dirent.d_name` to 60 bytes, or reject 59-byte names in `efs_link`, so that every name that can be created can also be listed intact. This is an ABI change (`lib/include/uapi/fs.h`, `user/` libc). Impact: low. Effort: small.
-13. **Harden `vfs_getcwd`**: return `-ENAMETOOLONG` when the depth limit is hit instead of returning a partial path, and do not touch `de` unless an entry was found. Impact: low. Effort: small.
+12. **Fix the `getdents64` name truncation**: done; `struct dirent.d_name` is 60 bytes.
+13. **Harden `vfs_getcwd`**: done; it climbs to the root however deep and does not touch `de` unless an entry was found.
 14. **Restrict the crash-injection hook**: require `euid == 0` for `DBG_FSCRASH` in `kernel/proc/syscall.c`, so unprivileged users (e.g. `guest`) cannot stop the machine. Impact: low. Effort: small.
 15. **9pfs follow-ups**: reclaim nodes and clunk their fids when their inodes are freed; a short-lived attribute and dentry cache to cut the round trips; map host uids to guest uids (or present the share as owned by one guest user); symbolic links (`Treadlink`, `Tsymlink`); `Tfsync` for `fsync`; names longer than 59 bytes. Impact: medium. Effort: medium.
 16. **A mount table instead of fixed names**: read `/etc/fstab` (label → path) from the root filesystem in `vfs_init`, or add a `mount` system call taking a disk number or label; and give every disk a `/dev/diskN` node. Impact: medium. Effort: medium.

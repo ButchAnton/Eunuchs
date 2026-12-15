@@ -47,7 +47,9 @@ struct ptrace_siginfo {
 #define SEGV_MAPERR  1          /* no mapping at the address */
 #define SEGV_ACCERR  2          /* mapped, but not with that access */
 #define ILL_ILLOPC   1
-#define BUS_ADRALN   1
+#define BUS_ADRALN   1          /* misaligned access */
+#define BUS_ADRERR   2          /* a page that cannot be had: past the end of a mapped
+                                   file, out of memory, an I/O error */
 
 struct ptrace_io {
     uint64_t addr;              /* in the traced process */

@@ -4,7 +4,14 @@
  * The core functions reduce their argument and sum a series in 128-bit
  * long double (soft float), then round to double: slow-ish, but accurate
  * to the last bit or two, and short enough to read.
+ *
+ * Errors are reported as C99 says when math_errhandling has MATH_ERRNO:
+ * a domain error (sqrt(-1), log(-1), asin(2), fmod(x, 0), sin(inf), pow(-8,
+ * 1/3.)) sets errno to EDOM and returns NaN; a pole error (log(0), pow(0,
+ * -1)) and overflow or underflow to zero (exp(1000), pow(10, -400)) set it
+ * to ERANGE. Errno is never cleared.
  */
+#include <errno.h>
 #include <math.h>
 #include <stdint.h>
 
@@ -18,6 +25,28 @@ union dbits {
     double d;
     uint64_t u;
 };
+
+/* ---- errors ---- */
+
+static double domain_error(void)
+{
+    errno = EDOM;
+    return ((double)NAN);
+}
+
+static int is_inf(double x)
+{
+    return x == HUGE_VAL || x == -HUGE_VAL;
+}
+
+/* R came from finite arguments: an infinity is an overflow and a zero an
+   underflow (callers only use this where an exact zero can't happen). */
+static double range_check(double r)
+{
+    if (is_inf(r) || r == 0)
+        errno = ERANGE;
+    return r;
+}
 
 /* ---- classification and bits ---- */
 
@@ -71,10 +100,8 @@ double frexp(double x, int *exp)
     return b.d;
 }
 
-double ldexp(double x, int exp)
+static double ldexp_(double x, int exp)
 {
-    if (x == 0 || x != x || __fpclassify(x) == FP_INFINITE)
-        return x;
     while (exp > 1000) {
         x *= 0x1p1000;
         exp -= 1000;
@@ -94,6 +121,13 @@ double ldexp(double x, int exp)
     }
     b.u = (uint64_t)(exp + 1022 + 1023) << 52;
     return x * b.d * 0x1p-1022;
+}
+
+double ldexp(double x, int exp)
+{
+    if (x == 0 || x != x || __fpclassify(x) == FP_INFINITE)
+        return x;
+    return range_check(ldexp_(x, exp));
 }
 
 double scalbn(double x, int exp) { return ldexp(x, exp); }
@@ -179,8 +213,10 @@ double modf(double x, double *ip)
 
 double fmod(double x, double y)
 {
-    if (y == 0 || x != x || y != y || __fpclassify(x) == FP_INFINITE)
-        return (x * y) / (x * y);
+    if (x != x || y != y)
+        return x + y;
+    if (y == 0 || __fpclassify(x) == FP_INFINITE)
+        return domain_error();
     double ax = fabs(x), ay = fabs(y);
     if (ax < ay)
         return x;
@@ -228,11 +264,15 @@ static inline float hw_sqrtf(float x)
 
 double sqrt(double x)
 {
+    if (x < 0)
+        return domain_error();
     return hw_sqrt(x);
 }
 
 long double sqrtl(long double x)
 {
+    if (x < 0)
+        return domain_error();
     if (x <= 0 || x != x || x == ((long double)HUGE_VAL))
         return x == 0 || x == ((long double)HUGE_VAL) ? x : ((long double)NAN);
     long double g = hw_sqrt((double)x);
@@ -267,7 +307,10 @@ double hypot(double x, double y)
     y = fabs(y);
     if (__fpclassify(x) == FP_INFINITE || __fpclassify(y) == FP_INFINITE)
         return HUGE_VAL;
-    return (double)sqrtl((ld)x * x + (ld)y * y);
+    double r = (double)sqrtl((ld)x * x + (ld)y * y);
+    if (is_inf(r) && x == x && y == y)
+        errno = ERANGE;
+    return r;
 }
 
 /* ---- exponentials and logarithms (long double cores) ---- */
@@ -315,12 +358,17 @@ static ld logl_(ld x)
 
 double exp(double x)
 {
-    if (x != x)
-        return x;
-    return (double)expl_(x);
+    if (x != x || is_inf(x))
+        return x > 0 || x != x ? x : 0;
+    return range_check((double)expl_(x));
 }
 
-double exp2(double x) { return x != x ? x : (double)expl_((ld)x * LN2); }
+double exp2(double x)
+{
+    if (x != x || is_inf(x))
+        return x > 0 || x != x ? x : 0;
+    return range_check((double)expl_((ld)x * LN2));
+}
 
 double expm1(double x)
 {
@@ -328,16 +376,21 @@ double expm1(double x)
         ld r = x;
         return (double)(r + r * r / 2 + r * r * r / 6);
     }
-    return (double)(expl_(x) - 1);
+    double r = (double)(expl_(x) - 1);
+    if (r == HUGE_VAL && x != HUGE_VAL)
+        errno = ERANGE;
+    return r;
 }
 
 static double log_special(double x)
 {
     if (x != x || x == HUGE_VAL)
         return x;
-    if (x == 0)
+    if (x == 0) {
+        errno = ERANGE;             /* a pole */
         return -HUGE_VAL;
-    return ((double)NAN);           /* x < 0 */
+    }
+    return domain_error();          /* x < 0 */
 }
 
 double log(double x) { return x > 0 && x < HUGE_VAL ? (double)logl_(x) : log_special(x); }
@@ -368,8 +421,10 @@ double pow(double x, double y)
     int y_int = y == trunc(y);
     int y_odd = y_int && fabs(y) < 0x1p53 && fmod(y, 2) != 0;
     if (x == 0) {
-        if (y < 0)
+        if (y < 0) {
+            errno = ERANGE;         /* a pole */
             return y_odd ? copysign(HUGE_VAL, x) : HUGE_VAL;
+        }
         return y_odd ? x : 0;
     }
     if (__fpclassify(y) == FP_INFINITE) {
@@ -384,7 +439,7 @@ double pow(double x, double y)
         return y > 0 ? (y_odd ? x : -x) : (y_odd ? -0.0 : 0);
     }
     if (x < 0 && !y_int)
-        return ((double)NAN);
+        return domain_error();
     if (y_int && fabs(y) <= 64) {
         /* exact-ish repeated squaring */
         ld r = 1, b = x;
@@ -395,10 +450,10 @@ double pow(double x, double y)
             b *= b;
             n >>= 1;
         }
-        return (double)(y < 0 ? 1 / r : r);
+        return range_check((double)(y < 0 ? 1 / r : r));
     }
     ld r = expl_((ld)y * logl_(fabs(x)));
-    return (double)(x < 0 && y_odd ? -r : r);
+    return range_check((double)(x < 0 && y_odd ? -r : r));
 }
 
 /* ---- trigonometry ---- */
@@ -455,8 +510,10 @@ static ld cos_series(ld r)
 
 double sin(double x)
 {
-    if (x != x || __fpclassify(x) == FP_INFINITE)
-        return ((double)NAN);
+    if (x != x)
+        return x;
+    if (__fpclassify(x) == FP_INFINITE)
+        return domain_error();
     ld r;
     switch (reduce(x, &r)) {
     case 0: return (double)sin_series(r);
@@ -468,8 +525,10 @@ double sin(double x)
 
 double cos(double x)
 {
-    if (x != x || __fpclassify(x) == FP_INFINITE)
-        return ((double)NAN);
+    if (x != x)
+        return x;
+    if (__fpclassify(x) == FP_INFINITE)
+        return domain_error();
     ld r;
     switch (reduce(x, &r)) {
     case 0: return (double)cos_series(r);
@@ -481,8 +540,10 @@ double cos(double x)
 
 double tan(double x)
 {
-    if (x != x || __fpclassify(x) == FP_INFINITE)
-        return ((double)NAN);
+    if (x != x)
+        return x;
+    if (__fpclassify(x) == FP_INFINITE)
+        return domain_error();
     ld r;
     int q = reduce(x, &r);
     ld s = sin_series(r), c = cos_series(r);
@@ -550,14 +611,14 @@ double atan2(double y, double x)
 double asin(double x)
 {
     if (x < -1 || x > 1)
-        return ((double)NAN);
+        return domain_error();
     return atan2(x, (double)sqrtl(1 - (ld)x * x));
 }
 
 double acos(double x)
 {
     if (x < -1 || x > 1)
-        return ((double)NAN);
+        return domain_error();
     return atan2((double)sqrtl(1 - (ld)x * x), x);
 }
 
@@ -566,13 +627,19 @@ double sinh(double x)
     if (fabs(x) < 1e-5)
         return x + x * x * x / 6;
     ld e = expl_(x);
-    return (double)((e - 1 / e) / 2);
+    double r = (double)((e - 1 / e) / 2);
+    if (is_inf(r) && !is_inf(x))
+        errno = ERANGE;
+    return r;
 }
 
 double cosh(double x)
 {
     ld e = expl_(x);
-    return (double)((e + 1 / e) / 2);
+    double r = (double)((e + 1 / e) / 2);
+    if (is_inf(r) && !is_inf(x) && x == x)
+        errno = ERANGE;
+    return r;
 }
 
 double tanh(double x)
@@ -590,11 +657,20 @@ double tanh(double x)
 /* ---- float versions ---- */
 
 float fabsf(float x) { return (float)fabs(x); }
-float sqrtf(float x) { return hw_sqrtf(x); }
+float sqrtf(float x) { return x < 0 ? (float)domain_error() : hw_sqrtf(x); }
 float floorf(float x) { return (float)floor(x); }
 float ceilf(float x) { return (float)ceil(x); }
 float sinf(float x) { return (float)sin(x); }
 float cosf(float x) { return (float)cos(x); }
-float powf(float x, float y) { return (float)pow(x, y); }
-float expf(float x) { return (float)exp(x); }
+/* (a result that fits a double may still overflow or underflow a float) */
+static float to_float(double d)
+{
+    float f = (float)d;
+    if ((is_inf(f) && !is_inf(d)) || (f == 0 && d != 0))
+        errno = ERANGE;
+    return f;
+}
+
+float powf(float x, float y) { return to_float(pow(x, y)); }
+float expf(float x) { return to_float(exp(x)); }
 float logf(float x) { return (float)log(x); }

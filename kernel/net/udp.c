@@ -85,7 +85,7 @@ void udp_input(struct netbuf *nb)
 
 int udp_output(struct socket *s, u32 dst, u16 dport, const void *data, u32 len)
 {
-    if (len > ETH_MTU - 20 - sizeof(struct udp_hdr))
+    if (len > UDP_MAX_PAYLOAD)
         return -EMSGSIZE;
     u32 src = s->laddr ? s->laddr : ip_source_for(dst);
     if (!src)

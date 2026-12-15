@@ -65,6 +65,18 @@ The day of the month, space-padded, 1 to 31.
 .BR %Y\-%m\-%d ,
 the ISO 8601 date.
 .TP
+.B %G
+The ISO 8601 week-based year: the year that the week of
+.B %V
+belongs to, which differs from
+.B %Y
+for a few days around January 1.
+.TP
+.B %g
+The last two digits of
+.BR %G ,
+00 to 99.
+.TP
 .B %H
 The hour, 00 to 23.
 .TP
@@ -125,6 +137,10 @@ The day of the week, 0 (Sunday) to 6.
 The week of the year, 00 to 53, weeks starting on Sunday (days before
 the first Sunday are in week 0).
 .TP
+.B %V
+The ISO 8601 week, 01 to 53: weeks start on Monday, and week 1 is the
+one that holds the year's first Thursday.
+.TP
 .B %W
 The same with weeks starting on Monday.
 .TP
@@ -182,12 +198,6 @@ strftime(buf, sizeof(buf), "%Y\-%m\-%d %H:%M:%S %Z", gmtime(&t));
 .BR ctime (3),
 .BR time (3)
 .SH BUGS
-There is no
-.BR %G ,
-.B %g
-or
-.B %V
-(ISO 8601 week-based year and week number).
 Field widths and flags such as
 .B %\-d
 or

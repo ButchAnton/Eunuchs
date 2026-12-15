@@ -26,6 +26,11 @@
 #define M_SQRT2 1.41421356237309504880
 #define M_SQRT1_2 0.707106781186547524401
 
+/* Errors are reported in errno (EDOM, ERANGE); there are no exception flags. */
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling MATH_ERRNO
+
 #define FP_NAN 0
 #define FP_INFINITE 1
 #define FP_ZERO 2

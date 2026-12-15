@@ -67,7 +67,12 @@ goes to the end of the file.
 .B O_NONBLOCK
 Calls on the descriptor fail with
 .B EAGAIN
-instead of waiting (sockets only; see
+instead of waiting: reads of pipes, the terminal and sockets, writes to
+pipes and sockets, and
+.BR accept (2)
+and
+.BR connect (2)
+(see
 .BR fcntl (2)).
 .TP
 .B O_DIRECTORY
@@ -165,7 +170,11 @@ is relative.
 .TP
 .B EISDIR
 .I path
-is a directory, and writing was asked for.
+is a directory, and writing was asked for; or
+.I path
+ends in a slash and does not exist, and
+.B O_CREAT
+would make a regular file of it.
 .TP
 .B ELOOP
 .B O_NOFOLLOW
@@ -194,7 +203,9 @@ A component of
 .I path
 used as a directory is not one, or
 .B O_DIRECTORY
-was given and the file is not a directory.
+was given, or
+.I path
+ends in a slash, and the file is not a directory.
 .TP
 .B ENOSPC
 The filesystem has no free inode or block for the new file.

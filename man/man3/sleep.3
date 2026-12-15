@@ -3,12 +3,9 @@
 sleep, sleep_ms \- wait for a number of seconds or milliseconds
 .SH SYNOPSIS
 .nf
-.B #include <time.h>
-.PP
-.BI "unsigned sleep(unsigned " seconds );
-.PP
 .B #include <unistd.h>
 .PP
+.BI "unsigned sleep(unsigned " seconds );
 .BI "unsigned sleep_ms(unsigned long " ms );
 .fi
 .SH DESCRIPTION
@@ -40,15 +37,9 @@ set to
 if a signal is pending when it ends.
 .SH NOTES
 .B sleep
-is declared in
-.I <unistd.h>
-on other systems; on Eunuchs it is declared in
+is also declared in
 .IR <time.h> ,
-which
-.I <unistd.h>
-does not include, so include
-.I <time.h>
-to use it.
+where earlier versions of Eunuchs had it.
 There is no
 .B alarm
 or interval timer, and

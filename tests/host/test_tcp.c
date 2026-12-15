@@ -281,7 +281,8 @@ static void reset_on_close_with_unread_data(void)
         tick();
     CHECK(tcp_get_state(a) == TCP_CLOSED && tcp_get_error(a) == -ECONNRESET,
           "reset: A state %s error %d", tcp_state_name(tcp_get_state(a)), tcp_get_error(a));
-    CHECK(tcp_send(a, "x", 1) == -EPIPE, "reset: send after reset is EPIPE");
+    CHECK(tcp_send(a, "x", 1) == -ECONNRESET, "reset: send after reset is ECONNRESET");
+    CHECK(tcp_send(a, "x", 1) == -EPIPE, "reset: then (error reported) EPIPE");
     tcp_close(a);
     tcp_close(l);
     for (int i = 0; i < 40000; i++)

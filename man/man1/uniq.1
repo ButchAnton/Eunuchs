@@ -32,6 +32,9 @@ Write only lines that were repeated (one copy of each).
 .TP
 .B \-u
 Write only lines that were not repeated.
+With
+.B \-d
+as well, nothing is written.
 .TP
 .B \-i
 Ignore case when comparing.
@@ -64,10 +67,6 @@ sort list | uniq \-d
 .BR sort (1),
 .BR comm (1)
 .SH BUGS
-.B \-d
-and
-.B \-u
-together write every line, not none.
 There are no
 .B \-z
 or

@@ -37,7 +37,16 @@ when the attempt is over, and
 .B SO_ERROR
 .RB ( getsockopt (2))
 then gives its result.
-A socket whose earlier attempt failed can connect again.
+Calling
+.B connect
+again while the attempt is in progress fails with
+.B EALREADY
+(non-blocking) or waits for it (blocking: this is also what a connect
+interrupted by a signal does when it is restarted); once it is over, the
+next call returns 0 if it succeeded (then
+.BR EISCONN ),
+or its error if that has not been reported yet.
+A socket whose earlier attempt failed, and said so, can connect again.
 .PP
 For a
 .B SOCK_DGRAM
@@ -84,7 +93,9 @@ The socket has
 set and the connection is being made.
 .TP
 .B EALREADY
-A connection attempt on the socket is still in progress.
+The socket has
+.B O_NONBLOCK
+set and a connection attempt on it is still in progress.
 .TP
 .B EISCONN
 The socket is connected already.
@@ -94,6 +105,9 @@ The peer answered with a reset: nothing listens on that port.
 .TP
 .B ETIMEDOUT
 The peer did not answer.
+.TP
+.B ECONNABORTED
+The attempt ended without a reason being left to report.
 .TP
 .B ENETUNREACH
 No interface routes to the address.
@@ -105,7 +119,9 @@ The socket was not bound, and no ephemeral port is free.
 A signal arrived while it was waiting, and its handler was not installed
 with
 .BR SA_RESTART .
-The connection attempt goes on.
+The connection attempt goes on (call
+.B connect
+again to wait for it, or wait for the socket to become writable).
 .TP
 .B ENOMEM
 The kernel is out of memory.
@@ -123,12 +139,3 @@ address is not supported.
 .BR getsockname (2),
 .BR setsockopt (2),
 .BR ppoll (2)
-.SH BUGS
-A TCP connect interrupted by a signal and then restarted (after an
-.B SA_RESTART
-handler, or after the process was stopped and continued) does not wait for
-the attempt: the restarted call fails with
-.B EALREADY
-if it is still in progress, or
-.B EISCONN
-if it has succeeded.

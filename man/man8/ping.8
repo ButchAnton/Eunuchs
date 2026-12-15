@@ -6,17 +6,15 @@ ping \- send ICMP echo requests to a host
 .RB [ \-c
 .IR count ]
 .RB [ \-i
-.IR ms ]
+.IR interval ]
 .RB [ \-s
 .IR size ]
 .RB [ \-W
-.IR ms ]
+.IR timeout ]
 .I host
 .SH DESCRIPTION
 .B ping
-sends
-.I count
-ICMP echo requests to
+sends ICMP echo requests to
 .I host
 and prints a line for each reply, with its size, where it came from, its
 sequence number and the round-trip time:
@@ -28,14 +26,32 @@ PING gateway (10.0.2.2): 56 data bytes
 64 bytes from 10.0.2.2: icmp_seq=3 time=0.388 ms
 64 bytes from 10.0.2.2: icmp_seq=4 time=0.420 ms
 \-\-\- gateway ping statistics \-\-\-
-4 packets transmitted, 4 received, 0% packet loss
+4 packets transmitted, 4 received, 0% packet loss, time 3002ms
 rtt min/avg/max = 0.388/0.531/0.912 ms
 .EE
 .PP
-After each request it waits for its reply, up to the timeout, then
-waits the interval before sending the next.
-At the end it prints how many requests were sent and answered, and the
-shortest, average and longest round-trip times.
+As on Linux, it sends a request every
+.I interval
+(counted from one request to the next, whenever the replies come) until
+it is interrupted, or until it has sent
+.I count
+of them and their replies are in or the
+.I timeout
+has passed since the last.
+An interrupt (the interrupt character,
+.BR ^C )
+stops it, and it prints the statistics: how many requests were sent and
+answered, the time from the first request to the last, and the shortest,
+average and longest round-trip times.
+.PP
+Each reply is matched to the request it answers by its sequence number.
+A reply to a request that was not sent is ignored, so the count received
+never exceeds the count sent.
+A second reply to the same request is printed with
+.B (DUP!)
+after it and counted apart, as
+.BI + n " duplicates"
+in the statistics.
 .PP
 .I host
 is a dotted-quad IPv4 address,
@@ -52,18 +68,24 @@ uses a raw socket, which only root may open.
 The kernel itself answers echo requests, so any Eunuchs machine replies
 to
 .BR ping .
+Errors go to the standard error.
 .SH OPTIONS
 .TP
 .BI \-c " count"
 Send
 .I count
-requests (default 4).
+requests (at least 1), then stop.
+Without it,
+.B ping
+runs until it is interrupted.
 .TP
-.BI \-i " ms"
-Wait
-.I ms
-milliseconds between a reply (or the timeout) and the next request
-(default 1000).
+.BI \-i " interval"
+Send a request every
+.I interval
+seconds (default 1).
+A fraction may be given
+.RB ( 0.2 );
+the least is 0.001.
 .TP
 .BI \-s " size"
 Send
@@ -72,20 +94,25 @@ bytes of data after the 8-byte ICMP header (default 56, at least 8, at
 most 1400).
 The first 8 bytes of the data are the time it was sent.
 .TP
-.BI \-W " ms"
-Wait up to
-.I ms
-milliseconds for each reply (default 1000).
+.BI \-W " timeout"
+After the last of
+.I count
+requests, wait up to
+.I timeout
+seconds (default 1, a fraction allowed) for the replies still due.
 .SH EXIT STATUS
-0 if any reply came back; 1 if none did; 2 if
+0 if any reply came back; 1 if none did; 2 for a usage error (an unknown
+option, a value that is not a number, or no
+.IR host ),
+a
 .I host
-is missing or not understood, or the socket cannot be made (the caller is
+that is not understood, or a socket that cannot be made (the caller is
 not root).
 .SH EXAMPLES
 .EX
 ping gateway
-ping \-c 10 \-i 200 localhost
-ping \-s 1400 \-W 3000 10.0.2.2
+ping \-c 10 \-i 0.2 localhost
+ping \-c 4 \-s 1400 \-W 3 10.0.2.2
 .EE
 .SH SEE ALSO
 .BR ifconfig (8),
@@ -93,20 +120,9 @@ ping \-s 1400 \-W 3000 10.0.2.2
 .BR nc (1),
 .BR socket (2)
 .SH BUGS
-Unlike the Linux
-.BR ping ,
-it stops after 4 requests by default and cannot run until interrupted;
-the interval and the timeout are in milliseconds, not seconds; and an
-interrupt ends it without the statistics.
-.PP
-The interval is counted from the reply, not from the previous request,
-so requests go out every round-trip time plus the interval.
-A late reply to an earlier request is printed and counted when it comes,
-so the count received can exceed the count sent.
-.PP
-Number arguments are not checked: one that is not a number counts as 0.
-Every other word is taken as the
-.IR host ,
-the last one counting, so an unknown option is a host that is not
-understood.
-Messages, errors included, go to the standard output.
+There is no
+.B mdev
+(deviation) in the statistics, and none of Linux's other options
+(flood, record route, a deadline, a pattern).
+Sequence numbers are 16 bits: a reply more than 65535 requests late is
+taken for a newer one.

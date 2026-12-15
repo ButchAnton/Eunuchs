@@ -14,6 +14,9 @@ makes the directory
 (following symbolic links) the process's working directory, where
 relative paths start
 .RB ( path_resolution (7)).
+It needs search (execute) permission on
+.I path
+itself, as on every directory above it.
 The working directory is inherited by
 .BR fork (2)
 and kept across
@@ -35,8 +38,9 @@ is not a directory, or a component used as a directory is not one.
 does not exist, or is empty.
 .TP
 .B EACCES
-Search permission is denied on a directory above
-.IR path .
+Search permission is denied on
+.I path
+or on a directory above it.
 .TP
 .B EFAULT
 .I path
@@ -60,7 +64,3 @@ and no
 .BR open (2),
 .BR path_resolution (7),
 .BR sh (1)
-.SH BUGS
-Search permission on
-.I path
-itself is not checked.

@@ -30,14 +30,20 @@ The samples go into a 2 MiB buffer per CPU; when one is full, further
 samples on that CPU are counted as dropped.
 .PP
 .B profile
-is the user's front end to it:
+is the user's front end to it.
+Only root may start, stop, clear and dump the profiler (the others get
+\(lqOperation not permitted\(rq); anyone may read the report.
 .TP
 .BR start " [\fIhz\fP]"
 Start sampling,
 .I hz
 times a second (default 500; at least 100, the scheduler's tick, and at
-most 5000).
-If the profiler is already running, nothing changes.
+most 5000, in steps of 100).
+If the profiler is already running, it switches to
+.I hz
+(with no
+.IR hz ,
+it keeps its rate) and keeps the samples it has.
 .TP
 .B stop
 Stop sampling; the samples are kept.
@@ -71,6 +77,7 @@ Clear the samples, start the profiler at the default rate, run
 (found through
 .BR PATH ),
 wait for it, stop, and print the report.
+A command that cannot be run is reported, and there is no report.
 This is the easy way to profile one program; but every CPU is sampled,
 so whatever else runs meanwhile is in the report too.
 .SH FILES
@@ -80,7 +87,13 @@ The report
 .RB ( proc (5)).
 .SH EXIT STATUS
 0 on success; 1 if the profiler could not start (no memory for the
-buffers) or the dump could not be written; 2 for an unknown subcommand.
+buffers), the dump could not be written or
+.I /proc/profile
+could not be read; 2 for an unknown subcommand.
+.B run
+exits with the command's status (128 plus the signal's number if a
+signal killed it), 127 if the command was not found and 126 if it could
+not be run.
 .SH EXAMPLES
 .EX
 profile run make \-C /usr/src
@@ -108,11 +121,5 @@ It is reached through
 .BR monitor (7),
 .BR bootparam (7)
 .SH BUGS
-Any user may start, stop, clear and read the profiler, which samples the
-whole system.
-.B "profile run"
-ignores the command's exit status, and a command that cannot be run is
-not reported (the report is just nearly empty).
-The usage message goes to standard output.
 .B dump
 needs QEMU's semihosting, which the Makefile's QEMU targets turn on.

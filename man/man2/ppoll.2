@@ -93,8 +93,26 @@ are cut to whole milliseconds); a zero time does not wait at all, and a
 null
 .I timeout
 waits for ever.
+.PP
+If
 .I sigmask
-is ignored.
+is not NULL, it replaces the caller's mask of blocked signals for the
+duration of the call, as with
+.BR sigsuspend (2):
+a program can keep a signal blocked, test for it, and then wait in
+.B ppoll
+with a mask that unblocks it, without a race.
+If such a signal interrupts the call, its handler runs before the old mask
+is put back; otherwise the old mask is back when
+.B ppoll
+returns.
+.PP
+A signal whose handler runs makes the call fail with
+.BR EINTR ,
+whatever
+.BR SA_RESTART .
+A signal without a handler (one that stops the process, which is then
+continued) restarts the call, which still ends at its original deadline.
 .PP
 .B poll
 is
@@ -113,19 +131,22 @@ returns the count, or the negated error number (it does not set
 .TP
 .B EINVAL
 .I nfds
-is more than 64.
+is more than 64, or
+.I timeout
+has a negative field or nanoseconds over 999999999.
 .TP
 .B EFAULT
-.I fds
-or
+.IR fds ,
 .I timeout
+or
+.I sigmask
 is not accessible memory of the process.
 .TP
 .B EINTR
-A signal arrived before any descriptor was ready.
-The call is never restarted, even after an
+A signal handler ran before any descriptor was ready.
+The call is not restarted after a handler, even an
 .B SA_RESTART
-handler.
+one (as on Linux).
 .TP
 .B ENOMEM
 The kernel is out of memory.
@@ -139,14 +160,11 @@ system call, as on Linux for RISC-V.
 is defined but never reported.
 .SH SEE ALSO
 .BR select (2),
+.BR sigsuspend (2),
 .BR read (2),
 .BR write (2),
 .BR pipe (2),
 .BR socket (2),
 .BR tty (4)
 .SH BUGS
-The signal mask argument of
-.B ppoll
-is ignored, so it cannot be used to wait for a signal without a race.
-.PP
 At most 64 descriptors can be watched at once.

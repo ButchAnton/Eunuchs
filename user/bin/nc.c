@@ -4,7 +4,10 @@
  *   nc -l [-u] [-k] [-v] port      listen (TCP: one connection; -k: keep
  *                                  accepting; UDP: answer the last sender)
  * At the end of stdin the sending side is shut down (FIN) and nc keeps
- * printing until the other side closes too.
+ * printing until the other side closes too. In UDP listen mode standard
+ * input is not read until the first datagram arrives (so what is typed
+ * before then waits, and is sent to that sender). Errors always go to
+ * standard error; -v adds progress messages there.
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -40,14 +43,17 @@ static int write_all(int fd, const char *p, long n)
     return 0;
 }
 
-/* Shuttle data between stdin/stdout and a connected socket. */
+/* Shuttle data between stdin/stdout and a connected socket. UDP: PEER is
+   where to send; with !HAVE_PEER (listening) it is each datagram's sender. */
 static int pump(int s, int udp, struct sockaddr_in *peer, int have_peer)
 {
-    int stdin_open = 1;
+    int stdin_open = 1, listening = udp && !have_peer;
     for (;;) {
         struct pollfd p[2] = { { s, POLLIN, 0 }, { 0, POLLIN, 0 } };
+        /* until a UDP listener has heard from someone, stdin waits unread */
+        int use_stdin = stdin_open && (!udp || have_peer);
         /* UDP has no end-of-stream: after stdin ends, wait a second for replies */
-        int n = poll(p, stdin_open ? 2 : 1, !stdin_open && udp ? 1000 : -1);
+        int n = poll(p, use_stdin ? 2 : 1, !stdin_open && udp ? 1000 : -1);
         if (n == 0)
             return 0;
         if (n < 0) {
@@ -60,18 +66,18 @@ static int pump(int s, int udp, struct sockaddr_in *peer, int have_peer)
             socklen_t fl = sizeof(from);
             long r = recvfrom(s, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
             if (r < 0) {
-                say("nc: receive: %s%.0d\n", strerror(errno), 0);
+                eprintf("nc: receive: %s\n", strerror(errno));
                 return 1;
             }
             if (r == 0 && !udp)
                 return 0;                       /* the other side is done */
-            if (udp && !have_peer) {
-                *peer = from;
+            if (listening) {
+                *peer = from;                   /* answer the last sender */
                 have_peer = 1;
             }
             write_all(1, buf, r);
         }
-        if (stdin_open && (p[1].revents & (POLLIN | POLLHUP))) {
+        if (use_stdin && (p[1].revents & (POLLIN | POLLHUP))) {
             long r = read(0, buf, sizeof(buf));
             if (r <= 0) {
                 stdin_open = 0;
@@ -81,12 +87,11 @@ static int pump(int s, int udp, struct sockaddr_in *peer, int have_peer)
             }
             long off = 0;
             while (off < r) {
-                long w = udp ? (have_peer ? sendto(s, buf + off, (size_t)(r - off), 0,
-                                                   (struct sockaddr *)peer, sizeof(*peer))
-                                          : (long)(r - off))
+                long w = udp ? sendto(s, buf + off, (size_t)(r - off), 0, (struct sockaddr *)peer,
+                                      sizeof(*peer))
                              : send(s, buf + off, (size_t)(r - off), 0);
                 if (w < 0) {
-                    say("nc: send: %s%.0d\n", strerror(errno), 0);
+                    eprintf("nc: send: %s\n", strerror(errno));
                     return 1;
                 }
                 off += w;
@@ -97,7 +102,7 @@ static int pump(int s, int udp, struct sockaddr_in *peer, int have_peer)
 
 int main(int argc, char **argv)
 {
-    int listen_mode = 0, udp = 0, keep = 0;
+    int listen_mode = 0, udp = 0, keep = 0, bad = 0;
     const char *host = NULL, *port_s = NULL;
     for (int i = 1; i < argc; i++) {
         if (argv[i][0] == '-' && argv[i][1]) {
@@ -106,6 +111,10 @@ int main(int argc, char **argv)
                 else if (*c == 'u') udp = 1;
                 else if (*c == 'k') keep = 1;
                 else if (*c == 'v') verbose = 1;
+                else {
+                    eprintf("nc: unknown option -- '%c'\n", *c);
+                    bad = 1;
+                }
             }
         } else if (!host && !listen_mode) {
             host = argv[i];
@@ -115,14 +124,14 @@ int main(int argc, char **argv)
     }
     if (listen_mode && !port_s)
         port_s = host;
-    if (!port_s || (!listen_mode && !host)) {
-        printf("usage: nc [-uv] host port | nc -l [-ukv] port\n");
+    if (bad || !port_s || (!listen_mode && !host)) {
+        eprintf("usage: nc [-uv] host port | nc -l [-ukv] port\n");
         return 2;
     }
     int port = atoi(port_s);
     int s = socket(AF_INET, udp ? SOCK_DGRAM : SOCK_STREAM, 0);
     if (s < 0) {
-        printf("nc: socket: %s\n", strerror(errno));
+        eprintf("nc: socket: %s\n", strerror(errno));
         return 1;
     }
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
@@ -130,7 +139,7 @@ int main(int argc, char **argv)
         int one = 1;
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
         if (bind(s, (struct sockaddr *)&a, sizeof(a)) < 0) {
-            printf("nc: bind port %d: %s\n", port, strerror(errno));
+            eprintf("nc: bind port %d: %s\n", port, strerror(errno));
             return 1;
         }
         if (udp) {
@@ -144,7 +153,7 @@ int main(int argc, char **argv)
             socklen_t pl = sizeof(peer);
             int c = accept(s, (struct sockaddr *)&peer, &pl);
             if (c < 0) {
-                printf("nc: accept: %s\n", strerror(errno));
+                eprintf("nc: accept: %s\n", strerror(errno));
                 return 1;
             }
             say("nc: connection from %s:%d\n", inet_ntoa(peer.sin_addr), ntohs(peer.sin_port));
@@ -156,11 +165,11 @@ int main(int argc, char **argv)
         return 0;
     }
     if (resolve_host(host, &a.sin_addr)) {
-        printf("nc: unknown host %s\n", host);
+        eprintf("nc: unknown host %s\n", host);
         return 1;
     }
     if (connect(s, (struct sockaddr *)&a, sizeof(a)) < 0) {
-        printf("nc: connect to %s port %d: %s\n", host, port, strerror(errno));
+        eprintf("nc: connect to %s port %d: %s\n", host, port, strerror(errno));
         return 1;
     }
     say("nc: connected to %s port %d\n", host, port);

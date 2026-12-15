@@ -254,7 +254,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-v"))
             verbose = 1;
         else {
-            printf("usage: stress [-j workers] [-t seconds] [-n iterations] [-v]\n");
+            fprintf(stderr, "usage: stress [-j workers] [-t seconds] [-n iterations] [-v]\n");
             return 2;
         }
     }

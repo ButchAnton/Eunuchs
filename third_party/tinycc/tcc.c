@@ -28,6 +28,9 @@
 #endif
 #include "tcctools.c"
 
+#define TCC_HELP_STR_(x) #x
+#define TCC_HELP_STR(x) TCC_HELP_STR_(x)
+
 static const char help[] =
     "Tiny C Compiler "TCC_VERSION" - Copyright (C) 2001-2006 Fabrice Bellard\n"
     "Usage: tcc [options...] [-o outfile] [-c] infile(s)...\n"
@@ -61,8 +64,14 @@ static const char help[] =
     "  -soname      set name for shared library to be used at runtime\n"
     "  -Wl,-opt[=val]  set linker option (see tcc -hh)\n"
     "Debugger options:\n"
+#if CONFIG_DWARF_VERSION
+    "  -g           generate dwarf runtime debug info (version "TCC_HELP_STR(CONFIG_DWARF_VERSION)")\n"
+    "  -gdwarf[-x]  the same, dwarf version x\n"
+    "  -gstabs      generate stab runtime debug info instead\n"
+#else
     "  -g           generate stab runtime debug info\n"
     "  -gdwarf[-x]  generate dwarf runtime debug info\n"
+#endif
 #ifdef TCC_TARGET_PE
     "  -g.pdb       create .pdb debug database\n"
 #endif

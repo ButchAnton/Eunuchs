@@ -122,6 +122,10 @@ They are:
 .B EPIPE
 32 Broken pipe.
 .TP
+.B EDOM
+33 Numerical argument out of domain (from
+.BR math (3)).
+.TP
 .B ERANGE
 34 Result too large.
 .TP
@@ -202,6 +206,17 @@ They are:
 .TP
 .B ESTALE
 116 Stale file handle.
+.PP
+.I <errno.h>
+also defines
+.B EWOULDBLOCK
+as
+.B EAGAIN
+and
+.B ENOTSUP
+as
+.BR EOPNOTSUPP ,
+as Linux does.
 .SH NOTES
 .I errno
 is an ordinary global variable, not a macro for a per-thread value;
@@ -217,18 +232,3 @@ also declares
 .BR perror (3),
 .BR intro (2),
 .BR intro (3)
-.SH BUGS
-There is no
-.B EWOULDBLOCK
-(use
-.BR EAGAIN ),
-.B ENOTSUP
-(use
-.BR EOPNOTSUPP ),
-or
-.BR EDOM ;
-the functions of
-.BR math (3)
-do not set
-.I errno
-at all.

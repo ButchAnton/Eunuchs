@@ -80,7 +80,9 @@ or search permission on a directory above either path.
 .I oldpath
 or a directory of
 .I newpath
-does not exist.
+does not exist, or
+.I newpath
+ends in a slash (only a directory could be named so).
 .TP
 .B ENOTDIR
 A component used as a directory is not one.

@@ -378,6 +378,8 @@ static void __schedule(bool preempt)
 
     u64 now = rdtime();
     prev->runtime += now - c->last_switch;
+    if (prev != c->idle)
+        c->busy_ticks += now - c->last_switch;
     if (prev->state == T_SLEEPING)
         prev->nvcsw++;
     else if (prev != c->idle)

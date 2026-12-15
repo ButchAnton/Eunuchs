@@ -70,6 +70,9 @@ struct cpu {
     u64 last_switch;                /* rdtime at the last context switch */
     u64 switches;
     u64 migrations;                 /* threads that last ran elsewhere */
+    u64 busy_ticks;                 /* rdtime ticks running threads other than idle,
+                                       to the last switch (sched.c) */
+    u64 user_ticks;                 /* of those, in user mode (trap.c: account_user) */
 
     /* Timer tick (timer.c) and the lockup watchdog. */
     u64 next_deadline;

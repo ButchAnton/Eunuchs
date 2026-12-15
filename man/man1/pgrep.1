@@ -16,7 +16,7 @@ pgrep, pkill \- find or signal processes by name
 .RI [ \-signal ]
 .RB [ \-s
 .IR signal ]
-.RB [ \-fxinove ]
+.RB [ \-fxinovce ]
 .RB [ \-u
 .IR user ]
 .RB [ \-P
@@ -96,8 +96,9 @@ Print the name after each process ID.
 Print the whole command line after each process ID.
 .TP
 .B \-c
-.RB ( pgrep )
-Print only the number of matching processes.
+Print only the number of matching processes; for
+.BR pkill ,
+signal them first and print how many were signalled.
 .TP
 .BI \-d " delim"
 .RB ( pgrep )
@@ -125,10 +126,14 @@ for each process signalled.
 .SH EXIT STATUS
 .TP
 .B 0
-At least one process matched.
+At least one process matched
+.RB ( pkill :
+and was signalled).
 .TP
 .B 1
-None did.
+None did (for
+.BR pkill ,
+also when every signal failed).
 .TP
 .B 2
 Wrong arguments, a bad pattern or an unknown signal.
@@ -163,26 +168,24 @@ Each process's name, parent, user and command line
 .SH BUGS
 "Newest" and "oldest" go by process ID, not by starting time.
 .PP
-.B pkill \-c
-prints the count and signals nothing, where procps signals the
-processes too; the other
+The
 .BR pgrep -only
-options are accepted by
+options
+.RB ( \-l ,
+.BR \-a ,
+.BR \-d )
+are accepted by
 .B pkill
 and do nothing.
 .B pgrep
-accepts
+refuses
 .B \-s
 and
-.B \-e
-and ignores them; procps's
+.BR \-e ;
+procps's
 .B \-s
 (session),
 .BR \-g ,
 .BR \-t ,
 .B \-F
 and the long options are missing.
-.PP
-.B pkill
-exits 0 when processes matched even if signalling them failed (a
-message is printed).

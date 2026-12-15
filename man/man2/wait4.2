@@ -78,11 +78,12 @@ is the signal that stopped it.
 .PP
 If
 .I ru
-is not NULL and an exited child was collected, its resource use
-(with that of the descendants it had collected itself) is stored there;
-see
+is not NULL, the reported child's resource use (with that of the
+descendants it had collected itself) is stored there; see
 .BR getrusage (2).
-The child's use is also added to the caller's
+For a stopped child it is the use so far, and for a tracee that is not
+the caller's child (a tracer told of its exit) its whole use.
+Only a collected child's use is added to the caller's
 .B RUSAGE_CHILDREN
 totals.
 .PP
@@ -157,10 +158,6 @@ a child continued by
 is not reported.
 There is no
 .BR waitid .
-.PP
-.I ru
-is not written when a stopped child is reported, or when a tracer is told
-of a tracee's exit.
 .PP
 Other bits of
 .I options

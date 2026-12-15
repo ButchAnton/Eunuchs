@@ -239,8 +239,13 @@ ignored.
 Ignore all white space.
 .TP
 .B \-B
-Ignore changes in which every line, deleted or added, is blank (empty or
-only white space).
+Ignore changes in which every line, deleted or added, is empty.
+With
+.B \-b
+or
+.B \-w
+as well, a line of only white space counts as empty too (as in GNU
+diff).
 .TP
 .BR \-a ", " \-\-text
 Compare files as text even if they look binary.
@@ -299,12 +304,8 @@ Times in the headers are shown in UTC, as
 .PP
 In the
 .B diff
-line written before each file of a directory comparison, the number of a
-separate
-.B \-U
-or
-.B \-C
-argument is left out, and so are the long options.
+line written before each file of a directory comparison, the long
+options are left out.
 .PP
 Recursion follows symbolic links, so a link to a parent directory
 recurses until the path names grow too long.

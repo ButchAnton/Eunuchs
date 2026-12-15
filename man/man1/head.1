@@ -26,14 +26,14 @@ copies and leaves the rest of a pipe unread.
 .BI "\-n " count "\fR, \fP\-" count
 Copy the first
 .I count
-lines instead.
-The option must come first, and
-.B \-n
-must be a separate argument from its number.
+lines instead (none for 0).
+The option must come first; the number may be attached
+.RB ( \-n5 ).
+A count that is not a number is an error.
 .SH EXIT STATUS
 0, or 1 if
 .I file
-could not be opened.
+could not be opened or the count is not valid.
 .SH EXAMPLES
 .EX
 head /etc/passwd
@@ -51,6 +51,4 @@ There is no
 (bytes),
 .BR \-q / \-v ,
 or negative count.
-.B \-n5
-(the number attached) is taken as a file name.
 Reading a byte per system call is slow on large inputs.

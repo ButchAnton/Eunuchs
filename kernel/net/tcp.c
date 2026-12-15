@@ -81,6 +81,7 @@ struct tcb {
     u8 *sndbuf;
     u32 snd_head, snd_len;      /* ring: snd_len bytes from snd_una at snd_head */
     bool fin_queued;            /* owner is done sending: FIN after the data */
+    bool shutdown_pending;      /* shut down while in SYN_SENT: FIN once synchronized */
     bool fin_sent;              /* snd_nxt is past the FIN */
     bool fin_was_acked;
     u16 mss;                    /* peer's maximum segment size */
@@ -428,10 +429,22 @@ void tcp_set_owner(struct tcb *t, void *owner)
     t->owner = owner;
 }
 
+/*
+ * A pending error (reset, refused, timed out) is reported once, by whichever
+ * of send, recv and SO_ERROR comes first (as Linux's sk_err); after that a
+ * send is EPIPE and a recv the end of the stream.
+ */
+int tcp_take_error(struct tcb *t)
+{
+    int e = t->error;
+    t->error = 0;
+    return e;
+}
+
 int tcp_send(struct tcb *t, const void *buf, u32 n)
 {
     if (t->error)
-        return t->error == -ECONNREFUSED ? -ECONNREFUSED : -EPIPE;
+        return tcp_take_error(t);
     if (t->state == TCP_SYN_SENT || t->state == TCP_SYN_RCVD)
         return -EAGAIN;
     if (t->fin_queued || (t->state != TCP_ESTABLISHED && t->state != TCP_CLOSE_WAIT))
@@ -465,7 +478,7 @@ int tcp_recv(struct tcb *t, void *buf, u32 n, bool peek)
     if (t->fin_rcvd)
         return 0;
     if (t->error)
-        return t->error;
+        return tcp_take_error(t);
     if (t->state == TCP_CLOSED)
         return 0;
     return -EAGAIN;
@@ -484,6 +497,9 @@ void tcp_shutdown(struct tcb *t)
         t->fin_queued = true;
         set_state(t, TCP_LAST_ACK);
         output(t);
+        break;
+    case TCP_SYN_SENT:
+        t->shutdown_pending = true;     /* nothing to send a FIN on yet */
         break;
     default:
         break;
@@ -547,6 +563,7 @@ u32 tcp_poll(struct tcb *t)
 
 enum tcp_state tcp_get_state(const struct tcb *t) { return t->state; }
 int tcp_get_error(const struct tcb *t) { return t->error; }
+u32 tcp_rx_avail(const struct tcb *t) { return t->state == TCP_LISTEN ? 0 : t->rcv_len; }
 
 void tcp_get_addrs(const struct tcb *t, u32 *laddr, u16 *lport, u32 *raddr, u16 *rport)
 {
@@ -733,6 +750,8 @@ static void syn_sent_input(struct tcb *t, const struct tcp_hdr *h)
         set_state(t, TCP_SYN_RCVD);             /* simultaneous open */
         send_segment(t, t->iss, TCP_SYN | TCP_ACK, 0);
     }
+    if (t->shutdown_pending)
+        tcp_shutdown(t);
 }
 
 /*

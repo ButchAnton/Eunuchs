@@ -91,9 +91,16 @@ handler was not installed with
 .TP
 .B EAGAIN
 .I fd
-is a socket with
+is a pipe or socket with
 .B O_NONBLOCK
 set, and nothing could be queued.
+A write of at most
+.B PIPE_BUF
+(4096) bytes to a pipe with
+.B O_NONBLOCK
+is all or nothing: without room for all of it, it writes nothing and fails
+with
+.BR EAGAIN .
 .TP
 .B ENOSPC
 The filesystem is full.
@@ -114,8 +121,9 @@ The kernel could not allocate a buffer.
 .SH NOTES
 This is system call 64, as on Linux for RISC-V.
 .PP
+Writes to the terminal never wait, so
 .B O_NONBLOCK
-only has an effect on sockets; a write to a full pipe always waits.
+changes nothing there.
 .SH SEE ALSO
 .BR read (2),
 .BR open (2),

@@ -87,6 +87,18 @@ above 1 behaves like 1.
 Switching from canonical to raw mode passes a half-typed line on as raw
 input.
 .PP
+With
+.B O_NONBLOCK
+on the descriptor (from
+.BR open (2)
+or
+.BR fcntl (2)),
+a read in either mode that finds nothing to read (no whole line in
+canonical mode) fails with
+.B EAGAIN
+instead of waiting.
+Writes never wait.
+.PP
 .B cfmakeraw
 .RB ( termios (3))
 clears
@@ -352,10 +364,6 @@ sessions have no terminal and no job control.
 is ignored and
 .B VMIN
 is only 0 or not 0.
-.B O_NONBLOCK
-is ignored: only raw mode with
-.B VMIN
-0 gives a read that does not wait.
 .PP
 Output flags are ignored.
 .BR IXON " (^S/^Q),"

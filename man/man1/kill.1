@@ -3,10 +3,15 @@
 kill \- send a signal to processes
 .SH SYNOPSIS
 .B kill
-.RB [ \- \fIsignal\fP]
+.RB [ \- \fIsignal\fP
+|
+.B \-s
+.IR signal ]
+.RB [ \-\- ]
 .IR pid ...
 .br
 .B kill \-l
+.RI [ signal ...]
 .SH DESCRIPTION
 .B kill
 sends a signal, by default
@@ -20,16 +25,26 @@ A negative
 means every process in that process group; 0 means this process's own
 group; \-1 means every process except init and
 .B kill
-itself (root only).
+itself.
+A user other than root may signal only their own processes (and send
+.B CONT
+to any process in their session); for a group or \-1, the processes they
+may signal get it.
 Only root may signal init (pid 1), whose signals ask it to shut down
 .RB ( init (8)).
 .PP
 The signal is given as an option: a number
 .RB ( \-9 ),
-or one of the names
-.BR HUP ,
+or a name from the table in
+.BR signal (7)
+.RB ( HUP ,
 .BR INT ,
 .BR QUIT ,
+.BR ILL ,
+.BR TRAP ,
+.BR ABRT ,
+.BR BUS ,
+.BR FPE ,
 .BR KILL ,
 .BR USR1 ,
 .BR SEGV ,
@@ -39,33 +54,52 @@ or one of the names
 .BR TERM ,
 .BR CHLD ,
 .BR CONT ,
-.B STOP
-and
+.BR STOP ,
 .BR TSTP ,
-in capitals, with or without
+.BR TTIN ,
+.B TTOU
+and
+.BR WINCH ),
+in either case, with or without
 .B SIG
 in front
 .RB ( \-KILL ,
-.BR \-SIGKILL ).
-Other signals can be sent by number;
+.BR \-SIGKILL ,
+.BR "\-s winch" ).
 .B \-0
-sends none but checks that the process exists.
-To send the default signal to a process group, name the signal:
-.BR "kill \-TERM \-5" .
+sends no signal but checks that the process exists.
+To send the default signal to a process group, name the signal
+.RB ( "kill \-TERM \-5" )
+or end the options with
+.BR \-\-
+.RB ( "kill \-\- \-5" ).
 .SH OPTIONS
 .TP
+.BI \-s " signal"
+The signal to send, by name or number.
+.TP
 .B \-l
-List the signals by number, with what each one means.
+List the signals: number, name and what each one means.
+.TP
+.BI "\-l " signal ...
+Print the name of each signal given by number (an exit status above 128,
+as from a process a signal killed, counts as that status less 128), or
+the number of each signal given by name.
 .SH EXIT STATUS
 0 if every signal was sent; 1 if any could not be (or a
 .I pid
-was not a number); 2 for a usage error or an unknown signal name.
+was not a number, or
+.B \-l
+was given an unknown signal); 2 for a usage error or an unknown signal
+name.
 .SH EXAMPLES
 .EX
 kill 42
 kill \-9 42 43
 kill \-STOP \-17
 kill \-0 42 && echo alive
+kill \-s WINCH 42
+kill \-l 137
 .EE
 .SH NOTES
 .BR esh (1)
@@ -83,22 +117,3 @@ This program prints an error for
 .BR esh (1),
 .BR kill (2),
 .BR signal (7)
-.SH BUGS
-Any user may signal any process but init: the kernel does not check that
-the sender owns the target.
-.PP
-Only the fourteen names above are known; signals such as
-.B TTIN
-or
-.B WINCH
-must be given by number.
-There is no
-.B \-s
-.IR signal ,
-no
-.B \-\-
-(so
-.B "kill \-\- \-5"
-is an error), and
-.B \-l
-takes no argument and prints no names.

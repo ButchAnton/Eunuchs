@@ -51,11 +51,13 @@ Reverse the result of each comparison, the last-resort one included.
 Fold lower case to upper case when comparing.
 .TP
 .B \-b
-Skip leading blanks at the start of each key (see
-.BR BUGS ).
+Skip leading blanks at the start of each key (without
+.BR \-k ,
+of the whole line).
 .TP
 .B \-u
-Unique: of lines whose keys all compare equal, write only one.
+Unique: of lines whose keys all compare equal, write only the first
+in the input.
 With
 .BR \-c ,
 also complain about equal neighbours.
@@ -157,17 +159,6 @@ There are no
 .BR \-s ,
 .B \-z
 or long options.
-.PP
-.B \-b
-only affects keys given with
-.BR \-k ;
-without
-.BR \-k ,
-leading blanks still take part in the comparison.
-.PP
-With
-.BR \-u ,
-which of several equal lines is kept is not defined.
 .PP
 .B \-n
 looks at no more than the first 63 characters of a key.

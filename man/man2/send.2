@@ -57,7 +57,7 @@ Return the data but leave it queued, so the next call gets it again.
 .RB ( send )
 Do not send
 .B SIGPIPE
-on a connection that can no longer send (still fail with
+on a socket that can no longer send (still fail with
 .BR EPIPE ).
 .PP
 Other flags are ignored.
@@ -81,10 +81,24 @@ waits until data arrives, then returns what is buffered, at most
 and at most 4096 bytes per call.
 It returns 0 at the end of the stream: the peer closed its side, the
 socket was shut down for reading
-.RB ( shutdown (2)),
-or the connection is over.
+.RB ( shutdown (2))
+and nothing is buffered, or the connection is over.
 If the connection was reset, timed out or refused, the buffered data is
 returned first, and then the error.
+.PP
+Such an error is reported once, by the first
+.BR send ,
+.BR recv ,
+.BR connect (2)
+or
+.B SO_ERROR
+.RB ( getsockopt (2))
+to see it, as on Linux; after that
+.B recv
+returns 0 and
+.B send
+fails with
+.BR EPIPE .
 .I from
 gets the peer's address.
 .SS UDP and raw ICMP
@@ -98,7 +112,11 @@ or, with no address, to the peer set by
 It never waits.
 A UDP socket that is not bound is bound to a free port first.
 A UDP datagram carries at most 1472 bytes (a 1500-byte Ethernet frame,
-without fragmentation); a raw ICMP message at most 1480.
+as there is no IP fragmentation); a raw ICMP message at most 1480.
+Longer ones fail with
+.BR EMSGSIZE .
+A socket shut down for writing cannot send
+.RB ( EPIPE ).
 .PP
 .B recvfrom
 waits for a datagram and returns one: if it is longer than
@@ -181,8 +199,8 @@ with
 .TP
 .B EPIPE
 .RB ( send )
-The connection can no longer send: it was shut down for writing, closed or
-reset.
+The socket was shut down for writing, or the TCP connection is over (and
+its error, if it had one, was reported already).
 .B SIGPIPE
 is sent too, unless
 .BR MSG_NOSIGNAL .
@@ -191,16 +209,17 @@ is sent too, unless
 The connection attempt was refused.
 .TP
 .B ECONNRESET
-.RB ( recv )
 The peer reset the connection.
+No
+.B SIGPIPE
+is sent.
 .TP
 .B ETIMEDOUT
-.RB ( recv )
 The connection timed out: data was not acknowledged after 10
 retransmissions.
 .TP
 .B EMSGSIZE
-The datagram is too long.
+The datagram is longer than 1472 bytes (UDP) or 1480 (raw ICMP).
 .TP
 .B ENETUNREACH
 No interface routes to the destination.
@@ -233,10 +252,6 @@ or
 .BR write (2),
 .BR ppoll (2)
 .SH BUGS
-A send on a TCP connection that was reset or timed out fails with
-.BR EPIPE ,
-not the reason.
-A UDP or raw socket shut down for writing can still send.
 A fault storing the address at
 .I from
 is not reported.

@@ -197,7 +197,7 @@ struct proc {
     u64 signals_received;
     bool syscall_restart;           /* last syscall returned -ERESTARTSYS */
     u64 restart_a0;
-    bool nanosleep_restarting;      /* restarted nanosleep: sleep until the old deadline */
+    bool nanosleep_restarting;      /* restarted nanosleep or ppoll: until the old deadline */
     u64 nanosleep_deadline;         /* rdtime */
 
     /* ptrace (ptrace.c); changed under proc_lock */
@@ -218,6 +218,7 @@ struct proc {
     int pgid;
     int sid;
     struct tty *ctty;               /* controlling terminal */
+    bool did_exec;                  /* has run execve (setpgid by the parent: EACCES) */
     char strace_buf[192];           /* syscall being traced */
 };
 

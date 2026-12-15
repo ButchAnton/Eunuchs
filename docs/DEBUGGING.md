@@ -20,10 +20,12 @@ when it detects this.
 | `ktest[=prefix]` | Run in-kernel unit tests, then exit QEMU with pass/fail |
 | `panic=shutdown` | Exit QEMU on panic (exit code 2) instead of entering the monitor |
 | `nopoison` | Turn off free-page poisoning (faster, but hides use-after-free of pages) |
+| `noswap` | Don't turn on the swap partition at boot (`swapon` can later) |
+| `noasid` | Don't use ASIDs: every address-space switch flushes the TLB |
 | `trace=<groups>` | Trace groups to record: `sched,irq,lock,mm,mark,syscall,proc,blk,fs,net`, `all`, `none` (default: all but `mm`) |
 | `tracedump=<path>` | With `ktest`/`utest`: write the trace to a host file after the tests (`make test` uses this) |
 | `utest` | Run the user-space test suite (`/bin/utests`) and power off with its result |
-| `init=<path>` | Program to run as pid 1 (default `/bin/init`, which runs the shell `/bin/esh -l`) |
+| `init=<path>` | Program to run as pid 1 (default `/bin/init`, which runs the shell `/bin/esh -l`). Words after a lone `--` are its arguments: `init=/bin/init -- -1 /bin/hello` |
 | `utest=<mode>` | Run one `utests` scenario (`persist-check`, `crash-commit-write`, ...) instead of the suite |
 | `fs.crash=<point>` | Stop the machine at `after-log`, `after-commit` or `mid-install` of the next filesystem commit (power-failure testing) |
 | `smp=<n>` | Use at most n CPUs (`smp=1`: uniprocessor). `make run CPUS=n` sets how many harts QEMU has (default 4) |

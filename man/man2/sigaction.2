@@ -66,6 +66,22 @@ terminal, a socket,
 .BR nanosleep (2)),
 the call starts again when the handler returns, instead of failing with
 .BR EINTR .
+A restarted
+.B nanosleep
+sleeps only for the time that was left.
+.BR sigsuspend (2)
+and
+.BR ppoll (2)
+are never restarted after a handler.
+.TP
+.B SA_NOCLDSTOP
+For
+.BR SIGCHLD :
+do not send it when a child stops (only when one exits).
+.BR wait4 (2)
+with
+.B WUNTRACED
+still sees the stop.
 .TP
 .B SA_NODEFER
 Do not block
@@ -144,10 +160,6 @@ is a simpler interface to the same call.
 .BR signal (3),
 .BR signal (7)
 .SH BUGS
-.B SA_NOCLDSTOP
-is defined but ignored:
-.B SIGCHLD
-is sent when a child stops, too.
 There is no
 .BR SA_SIGINFO ,
 .B SA_ONSTACK
@@ -155,9 +167,3 @@ or
 .BR sigaltstack ,
 so a handler gets only the signal number.
 Unknown flags are accepted and ignored.
-.PP
-A
-.B nanosleep
-restarted after a
-.B SA_RESTART
-handler sleeps its whole time again.

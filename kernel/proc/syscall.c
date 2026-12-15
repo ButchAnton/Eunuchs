@@ -278,9 +278,16 @@ long do_uptime_ms(const u64 *a)
     return rdtime() * 1000 / platform.timebase;
 }
 
+/*
+ * debug(op, arg...): the kernel's debugging aids from user space. Those that
+ * reach beyond the caller -- stopping the machine (DBG_BREAK, DBG_FSCRASH)
+ * or profiling everything (DBG_PROFILE) -- are for root.
+ */
 long do_debug(const u64 *a)
 {
     struct proc *p = current_proc();
+    if ((a[0] == DBG_BREAK || a[0] == DBG_FSCRASH || a[0] == DBG_PROFILE) && p->euid != 0)
+        return -EPERM;
     switch (a[0]) {
     case DBG_MARK: {
         char msg[25] = { 0 };

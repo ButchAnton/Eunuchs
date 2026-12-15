@@ -18,7 +18,7 @@ bytes.
 .PP
 The kernel builds the path by climbing
 .B ..
-entries to the root and looking up each directory's name in its parent,
+entries to the root (however deep) and looking up each directory's name in its parent,
 so it has no symbolic links in it, and names the directory as it is now,
 even if it was renamed.
 A path longer than 255 bytes cannot be returned
@@ -52,8 +52,3 @@ is NULL.
 .SH SEE ALSO
 .BR chdir (2),
 .BR path_resolution (7)
-.SH BUGS
-Only 64 levels are climbed: the path of a directory more deeply nested
-than that comes back without its first components (but still starting
-with
-.BR / ).

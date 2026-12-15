@@ -47,8 +47,13 @@ is.
 .TP
 .I /path
 .IR root / path :
-a file is sent as it is; a directory gets an HTML page listing its
-entries as links.
+a file is sent as it is, whatever its size (it is streamed); a directory
+gets an HTML page listing its entries as links.
+Symbolic links under
+.I root
+are followed as long as what they lead to is under
+.I root
+too; one that leads out of it is refused with 403.
 .PP
 Files ending in
 .B .html
@@ -61,10 +66,16 @@ as
 .BR text/css ,
 and everything else as
 .BR "text/plain; charset=utf-8" .
-A path containing
+A path with a
 .B ..
+component
+.RI ( /a/../b ,
+but not a name such as
+.IR a..b )
 is refused with 403, a missing file gets 404, a request that cannot be
-parsed or a method other than
+parsed (an empty path, or one that does not start with
+.BR / )
+or a method other than
 .B GET
 or
 .B HEAD
@@ -73,9 +84,18 @@ Every reply is HTTP/1.0 with
 .B Content-Length
 and
 .BR "Connection: close" .
+A
+.B HEAD
+request gets the same status and headers as a
+.B GET
+(the real
+.BR Content-Length )
+and no body, whatever the answer.
 .PP
 .B httpd
-prints a line when it starts, and one for each request:
+prints a line when it starts, and one for each request (with the length
+of the body, sent or not), on the standard output; errors go to the
+standard error:
 .PP
 .EX
 httpd: serving /www on port 80
@@ -115,33 +135,15 @@ httpd \-p 8000 \-r /home/guest/site &
 .BR socket (2),
 .BR proc (5)
 .SH BUGS
-Files are read into a 64 KiB buffer: anything after the first 64 KiB of
-a larger file is silently left out.
-A
-.B HEAD
-request for a file is answered with
-.B "Content-Length: 0"
-instead of the file's size; one for a directory, or one that fails, gets
-the whole body.
-.PP
 There is no URL decoding
 .RB ( %20
 is not a space), no
 .BR POST ,
 no keep-alive, no CGI, and no MIME types beyond the three above (images
 are sent as text).
-Symbolic links under
-.I root
-are followed, even out of it, and a file name containing
-.B ..
-anywhere, such as
-.IR a..b ,
-is refused.
 .PP
 Options are read in pairs, and anything else is ignored.
-A very long directory listing can overflow the reply buffer, and a
-request with an empty path reads outside its buffer.
-Messages, errors included, go to the standard output.
+A directory listing is cut at 64 KiB.
 .PP
 There is no access control: anyone who can reach the port can read every
 file under

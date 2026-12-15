@@ -21,9 +21,10 @@ returns its next entry:
 .PP
 .EX
 struct dirent {
-    uint32_t d_ino;     /* inode number */
-    uint8_t d_type;     /* DT_REG, DT_DIR, DT_LNK, DT_CHR or DT_UNKNOWN */
-    char d_name[59];    /* the name, NUL-terminated */
+    uint32_t d_ino;   /* inode number */
+    uint8_t d_type;   /* DT_REG, DT_DIR, DT_LNK, DT_CHR, DT_UNKNOWN */
+    uint8_t d_pad[3];
+    char d_name[60];  /* up to 59 bytes, NUL-terminated */
 };
 .EE
 .PP
@@ -100,9 +101,3 @@ or
 .BR open (2),
 .BR stat (2),
 .BR ls (1)
-.SH BUGS
-A file name may be
-.B NAME_MAX
-(59) bytes long, but
-.I d_name
-holds only 58 and a NUL, so the last byte of a 59-byte name is cut off.

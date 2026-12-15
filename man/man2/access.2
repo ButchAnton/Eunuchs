@@ -10,7 +10,8 @@ access, faccessat \- check permission to use a file
 /* no libc wrapper: */
 .B #include <uapi/syscall.h>
 .PP
-.BI "long __syscall(SYS_faccessat, int " dirfd ", const char *" path ", int " mode ", 0, 0, 0);"
+.BI "long __syscall(SYS_faccessat, int " dirfd ", const char *" path ", int " mode ","
+.B "              0, 0, 0);"
 .fi
 .SH DESCRIPTION
 .B access
@@ -31,11 +32,13 @@ is any of
 (execute, or search for a directory) or'd together, and all must be
 allowed.
 .PP
-The check uses the process's effective user and group IDs, and the
-permission bits for the owner, the group or others, whichever applies
-first (see
+The check uses the process's
+.I real
+user and group IDs, as POSIX says, so that a set-user-ID program can ask
+what its user may do, and the permission bits for the owner, the group or
+others, whichever applies first (see
 .BR chmod (2)).
-Effective user ID 0 is allowed everything, except
+Real user ID 0 is allowed everything, except
 .B X_OK
 on a regular file with no execute bit set.
 .PP
@@ -62,7 +65,14 @@ is denied, or search permission is denied on a directory of
 .B EINVAL
 .I dirfd
 is not
-.BR AT_FDCWD .
+.BR AT_FDCWD ,
+or
+.I mode
+has a bit other than
+.BR R_OK ,
+.B W_OK
+and
+.BR X_OK .
 .TP
 .B EFAULT
 .I path
@@ -89,14 +99,13 @@ used as a directory is not one.
 .B faccessat
 is system call 48, as on Linux for RISC-V.
 .PP
-POSIX and Linux check with the
-.I real
-user and group IDs, so that a set-user-ID program can ask what its user
-may do; Eunuchs uses the effective IDs.
-There is no
+System call 48 has no
+.I flags
+argument, so there is no
 .B AT_EACCESS
-or other
-.IR flags .
+(check with the effective IDs): that needs Linux's
+.BR faccessat2 ,
+which Eunuchs does not have.
 .PP
 Only the permission bits are checked: a write to a file on a filesystem
 that cannot be written
@@ -108,3 +117,8 @@ can still fail.
 .BR chmod (2),
 .BR open (2),
 .BR getuid (2)
+.SH BUGS
+Search permission on the directories of
+.I path
+is checked with the effective IDs, as for every other system call; Linux
+uses the real ones there too.

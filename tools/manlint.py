@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Check the manual pages in man/ (see man/README.md).
 
-    tools/manlint.py [--no-coverage] [--no-mandoc] [PAGE...]
+    tools/manlint.py [--no-coverage] [--no-mandoc] [--no-width] [PAGE...]
 
 For each page: a .TH whose name and section match the file, a one-line NAME
 section ("names \\- description"), SYNOPSIS and DESCRIPTION where expected,
 only the macros user/bin/man.c understands, aliases (.so) that resolve, and
 references (.BR name (N)) to pages that exist. With mandoc on the PATH, its
-warnings and errors count too. Unless --no-coverage, every program in the
-image's /bin (from the Makefile) must have a page in section 1 or 8.
+warnings and errors count too. Unless --no-width, each page is formatted by
+user/bin/man.c (built for the host) at 78 columns, what man uses on an
+80-column terminal, and any line it has to fold is reported. Unless
+--no-coverage, every program in the image's /bin (from the Makefile) must
+have a page in section 1 or 8.
 Exit status 1 if anything is wrong.
 """
 import os
@@ -16,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAN = os.path.join(ROOT, "man")
@@ -132,6 +136,34 @@ def check(path):
             err(path, "refers to %s(%s), which has no page" % (nm, s))
 
 
+WIDTH = 78                     # man's width on an 80-column terminal
+
+
+def host_man(tmp):
+    """user/bin/man.c built with the host's compiler, or None."""
+    cc = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        return None
+    exe = os.path.join(tmp, "man")
+    r = subprocess.run([cc, "-O1", "-w", "-include", "sys/ioctl.h",
+                        "-Deprintf(...)=fprintf(stderr, __VA_ARGS__)",
+                        "-o", exe, os.path.join(ROOT, "user", "bin", "man.c")],
+                       capture_output=True, text=True)
+    if r.returncode:
+        errors.append("cannot build user/bin/man.c for the host:\n" + r.stderr)
+        return None
+    return exe
+
+
+def check_width(man, path):
+    """Lines of PATH too wide for WIDTH columns (man reports each one it folds)."""
+    env = dict(os.environ, MANWIDTH=str(WIDTH), MAN_WARN_WIDTH="1")
+    r = subprocess.run([man, "-l", path], env=env, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, text=True)
+    for line in r.stderr.splitlines():
+        errors.append(line.replace(ROOT + "/", "") + " (fold or shorten it)")
+
+
 def programs():
     """Every name in /bin, from the Makefile's lists and user/bin."""
     mk = open(os.path.join(ROOT, "Makefile")).read()
@@ -158,9 +190,14 @@ def main():
     coverage = "--no-coverage" not in sys.argv
     use_mandoc = "--no-mandoc" not in sys.argv and shutil.which("mandoc")
     pages = [os.path.abspath(a) for a in args] if args else all_pages()
+    tmp = tempfile.mkdtemp(prefix="manlint")
+    man = host_man(tmp) if "--no-width" not in sys.argv else None
     for p in pages:
         check(p)
-        if use_mandoc and not open(p).read().strip().startswith(".so "):
+        alias = open(p).read().strip().startswith(".so ")
+        if man and not alias:
+            check_width(man, p)
+        if use_mandoc and not alias:
             r = subprocess.run(["mandoc", "-T", "lint", "-W", "warning", p], capture_output=True, text=True)
             for line in (r.stdout + r.stderr).splitlines():
                 if "cannot parse date" in line:
@@ -170,6 +207,7 @@ def main():
         for prog in programs():
             if not (page_exists(prog, "1") or page_exists(prog, "8")):
                 errors.append("no page for /bin/%s in section 1 or 8" % prog)
+    shutil.rmtree(tmp, ignore_errors=True)
     for e in errors:
         print(e)
     n = len([p for p in pages])

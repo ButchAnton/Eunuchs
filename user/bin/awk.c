@@ -8,9 +8,10 @@
  * strings, or "strnums" (input that looks numeric); comparisons follow
  * POSIX. Regular expressions are extended (libc's regcomp), literal or
  * dynamic. Fields split on FS (" ": blanks; one character: itself;
- * otherwise a regex; "": each character); RS is a character or "" for
- * paragraphs. Everything POSIX has: patterns and ranges, BEGIN/END, user
- * functions with array references, getline in all six forms, output to
+ * otherwise a regex; "": each character); RS is a character, "" for
+ * paragraphs, or a longer regex (RT is what ended the record). Everything
+ * POSIX has: patterns and ranges, BEGIN/END, user functions with array
+ * references, getline in all six forms, output to
  * files and pipes, close, system, printf, sub/gsub/match/split/substr/index/
  * sprintf/length/tolower/toupper and the math functions; also fflush,
  * nextfile, delete ARRAY, length(ARRAY), ** and **=, func, ENVIRON.
@@ -400,7 +401,7 @@ static struct var *global(const char *name)
 }
 
 static struct var *v_NF, *v_NR, *v_FNR, *v_FS, *v_OFS, *v_ORS, *v_RS, *v_SUBSEP, *v_FILENAME, *v_RSTART,
-    *v_RLENGTH, *v_ARGC, *v_ARGV, *v_ENVIRON, *v_CONVFMT, *v_OFMT;
+    *v_RLENGTH, *v_RT, *v_ARGC, *v_ARGV, *v_ENVIRON, *v_CONVFMT, *v_OFMT;
 
 static void set_var_str(struct var *v, const char *s)
 {
@@ -1541,6 +1542,9 @@ static void parse_program(void)
 
 /* ================================================================ I/O */
 
+static void forget_pending(FILE *f);
+
+
 struct stream {
     char *name;
     int type;                           /* '>' 'a' '|' (output), '<' file, 'r' command (input) */
@@ -1642,6 +1646,7 @@ static int close_stream(const char *name)
         } else if (s->fp == stdin) {
             r = 0;
         } else {
+            forget_pending(s->fp);
             r = fclose(s->fp) == 0 ? 0 : -1;
             if (s->pid)
                 r = wait_status(s->pid);
@@ -1661,7 +1666,138 @@ static void close_all(void)
 
 /* ---- records ---- */
 
-/* Read one record from F as RS says; 1 if got one. */
+/*
+ * Text read ahead of the current record, for a stream read with a regex RS
+ * (a match can only be judged with what follows it). Every reader takes
+ * from it first, so changing RS in the middle of a file loses nothing.
+ */
+struct pending {
+    FILE *f;
+    struct sb b;
+    size_t pos;                         /* b.s[pos..b.n) is still unread */
+    int eof;
+    struct pending *next;
+};
+
+static struct pending *pendings;
+
+static struct pending *find_pending(FILE *f, int create)
+{
+    for (struct pending *p = pendings; p; p = p->next)
+        if (p->f == f)
+            return p;
+    if (!create)
+        return 0;
+    struct pending *p = calloc(1, sizeof(*p));
+    p->f = f;
+    sb_add(&p->b, "", 0);
+    p->next = pendings;
+    pendings = p;
+    return p;
+}
+
+/* F is about to be closed: drop what was read ahead of it */
+static void forget_pending(FILE *f)
+{
+    for (struct pending **pp = &pendings; *pp; pp = &(*pp)->next) {
+        if ((*pp)->f == f) {
+            struct pending *p = *pp;
+            *pp = p->next;
+            free(p->b.s);
+            free(p);
+            return;
+        }
+    }
+}
+
+static int rgetc(FILE *f, struct pending *p)
+{
+    if (p && p->pos < p->b.n)
+        return (unsigned char)p->b.s[p->pos++];
+    if (p)
+        p->pos = p->b.n = 0;
+    return getc(f);
+}
+
+static void rungetc(int c, FILE *f, struct pending *p)
+{
+    if (p && p->pos > 0)
+        p->pos--;
+    else
+        ungetc(c, f);
+}
+
+static void set_rt(const char *s, size_t n)
+{
+    char *t = xstrndup(s, n);
+    free_cell(&v_RT->val);
+    v_RT->val = mkstr_own(t);
+    v_RT->kind = K_SCALAR;
+}
+
+/* a record ended by a match of the regex RS; RT is set to the match */
+static int read_record_re(FILE *f, struct sb *b, const char *rs)
+{
+    regex_t *re = get_regex(rs);
+    struct pending *p = find_pending(f, 1);
+    for (;;) {
+        size_t avail = p->b.n - p->pos;
+        const char *s = p->b.s + p->pos;
+        if (avail) {
+            /* the first non-empty match; it is final when text follows it
+             * (a longer match could still need more input) or at the end */
+            regmatch_t m;
+            size_t off = 0;
+            int found = 0;
+            while (off < avail && re_match(re, s + off, off > 0, &m)) {
+                if (m.rm_eo > m.rm_so) {
+                    m.rm_so += off;
+                    m.rm_eo += off;
+                    found = 1;
+                    break;
+                }
+                off += m.rm_so + 1;
+            }
+            if (found && ((size_t)m.rm_eo < avail || p->eof)) {
+                sb_add(b, s, m.rm_so);
+                set_rt(s + m.rm_so, m.rm_eo - m.rm_so);
+                p->pos += m.rm_eo;
+                return 1;
+            }
+        }
+        if (p->eof) {
+            p->eof = 0;
+            p->pos = p->b.n = 0;
+            set_rt("", 0);
+            if (!avail)
+                return 0;
+            sb_add(b, s, avail);
+            return 1;
+        }
+        /* read another line (a terminal gives one at a time anyway) */
+        if (p->pos == p->b.n) {
+            p->pos = p->b.n = 0;
+        } else if (p->pos > 4096) {
+            memmove(p->b.s, p->b.s + p->pos, p->b.n - p->pos + 1);
+            p->b.n -= p->pos;
+            p->pos = 0;
+        }
+        int c;
+        while ((c = getc(f)) != EOF) {
+            sb_addc(&p->b, c);
+            if (c == '\n')
+                break;
+        }
+        if (c == EOF)
+            p->eof = 1;
+    }
+}
+
+/*
+ * Read one record from F as RS says; 1 if got one. RS is one character
+ * (literally), "" (paragraphs) or a longer regex; RT gets the text that
+ * ended the record.
+ */
 static int read_record(FILE *f, struct sb *b)
 {
     b->n = 0;
@@ -1674,44 +1810,60 @@ static int read_record(FILE *f, struct sb *b)
         free(t);
         rs = rsbuf;
     }
+    if (rs[0] && rs[1])
+        return read_record_re(f, b, rs);
+    struct pending *p = find_pending(f, 0);
     int c;
     if (*rs == 0) {
         /* paragraph mode: skip leading newlines, end at a blank line */
-        while ((c = getc(f)) == '\n')
+        while ((c = rgetc(f, p)) == '\n')
             ;
         if (c == EOF)
             return 0;
+        int nl = 0;
         for (;;) {
             if (c == EOF)
                 break;
             if (c == '\n') {
-                int d = getc(f);
+                int d = rgetc(f, p);
                 if (d == '\n') {
-                    while ((d = getc(f)) == '\n')
-                        ;
+                    nl = 2;
+                    while ((d = rgetc(f, p)) == '\n')
+                        nl++;
                     if (d != EOF)
-                        ungetc(d, f);
+                        rungetc(d, f, p);
                     break;
                 }
-                if (d == EOF)
+                if (d == EOF) {
+                    nl = 1;
                     break;
+                }
                 sb_addc(b, '\n');
                 c = d;
                 continue;
             }
             sb_addc(b, c);
-            c = getc(f);
+            c = rgetc(f, p);
         }
+        struct sb t = { 0 };
+        sb_add(&t, "", 0);
+        for (int i = 0; i < nl; i++)
+            sb_addc(&t, '\n');
+        set_rt(t.s, t.n);
+        free(t.s);
         return 1;
     }
     int sep = (unsigned char)rs[0];
     int got = 0;
-    while ((c = getc(f)) != EOF) {
+    while ((c = rgetc(f, p)) != EOF) {
         got = 1;
-        if (c == sep)
+        if (c == sep) {
+            set_rt(rs, 1);
             return 1;
+        }
         sb_addc(b, c);
     }
+    set_rt("", 0);
     return got;
 }
 
@@ -1921,6 +2073,7 @@ static void set_field(int i, cell v)
 /* ---- the main input ---- */
 
 static FILE *main_in;
+static int open_failed;                 /* an input file could not be opened */
 static int argv_index = 1;
 static struct sb rec_buf;
 
@@ -1963,9 +2116,12 @@ static int open_next_main(void)
         if (!strcmp(arg, "-") || !strcmp(arg, "/dev/stdin")) {
             main_in = stdin;
         } else if (!(main_in = fopen(arg, "r"))) {
+            /* as gawk: complain, go on with the next file, exit 2 at the end */
+            fflush(stdout);
             eprintf("awk: cannot open \"%s\" (%s)\n", arg, strerror(errno));
             free(arg);
-            exit(2);
+            open_failed = 1;
+            continue;
         }
         free(arg);
         set_var_num(v_FNR, 0);
@@ -1984,8 +2140,10 @@ static int next_main_record(void)
             set_var_num(v_FNR, to_num(v_FNR->val) + 1);
             return 1;
         }
-        if (main_in != stdin)
+        if (main_in != stdin) {
+            forget_pending(main_in);
             fclose(main_in);
+        }
         main_in = 0;
         /* the FILENAME being set keeps an empty ARGV from meaning stdin */
         if (!v_FILENAME->val.flags)
@@ -2100,8 +2258,9 @@ static cell lvalue_get(struct node *n)
     return eval(n);
 }
 
-/* format with printf rules; the arguments from the list L */
-static char *format(const char *fmt, struct node *l)
+/* format with printf rules; the arguments from the list L. The text may
+ * hold NULs (%c of 0), so its length goes to *LENP when LENP is not null. */
+static char *format(const char *fmt, struct node *l, size_t *lenp)
 {
     struct sb b = { 0 };
     sb_add(&b, "", 0);
@@ -2195,10 +2354,17 @@ static char *format(const char *fmt, struct node *l)
             spec[k++] = 's';
             spec[k] = 0;
             if (!ch[0]) {
-                /* a NUL character: width padding, then the byte */
-                snprintf(out, sizeof(out), spec, "");
-                sb_adds(&b, out);
+                /* a NUL character: the byte, padded to the width on the
+                 * left or (with -) on the right */
+                int width = atoi(spec + 1 + strspn(spec + 1, "-+ #0"));
+                int left = strchr(spec, '-') != 0;
+                if (!left)
+                    for (int i = 1; i < width; i++)
+                        sb_addc(&b, ' ');
                 sb_add(&b, "", 1);
+                if (left)
+                    for (int i = 1; i < width; i++)
+                        sb_addc(&b, ' ');
                 free_cell(&arg);
                 continue;
             }
@@ -2229,6 +2395,8 @@ static char *format(const char *fmt, struct node *l)
         free(big);
         free_cell(&arg);
     }
+    if (lenp)
+        *lenp = b.n;
     return sb_take(&b);
 }
 
@@ -2446,7 +2614,7 @@ static cell builtin(struct node *n)
         cell fv = eval(a);
         char *fmt = to_str(fv);
         free_cell(&fv);
-        char *r = format(fmt, a->next);
+        char *r = format(fmt, a->next, 0);
         free(fmt);
         return mkstr_own(r);
     }
@@ -2867,11 +3035,12 @@ static int exec(struct node *n)
             cell fv = eval(n->a);
             char *fmt = to_str(fv);
             free_cell(&fv);
-            char *s = format(fmt, n->a->next);
+            size_t len;
+            char *s = format(fmt, n->a->next, &len);
             free(fmt);
             FILE *out = output_for(n);
-            /* the formatted text may hold NULs (%c of 0): its length is in the buffer */
-            fputs(s, out);
+            /* the formatted text may hold NULs (%c of 0): write all LEN bytes */
+            fwrite(s, 1, len, out);
             if (out != stdout || isatty(1))
                 fflush(out);
             free(s);
@@ -2981,8 +3150,10 @@ static int exec(struct node *n)
                 fatal("next used in END");
             longjmp(next_jmp, 1);
         case S_NEXTFILE:
-            if (main_in && main_in != stdin)
+            if (main_in && main_in != stdin) {
+                forget_pending(main_in);
                 fclose(main_in);
+            }
             main_in = 0;
             longjmp(next_jmp, 1);
         case S_EXIT:
@@ -3121,6 +3292,7 @@ int main(int argc, char **argv)
     v_OFS = global("OFS");
     v_ORS = global("ORS");
     v_RS = global("RS");
+    v_RT = global("RT");
     v_SUBSEP = global("SUBSEP");
     v_FILENAME = global("FILENAME");
     v_RSTART = global("RSTART");
@@ -3142,6 +3314,7 @@ int main(int argc, char **argv)
     set_var_str(v_OFMT, "%.6g");
     set_var_num(v_RSTART, 0);
     set_var_num(v_RLENGTH, -1);
+    set_var_str(v_RT, "");
     v_FILENAME->kind = K_SCALAR;
     for (char **e = environ; *e; e++) {
         const char *eq = strchr(*e, '=');
@@ -3257,5 +3430,5 @@ end_rules:
     run_rules(end_rules);
 done:
     close_all();
-    return exit_code;
+    return exit_code ? exit_code : open_failed ? 2 : 0;
 }

@@ -65,9 +65,10 @@ is a directory (use
 .TP
 .B EAGAIN
 .I fd
-is a socket with
+is a pipe, the terminal or a socket with
 .B O_NONBLOCK
-set, and there is nothing to read.
+set, and there is nothing to read (a pipe with no writers left reads 0,
+its end, instead).
 .TP
 .B EINTR
 A signal arrived while it was waiting, and its handler was not installed with
@@ -79,7 +80,8 @@ The disk could not be read.
 This is system call 63, as on Linux for RISC-V.
 .PP
 .B O_NONBLOCK
-only has an effect on sockets; pipes and the terminal ignore it.
+does nothing for regular files and directories, which never make a read wait
+for long.
 .SH SEE ALSO
 .BR write (2),
 .BR open (2),

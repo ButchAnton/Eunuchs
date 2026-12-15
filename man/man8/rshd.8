@@ -25,6 +25,8 @@ The
 makes the shell prompt even though its input is not a terminal.
 The session ends when the shell exits or the other end closes the
 connection.
+Errors go to the standard error (one from the child, such as a shell
+that cannot be started, goes to the connection).
 .PP
 It stays in the foreground, so it is usually started as
 .BR "rshd &" ;
@@ -70,4 +72,4 @@ do not work in it.
 .PP
 Arguments other than a leading
 .B \-p
-are ignored, and messages go to the standard output.
+are ignored.

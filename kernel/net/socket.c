@@ -7,9 +7,16 @@
  * remember the counter, drop net_lock and sleep until it changes, so they
  * never read protocol state without the lock; ppoll reads the cached mask.
  *
- * Errors follow Linux: ECONNREFUSED/ETIMEDOUT from connect, ECONNRESET from
- * recv after a reset, EPIPE (+SIGPIPE unless MSG_NOSIGNAL) from send on a
- * connection that can no longer send, EAGAIN on non-blocking sockets.
+ * Errors follow Linux: a TCP connection's error (ECONNREFUSED, ECONNRESET,
+ * ETIMEDOUT) is reported once, by the first connect, send, recv or
+ * getsockopt(SO_ERROR) to see it; EPIPE (+SIGPIPE unless MSG_NOSIGNAL) comes
+ * from a send on a socket shut down for writing or a connection that is
+ * over (once its error has been reported); EAGAIN on non-blocking sockets.
+ *
+ * shutdown(SHUT_RD): reads return what is buffered (for TCP, also what
+ * arrives later: the peer isn't told), then 0 instead of waiting; datagrams
+ * arriving afterwards are dropped. SHUT_WR: sends fail with EPIPE (TCP sends
+ * a FIN once what is queued has gone).
  *
  * Debugging: /proc/net/{tcp,udp}; strace shows addresses as {a.b.c.d:port};
  * a blocked thread shows "socket" in ps.
@@ -401,16 +408,32 @@ long do_connect(const u64 *a)
         goto out;
     }
     if (s->tcb) {
+        /*
+         * An earlier connect: still in progress (a non-blocking one, or a
+         * blocking one a signal interrupted, now restarted), finished
+         * meanwhile, or failed (its error not yet reported, or reported).
+         */
         enum tcp_state st = tcp_get_state(s->tcb);
-        if (st == TCP_SYN_SENT) {
-            r = -EALREADY;
-            goto out;
-        }
-        if (st != TCP_CLOSED) {
+        if (s->connected) {
             r = -EISCONN;
             goto out;
         }
-        tcp_close(s->tcb);                      /* a failed earlier attempt */
+        if (st == TCP_SYN_SENT || st == TCP_SYN_RCVD) {
+            if (f->flags & O_NONBLOCK) {
+                r = -EALREADY;
+                goto out;
+            }
+            goto wait;                          /* wait for the one in progress */
+        }
+        if (st != TCP_CLOSED) {
+            s->connected = true;                /* it worked: say so, once */
+            goto out;
+        }
+        if (tcp_get_error(s->tcb)) {
+            r = tcp_take_error(s->tcb);         /* why it failed */
+            goto out;
+        }
+        tcp_close(s->tcb);                      /* failed, and said so: try again */
         s->tcb = NULL;
     }
     u32 laddr = s->laddr ? s->laddr : ip_source_for(ip);
@@ -435,14 +458,15 @@ long do_connect(const u64 *a)
         r = -EINPROGRESS;
         goto out;
     }
+wait:
     while (tcp_get_state(s->tcb) == TCP_SYN_SENT || tcp_get_state(s->tcb) == TCP_SYN_RCVD) {
         if (sock_wait(s)) {
-            r = -ERESTARTSYS;
+            r = -ERESTARTSYS;                   /* the restarted call comes back here */
             goto out;
         }
     }
     if (tcp_get_state(s->tcb) == TCP_CLOSED) {
-        r = tcp_get_error(s->tcb) ? tcp_get_error(s->tcb) : -ECONNREFUSED;
+        r = tcp_get_error(s->tcb) ? tcp_take_error(s->tcb) : -ECONNABORTED;
         goto out;
     }
     s->connected = true;
@@ -482,6 +506,12 @@ static long sock_send(struct socket *s, struct file *f, const void *buf, size_t 
     if (s->type == SOCK_STREAM) {
         if (!s->tcb || s->listening) {
             r = -ENOTCONN;
+            goto out;
+        }
+        if (s->shut_wr) {                       /* (even if the FIN couldn't go yet) */
+            r = tcp_get_error(s->tcb) ? tcp_take_error(s->tcb) : -EPIPE;
+            if (r == -EPIPE && !(flags & MSG_NOSIGNAL))
+                signal_send(current_proc(), SIGPIPE, current_proc()->pid);
             goto out;
         }
         while (done < n) {
@@ -526,7 +556,13 @@ static long sock_send(struct socket *s, struct file *f, const void *buf, size_t 
             dst = s->raddr;
             dport = s->rport;
         }
-        if (n > CHUNK) {
+        if (s->shut_wr) {
+            r = -EPIPE;
+            if (!(flags & MSG_NOSIGNAL))
+                signal_send(current_proc(), SIGPIPE, current_proc()->pid);
+            goto out;
+        }
+        if (n > (s->type == SOCK_DGRAM ? UDP_MAX_PAYLOAD : RAW_MAX_PAYLOAD)) {
             r = -EMSGSIZE;
             goto out;
         }
@@ -540,9 +576,8 @@ static long sock_send(struct socket *s, struct file *f, const void *buf, size_t 
             r = udp_output(s, dst, dport, k, (u32)n);
         } else {
             struct netbuf *nb = nb_alloc();
-            if (!nb || n > 1480) {
-                nb_free(nb);
-                r = nb ? -EMSGSIZE : -ENOBUFS;
+            if (!nb) {
+                r = -ENOBUFS;
                 goto out;
             }
             memcpy(nb_put(nb, (u32)n), k, n);
@@ -578,11 +613,9 @@ static long sock_recv(struct socket *s, struct file *f, void *buf, size_t n, boo
             goto out;
         }
         for (;;) {
-            if (s->shut_rd) {
-                r = 0;
-                break;
-            }
             r = tcp_recv(s->tcb, k, (u32)MIN(n, (size_t)CHUNK), peek);
+            if (r == -EAGAIN && s->shut_rd)
+                r = 0;                          /* shut down: buffered data, then EOF */
             if (r != -EAGAIN)
                 break;
             if (nonblock)
@@ -727,7 +760,7 @@ long do_getsockopt(const u64 *a)
         return -ENOPROTOOPT;
     mutex_lock(&net_lock);
     if (opt == SO_ERROR) {
-        int e = s->error ? s->error : s->tcb ? tcp_get_error(s->tcb) : 0;
+        int e = s->error ? s->error : s->tcb ? tcp_take_error(s->tcb) : 0;
         s->error = 0;
         val = -e;
     } else if (opt == SO_TYPE) {
@@ -770,10 +803,28 @@ static u32 sock_poll(struct file *f, struct poll_table *pt)
     return ext(s)->ready;
 }
 
+/* FIONREAD: what a read would get now (TCP: buffered bytes; else the next datagram) */
+static long sock_fionread(struct socket *s, uintptr_t arg)
+{
+    int n = 0;
+    mutex_lock(&net_lock);
+    if (s->type == SOCK_STREAM && s->listening) {
+        mutex_unlock(&net_lock);
+        return -EINVAL;
+    }
+    if (s->type == SOCK_STREAM)
+        n = s->tcb ? (int)tcp_rx_avail(s->tcb) : 0;
+    else if (!list_empty(&s->rxq))
+        n = (int)list_first_entry(&s->rxq, struct netbuf, node)->len;
+    mutex_unlock(&net_lock);
+    return copy_to_user(arg, &n, sizeof(n)) ? -EFAULT : 0;
+}
+
 static long sock_ioctl(struct file *f, unsigned long req, uintptr_t arg)
 {
-    (void)f;
     struct netif_req r;
+    if (req == FIONREAD)
+        return sock_fionread(f->priv, arg);
     if (req == NET_IOC_GETIF || req == NET_IOC_SETIF) {
         if (copy_from_user(&r, arg, sizeof(r)))
             return -EFAULT;

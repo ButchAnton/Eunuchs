@@ -7,7 +7,8 @@ exec, execl, execlp, execle, execv, execvp \- run a program
 .PP
 .BI "int execl(const char *" path ", const char *" arg ", ... /* NULL */);"
 .BI "int execlp(const char *" file ", const char *" arg ", ... /* NULL */);"
-.BI "int execle(const char *" path ", const char *" arg ", ... /* NULL, char *const " envp "[] */);"
+.BI "int execle(const char *" path ", const char *" arg ", ..."
+.BI "           /* NULL, char *const " envp "[] */);"
 .BI "int execv(const char *" path ", char *const " argv []);
 .BI "int execvp(const char *" file ", char *const " argv []);
 .fi
@@ -51,6 +52,20 @@ containing a
 is used as it is.
 They try each directory in turn as long as the error is
 .BR ENOENT .
+.PP
+When
+.B execlp
+or
+.B execvp
+finds a file that the kernel refuses with
+.B ENOEXEC
+(it has neither an ELF header nor a
+.B #!
+line), they run it as a shell script, as glibc does: they execute
+.I /bin/sh
+with the file's path as the first argument, followed by
+.IR argv [1]
+and the rest.
 .SH RETURN VALUE
 They return only on failure: \-1 with
 .I errno
@@ -103,13 +118,6 @@ An empty directory in
 means
 .I /
 rather than the current directory.
-Only ELF programs can be run: the kernel has no
-.B #!
-scripts, and unlike glibc's,
-.B execvp
-does not hand a file that fails with
-.B ENOEXEC
-to the shell.
 It builds paths of up to 255 bytes although
 .BR execve (2)
 accepts only 127.

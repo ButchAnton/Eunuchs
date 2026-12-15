@@ -23,6 +23,14 @@ lists it (a volume such as
 or a 9P tag).
 An argument that is neither is taken as a directory relative to the
 working directory.
+If a
+.I source
+is mounted on several directories (two
+.B proc
+mounts, say),
+.B umount
+does not guess: it lists them and unmounts none, and the directory must
+be named instead.
 Only root may unmount.
 .PP
 The kernel first writes the filesystem's changed pages back and syncs it,
@@ -68,9 +76,3 @@ to detach a busy filesystem, no
 Nothing says which process keeps a filesystem busy; look through
 .BI /proc/ pid /fds
 .RB ( proc (5)).
-.PP
-If several mounts have the same
-.I source
-(two
-.B proc
-mounts, say), the one mounted last is unmounted.

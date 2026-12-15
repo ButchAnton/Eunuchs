@@ -5,9 +5,9 @@
  *
  * Addresses: N, $, /RE/ (and \cREc), with I for case-blind; FIRST~STEP;
  * ADDR1,ADDR2, ADDR1,+N, ADDR1,~N, 0,/RE/; ! negates.
- * Commands: { } = a i c (both `a text` and `a\` + lines) b t T : d D g G h
- * H l n N p P q Q r w s y z #.
- * s///FLAGS: g, p, N (the Nth match), i/I, w FILE; the replacement knows
+ * Commands: { } = a i c (both `a text` and `a\` + lines) b t T : d D e F g
+ * G h H l n N p P q Q r v w s y z #.
+ * s///FLAGS: g, p, N (the Nth match), i/I, e, w FILE; the replacement knows
  * & \1..\9 \n and GNU's \U \L \u \l \E.
  * -i edits each file in place (with SUFFIX: keeps a backup); -i and -s make
  * each file its own stream (line numbers and $).
@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* ---- growable strings ---- */
@@ -89,7 +90,7 @@ struct cmd {
     long target;                        /* b t T: command index ({: matching }) */
     regex_t *re;                        /* s */
     char *repl;
-    int global, occurrence, print, icase;
+    int global, occurrence, print, icase, exec;
     struct wfile *wf;                   /* s///w, w */
     unsigned char map[256];             /* y */
     int qcode;                          /* q Q */
@@ -287,6 +288,25 @@ static char *parse_text(void)
     return b.s;
 }
 
+/* One character of a y string: \\, \t and the like, or itself. */
+static int y_char(char **sp)
+{
+    char *s = *sp;
+    int c = (unsigned char)*s++;
+    if (c == '\\' && *s) {
+        c = (unsigned char)*s++;
+        switch (c) {
+        case 't': c = '\t'; break;
+        case 'r': c = '\r'; break;
+        case 'a': c = '\a'; break;
+        case 'f': c = '\f'; break;
+        case 'v': c = '\v'; break;
+        }
+    }
+    *sp = s;
+    return c;
+}
+
 static void parse_replacement_flags(struct cmd *c)
 {
     for (;;) {
@@ -296,7 +316,9 @@ static void parse_replacement_flags(struct cmd *c)
             c->print = 1, p++;
         else if (*p == 'i' || *p == 'I')
             c->icase = 1, p++;
-        else if (*p == 'm' || *p == 'M' || *p == 'e')
+        else if (*p == 'e')
+            c->exec = 1, p++;
+        else if (*p == 'm' || *p == 'M')
             p++;
         else if (isdigit(*p))
             c->occurrence = strtol(p, (char **)&p, 10);
@@ -409,16 +431,16 @@ static void parse(const char *script)
         }
         case 'y': {
             int delim = *p++;
+            if (!delim || delim == '\n' || delim == '\\')
+                die("unterminated `y' command%s", "");
             char *from = delimited(delim, 0), *to = delimited(delim, 0);
-            /* delimited() left escapes other than \delim and \n: undo \\ */
+            /* delimited() did \delim and \n; the other escapes are left */
             char *f = from, *t = to;
             for (int i = 0; i < 256; i++)
                 c->map[i] = i;
             while (*f && *t) {
-                int fc = *f == '\\' && f[1] ? (f++, *f == '\\' ? '\\' : *f) : *f;
-                int tc = *t == '\\' && t[1] ? (t++, *t == '\\' ? '\\' : *t) : *t;
+                int fc = y_char(&f), tc = y_char(&t);
                 c->map[(unsigned char)fc] = tc;
-                f++, t++;
             }
             if (*f || *t)
                 die("strings for `y' command are different lengths%s", "");
@@ -426,8 +448,13 @@ static void parse(const char *script)
             free(to);
             break;
         }
-        case 'v': case 'F': case 'e':
-            rest_of_line(1);
+        case 'v':                       /* a version check: any version will do */
+            free(rest_of_line(1));
+            break;
+        case 'F':
+            break;
+        case 'e':                       /* e COMMAND, or e alone: the pattern space */
+            c->text = rest_of_line(0);
             break;
         default:
             eprintf("sed: unknown command: `%c'\n", c->c);
@@ -797,6 +824,57 @@ static void queue_file(const char *name)
     fclose(f);
 }
 
+/* Run CMD with /bin/sh; its standard output into O. */
+static void run_shell(const char *cmd, struct buf *o)
+{
+    int fd[2];
+    o->n = 0;
+    b_reserve(o, 0);
+    o->s[0] = 0;
+    fflush(out);
+    fflush(stdout);
+    if (pipe(fd) < 0) {
+        eprintf("sed: pipe: %s\n", strerror(errno));
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        eprintf("sed: fork: %s\n", strerror(errno));
+        close(fd[0]);
+        close(fd[1]);
+        return;
+    }
+    if (pid == 0) {
+        dup2(fd[1], 1);
+        close(fd[0]);
+        close(fd[1]);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)0);
+        _exit(127);
+    }
+    close(fd[1]);
+    char b[4096];
+    ssize_t n;
+    while ((n = read(fd[0], b, sizeof(b))) > 0 || (n < 0 && errno == EINTR))
+        if (n > 0)
+            b_add(o, b, n);
+    close(fd[0]);
+    int st;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+        ;
+}
+
+/* e alone, s///e: the pattern space, run as a command, becomes its output
+ * (less one trailing newline) */
+static void exec_ps(void)
+{
+    struct buf o = { 0 };
+    run_shell(ps.s, &o);
+    if (o.n && o.s[o.n - 1] == '\n')
+        o.s[--o.n] = 0;
+    free(ps.s);
+    ps = o;
+}
+
 /* End of cycle: print the pattern space, then whatever was appended. */
 static void end_cycle(int autoprint)
 {
@@ -900,6 +978,7 @@ static int run(void)
                 emit(out, ps.s, ps.n, ps_nl);
             flush_appends();
             read_line(&ps);
+            tflag = 0;                  /* t: substitutions since this line was read */
             break;
         case 'N': {
             if (is_last_line()) {
@@ -913,6 +992,7 @@ static int run(void)
             b_addc(&ps, '\n');
             b_add(&ps, line.s, line.n);
             free(line.s);
+            tflag = 0;
             break;
         }
         case 'p':
@@ -941,6 +1021,8 @@ static int run(void)
         case 's':
             if (do_subst(c)) {
                 tflag = 1;
+                if (c->exec)
+                    exec_ps();
                 if (c->print)
                     emit(out, ps.s, ps.n, 1);
                 if (c->wf)
@@ -962,6 +1044,20 @@ static int run(void)
         case 'z':
             ps.n = 0;
             ps.s[0] = 0;
+            break;
+        case 'F':
+            fprintf(out, "%s\n", in_name ? in_name : "-");
+            break;
+        case 'e':
+            if (*c->text) {
+                /* the command's output goes out now, before the pattern space */
+                struct buf o = { 0 };
+                run_shell(c->text, &o);
+                fwrite(o.s, 1, o.n, out);
+                free(o.s);
+            } else {
+                exec_ps();
+            }
             break;
         }
     }

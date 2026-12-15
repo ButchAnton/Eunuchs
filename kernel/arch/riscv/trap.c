@@ -251,17 +251,21 @@ static void return_to_user_checks(struct trap_frame *tf)
     current->user_entry = rdtime();     /* user time runs from here to the next trap */
 }
 
-/* Coming in from user mode: the time since it went back out was user time.
-   (It cannot span a switch: the thread was in the kernel when it was switched
-   out, so a start before this CPU switched it in is stale.) */
+/* Coming in from user mode: the time since it went back out was user time,
+   for the thread and for this CPU (/proc/stat). (It cannot span a switch:
+   the thread was in the kernel when it was switched out, so a start before
+   this CPU switched it in is stale.) Interrupts are off. */
 static void account_user(void)
 {
     struct thread *t = current;
+    struct cpu *c = this_cpu();
     u64 now = rdtime(), start = t->user_entry;
-    if (start < this_cpu()->last_switch)
-        start = this_cpu()->last_switch;
-    if (now > start)
+    if (start < c->last_switch)
+        start = c->last_switch;
+    if (now > start) {
         t->utime += now - start;
+        c->user_ticks += now - start;
+    }
 }
 
 void trap_handler(struct trap_frame *tf)

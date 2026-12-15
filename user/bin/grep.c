@@ -1,6 +1,10 @@
 /*
- * grep [-v] [-n] [-i] [-c] PATTERN [FILE...]
+ * grep [-v] [-n] [-i] [-c] [-q] [-s] PATTERN [FILE...]
  * Patterns: c . ^ $ *  (Kernighan & Pike's matcher), plain text otherwise.
+ * Exit status (as GNU grep): 0 if a line was selected, 1 if none was, 2 on
+ * an error (a file that can't be read), even if lines were selected, except
+ * that -q exits 0 at the first selected line. -s: no messages about files
+ * that can't be read.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -56,20 +60,22 @@ static int match(const char *re, const char *s)
 
 int main(int argc, char **argv)
 {
-    int invert = 0, number = 0, count = 0, i = 1;
+    int invert = 0, number = 0, count = 0, quiet = 0, silent = 0, error = 0, i = 1;
     for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++)
         for (char *f = argv[i] + 1; *f; f++) {
             if (*f == 'v') invert = 1;
             else if (*f == 'n') number = 1;
             else if (*f == 'i') icase = 1;
             else if (*f == 'c') count = 1;
+            else if (*f == 'q') quiet = 1;
+            else if (*f == 's') silent = 1;
             else {
                 eprintf("grep: unknown option -%c\n", *f);
                 return 2;
             }
         }
     if (i == argc) {
-        eprintf("usage: grep [-v] [-n] [-i] [-c] PATTERN [FILE...]\n");
+        eprintf("usage: grep [-v] [-n] [-i] [-c] [-q] [-s] PATTERN [FILE...]\n");
         return 2;
     }
     const char *re = argv[i++];
@@ -78,7 +84,9 @@ int main(int argc, char **argv)
         const char *name = nfiles ? argv[i + k] : "(stdin)";
         int fd = nfiles ? open(name, O_RDONLY) : 0;
         if (fd < 0) {
-            eprintf("grep: %s: %s\n", name, strerror(errno));
+            if (!silent)
+                eprintf("grep: %s: %s\n", name, strerror(errno));
+            error = 1;
             continue;
         }
         char line[1024], c;
@@ -96,6 +104,8 @@ int main(int argc, char **argv)
             lineno++;
             if (match(re, line) != invert) {
                 matches++;
+                if (quiet)
+                    return 0;
                 if (!count) {
                     if (nfiles > 1)
                         printf("%s:", name);
@@ -108,11 +118,16 @@ int main(int argc, char **argv)
             if (r == 0)
                 break;
         }
-        if (count)
+        if (r < 0) {
+            if (!silent)
+                eprintf("grep: %s: %s\n", name, strerror(errno));
+            error = 1;
+        }
+        if (count && !quiet)
             printf("%s%s%d\n", nfiles > 1 ? name : "", nfiles > 1 ? ":" : "", matches);
         found += matches;
         if (nfiles)
             close(fd);
     }
-    return found ? 0 : 1;
+    return error ? 2 : found ? 0 : 1;
 }

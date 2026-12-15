@@ -124,6 +124,8 @@ void tcp_close(struct tcb *t);                          /* the owner lets go */
 u32 tcp_poll(struct tcb *t);
 enum tcp_state tcp_get_state(const struct tcb *t);
 int tcp_get_error(const struct tcb *t);
+int tcp_take_error(struct tcb *t);                      /* the pending error, now cleared */
+u32 tcp_rx_avail(const struct tcb *t);                  /* bytes a recv would get now */
 void tcp_get_addrs(const struct tcb *t, u32 *laddr, u16 *lport, u32 *raddr, u16 *rport);
 bool tcp_port_in_use(u32 laddr, u16 lport);
 void tcp_input(struct netbuf *nb);      /* nb->data at the TCP header; consumes nb */
@@ -147,6 +149,10 @@ void tcp_trace_rexmit(const struct tcb *t, u32 seq, u32 len);
 #define ETH_ALEN        6
 #define ETH_HLEN        14
 #define ETH_MTU         1500
+/* The biggest datagram payloads: one IP packet, as IP fragmentation is not
+   implemented. Larger sends fail with EMSGSIZE. */
+#define UDP_MAX_PAYLOAD (ETH_MTU - 20 - 8)  /* 1472: IP and UDP headers */
+#define RAW_MAX_PAYLOAD (ETH_MTU - 20)      /* 1480: the ICMP message */
 #define ETH_P_IP        0x0800
 #define ETH_P_ARP       0x0806
 

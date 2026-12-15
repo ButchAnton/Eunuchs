@@ -16,7 +16,16 @@ itself.
 .PP
 It prints
 .B echod: echoing on tcp and udp port 7
-when it starts, and stays in the foreground, so it is usually started as
+when it starts, then a line on the standard output for each TCP
+connection and each UDP datagram:
+.PP
+.EX
+echod: tcp connection from 127.0.0.1:49163
+echod: udp datagram of 14 bytes from 10.0.2.2:61234
+.EE
+.PP
+Errors go to the standard error.
+It stays in the foreground, so it is usually started as
 .BR "echod &" ;
 nothing starts it at boot.
 Port 7 is below 1024, so it must run as root.
@@ -55,8 +64,6 @@ echo hello | nc \-u \-w 1 localhost 5555
 .BR netstat (8),
 .BR socket (2)
 .SH BUGS
-Nothing is logged after it starts.
-A UDP datagram larger than 4096 bytes is cut to 4096 in the reply.
 Arguments other than a leading
 .B \-p
-are ignored, and messages go to the standard output.
+are ignored.

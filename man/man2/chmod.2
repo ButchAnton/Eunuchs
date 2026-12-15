@@ -12,7 +12,8 @@ chmod, fchmod, fchmodat \- change a file's permissions
 .B #include <unistd.h>
 .B #include <uapi/syscall.h>
 .PP
-.BI "long __syscall(SYS_fchmodat, int " dirfd ", const char *" path ", int " mode ", 0, 0, 0);"
+.BI "long __syscall(SYS_fchmodat, int " dirfd ", const char *" path ", int " mode ","
+.B "              0, 0, 0);"
 .fi
 .SH DESCRIPTION
 .B chmod

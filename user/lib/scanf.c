@@ -51,9 +51,15 @@ static int vscan(struct in *in, const char *fmt, va_list ap)
             continue;
         }
         if (*p != '%' || p[1] == '%') {
-            if (*p == '%')
+            int c;
+            if (*p == '%') {
                 p++;
-            int c = get(in);
+                /* %% matches a '%' after any white space, like a conversion */
+                while ((c = get(in)) != EOF && isspace(c))
+                    ;
+            } else {
+                c = get(in);
+            }
             if (c != (unsigned char)*p) {
                 unget(in, c);
                 return assigned ? assigned : (in->eof ? EOF : 0);
@@ -61,7 +67,7 @@ static int vscan(struct in *in, const char *fmt, va_list ap)
             continue;
         }
         p++;
-        int suppress = 0, width = 0, len = 0;   /* len: -2 hh -1 h 0 1 l 2 ll 3 L */
+        int suppress = 0, width = 0, len = 0;   /* len: -2 hh -1 h 0 1 l (j z t) 2 ll 3 L */
         if (*p == '*') {
             suppress = 1;
             p++;
@@ -79,8 +85,19 @@ static int vscan(struct in *in, const char *fmt, va_list ap)
         if (!conv)
             break;
         if (conv == 'n') {
-            if (!suppress)
-                *va_arg(ap, int *) = in->count;
+            if (suppress)
+                continue;
+            void *np = va_arg(ap, void *);
+            if (len == -2)
+                *(signed char *)np = (signed char)in->count;
+            else if (len == -1)
+                *(short *)np = (short)in->count;
+            else if (len == 1)
+                *(long *)np = in->count;
+            else if (len == 2)
+                *(long long *)np = in->count;
+            else
+                *(int *)np = in->count;
             continue;
         }
         if (conv != 'c' && conv != '[') {

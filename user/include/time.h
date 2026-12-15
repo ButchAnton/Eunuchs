@@ -33,7 +33,7 @@ size_t strftime(char *s, size_t max, const char *fmt, const struct tm *tm);
 int clock_gettime(int clock, struct timespec *ts);
 int gettimeofday(struct timeval *tv, void *tz);
 int nanosleep(const struct timespec *req, struct timespec *rem);
-unsigned sleep(unsigned seconds);
+unsigned sleep(unsigned seconds);       /* (POSIX puts it in unistd.h; it is in both) */
 void tzset(void);
 extern char *tzname[2];
 extern long timezone;

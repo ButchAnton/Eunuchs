@@ -88,11 +88,13 @@ struct stat {
 #define DT_REG     8
 #define DT_LNK     10
 
-/* getdents64: an array of fixed-size records. */
+/* getdents64: an array of fixed-size records. d_name holds the longest
+   name (NAME_MAX, 59 bytes: efs's limit, and the VFS's) and its NUL. */
 struct dirent {
     uint32_t d_ino;
     uint8_t d_type;
-    char d_name[59];
+    uint8_t d_pad[3];
+    char d_name[60];
 };
 
 #define R_OK 4

@@ -2,18 +2,21 @@
  * make: a small make for building C programs on Eunuchs with tcc.
  *
  * Supported: rules with several targets and prerequisites, order-only
- * prerequisites (after |), recipes (tab-indented; @ silent, - ignore
- * errors, + always run), variables (= := ::= += ?=, $(V) ${V} $V, command
- * line VAR=value, the environment), automatic variables $@ $< $^ $+ $? $*
- * $(@D) $(@F) $(<D) $(<F), pattern rules (%.o: %.c), suffix rules
+ * prerequisites (after |), double-colon rules (each with its own
+ * prerequisites and recipe), recipes (tab-indented; @ silent, - ignore
+ * errors, + always run; a later rule's recipe replaces an earlier one, with
+ * a warning), variables (= := ::= += ?= != and define/endef, $(V) ${V} $V,
+ * command line VAR=value, which overrides the makefile and reaches sub-makes
+ * through MAKEFLAGS, the environment), automatic variables $@ $< $^ $+ $?
+ * $* $(@D) $(@F) $(<D) $(<F), pattern rules (%.o: %.c), suffix rules
  * (.c.o:), built-in rules for C (%.o from %.c, a program from %.c or %.o),
  * .PHONY, .DEFAULT, .SILENT, .IGNORE, include / -include, conditionals
  * (ifeq ifneq ifdef ifndef else endif), the functions wildcard patsubst
  * subst strip findstring filter filter-out sort dir notdir suffix basename
  * addprefix addsuffix join word words firstword lastword foreach if or and
- * shell origin error warning info, and substitution references
- * $(V:.c=.o). Options: -f file -C dir -n -s -i -k -B -p -q -j (ignored)
- * -d (debug: why targets are remade).
+ * call eval value shell origin error warning info, and substitution
+ * references $(V:.c=.o). Options (also read from MAKEFLAGS): -f file -C dir
+ * -n -s -i -k -B -p -q -j (ignored) -d (debug: why targets are remade).
  *
  * Recipes run one line at a time through /bin/sh -c, as POSIX make does.
  */
@@ -202,6 +205,19 @@ static struct var *var_set(const char *name, const char *value, int recursive, e
     return v;
 }
 
+static void var_unset(const char *name)
+{
+    for (struct var **pp = &vars[hash(name)]; *pp; pp = &(*pp)->next)
+        if (!strcmp((*pp)->name, name)) {
+            struct var *v = *pp;
+            *pp = v->next;
+            free(v->name);
+            free(v->value);
+            free(v);
+            return;
+        }
+}
+
 /* automatic variables of the recipe being run */
 static struct {
     const char *at, *lt, *hat, *plus, *q, *star;
@@ -227,7 +243,10 @@ struct file {
     long long mtime;            /* ns; -1: does not exist */
     int mtime_known;
     char *stem;                 /* from the pattern rule that matched */
-    int is_double_colon;
+    int is_double_colon;        /* 1 for a target of :: rules, 2 for one of those rules */
+    struct file *dcrules;       /* its :: rules, each with its own prerequisites and recipe */
+    struct file *dcnext;
+    int cmds_rule;              /* the rule (rule_serial) that gave the recipe */
     struct file *next;
 };
 
@@ -299,11 +318,9 @@ static long long file_mtime(struct file *f)
     return f->mtime;
 }
 
+/* Duplicates are kept: $+ lists them, $^ does not. */
 static void add_dep(struct file *f, struct file *d, int order_only)
 {
-    for (struct dep *e = f->deps; e; e = e->next)
-        if (e->f == d)
-            return;
     struct dep *n = xmalloc(sizeof(*n));
     n->f = d;
     n->order_only = order_only;
@@ -523,12 +540,76 @@ static void add_word(struct str *out, int *first, const char *w, size_t n)
     *first = 0;
 }
 
+static void eval_text(const char *text);
+static int depth_guard;
+
+/* $(call VAR,ARG...): VAR's value expanded with $(0) VAR, $(1) the first
+   argument and so on (numbered variables of an outer call are hidden). */
+static char *call_var(const char *rawargs)
+{
+    char *a[16];
+    int na = split_args(rawargs, a, 16);
+    char *vname = expand(a[0]);
+    char *name = vname;
+    while (isspace((unsigned char)*name))
+        name++;
+    for (size_t n = strlen(name); n && isspace((unsigned char)name[n - 1]);)
+        name[--n] = 0;
+    struct var *fn = var_find(name);
+    /* the arguments, expanded before any are set */
+    char *args[16];
+    args[0] = xstrdup(name);
+    for (int i = 1; i < na; i++)
+        args[i] = expand(a[i]);
+    struct saved { char *value; int recursive, exists; enum origin origin; } old[16];
+    for (int i = 0; i < 16; i++) {
+        char num[4];
+        snprintf(num, sizeof(num), "%d", i);
+        struct var *v = var_find(num);
+        old[i].exists = v != 0;
+        old[i].value = v ? xstrdup(v->value) : 0;
+        old[i].recursive = v ? v->recursive : 0;
+        old[i].origin = v ? v->origin : O_AUTO;
+        if (i < na)
+            var_set(num, args[i], 0, O_AUTO)->origin = O_AUTO;
+        else if (v)
+            var_unset(num);
+    }
+    char *r;
+    if (!fn)
+        r = xstrdup("");
+    else if (++depth_guard > 100)
+        die("Recursive call of '%s' (eventually)", name);
+    else {
+        r = fn->recursive ? expand(fn->value) : xstrdup(fn->value);
+        depth_guard--;
+    }
+    for (int i = 0; i < 16; i++) {
+        char num[4];
+        snprintf(num, sizeof(num), "%d", i);
+        var_unset(num);
+        if (old[i].exists) {
+            struct var *v = var_set(num, old[i].value, old[i].recursive, O_AUTO);
+            v->origin = old[i].origin;
+            free(old[i].value);
+        }
+    }
+    for (int i = 0; i < na; i++) {
+        free(a[i]);
+        free(args[i]);
+    }
+    free(vname);
+    return r;
+}
+
 static char *call_function(const char *name, const char *rawargs)
 {
     char *a[16];
     int na;
     struct str out = { 0 };
     int first = 1;
+    if (!strcmp(name, "call"))
+        return call_var(rawargs);
     /* foreach, if, or, and expand lazily; the others get expanded arguments */
     if (!strcmp(name, "foreach")) {
         na = split_args(rawargs, a, 3);
@@ -607,6 +688,24 @@ static char *call_function(const char *name, const char *rawargs)
         return result;
     }
     char *ex = expand(rawargs);
+    if (!strcmp(name, "eval")) {
+        /* the expanded text is read as makefile lines */
+        eval_text(ex);
+        free(ex);
+        return xstrdup("");
+    }
+    if (!strcmp(name, "value")) {
+        /* a variable's value, not expanded */
+        char *n = ex;
+        while (isspace((unsigned char)*n))
+            n++;
+        for (size_t k = strlen(n); k && isspace((unsigned char)n[k - 1]);)
+            n[--k] = 0;
+        struct var *v = var_find(n);
+        char *r = xstrdup(v ? v->value : "");
+        free(ex);
+        return r;
+    }
     if (!strcmp(name, "shell")) {
         char *r = run_shell_capture(ex, 0);
         free(ex);
@@ -804,8 +903,6 @@ static char *call_function(const char *name, const char *rawargs)
     return sfinish(&out);
 }
 
-static int depth_guard;
-
 static char *var_value(const char *name)
 {
     /* automatic variables, and their D and F forms */
@@ -881,7 +978,7 @@ static char *expand(const char *s)
                     "wildcard", "patsubst", "subst", "strip", "findstring", "filter", "filter-out",
                     "sort", "dir", "notdir", "suffix", "basename", "addprefix", "addsuffix", "join",
                     "word", "words", "firstword", "lastword", "foreach", "if", "or", "and", "shell",
-                    "origin", "error", "warning", "info", 0,
+                    "origin", "error", "warning", "info", "call", "eval", "value", 0,
                 };
                 int known = 0;
                 for (int i = 0; fns[i]; i++)
@@ -959,10 +1056,27 @@ static char *expand(const char *s)
 /* ---- reading makefiles ---- */
 
 struct reader {
-    FILE *f;
+    FILE *f;                    /* a makefile, or */
+    const char *text;           /* the text given to $(eval) */
+    size_t pos;
     const char *name;
     int line;
 };
+
+static int rgetc(struct reader *r)
+{
+    if (r->f)
+        return fgetc(r->f);
+    return r->text[r->pos] ? (unsigned char)r->text[r->pos++] : EOF;
+}
+
+static void rungetc(int c, struct reader *r)
+{
+    if (r->f)
+        ungetc(c, r->f);
+    else if (c != EOF)
+        r->pos--;
+}
 
 /* A logical line: backslash-newline joins lines. Recipe lines keep the
  * backslash-newline (the shell sees it); other lines get a blank. */
@@ -973,7 +1087,7 @@ static char *read_line(struct reader *r, int *is_recipe)
     int first = 1;
     *is_recipe = 0;
     for (;;) {
-        c = fgetc(r->f);
+        c = rgetc(r);
         if (c == EOF) {
             if (!any)
                 return 0;
@@ -996,19 +1110,19 @@ static char *read_line(struct reader *r, int *is_recipe)
                 if (nb % 2) {
                     if (*is_recipe) {
                         saddc(&b, '\n');
-                        c = fgetc(r->f);
+                        c = rgetc(r);
                         if (c != '\t' && c != EOF)
-                            ungetc(c, r->f);
+                            rungetc(c, r);
                     } else {
                         b.n--;
                         while (b.n && isspace((unsigned char)b.s[b.n - 1]))
                             b.n--;
                         b.s[b.n] = 0;
                         saddc(&b, ' ');
-                        while ((c = fgetc(r->f)) == ' ' || c == '\t')
+                        while ((c = rgetc(r)) == ' ' || c == '\t')
                             ;
                         if (c != EOF)
-                            ungetc(c, r->f);
+                            rungetc(c, r);
                     }
                     continue;
                 }
@@ -1202,6 +1316,7 @@ static int conditional(char *line)
 static struct file **rule_targets;
 static int nrule_targets;
 static struct prule *rule_pattern;
+static int rule_serial, rule_line;      /* which rule that is, and where */
 
 static void add_recipe_line(const char *cmd)
 {
@@ -1212,6 +1327,22 @@ static void add_recipe_line(const char *cmd)
     }
     for (int i = 0; i < nrule_targets; i++) {
         struct file *f = rule_targets[i];
+        if (f->cmds_rule != rule_serial) {
+            /* the first line of this rule's recipe: it replaces one from an
+               earlier rule (:: rules each have their own) */
+            if (f->ncmds) {
+                fprintf(stderr, "%s:%d: warning: overriding recipe for target '%s'\n", cur_file, rule_line,
+                        f->name);
+                fprintf(stderr, "%s:%d: warning: ignoring old recipe for target '%s'\n",
+                        f->cmd_file ? f->cmd_file : "", f->cmd_line, f->name);
+                for (int k = 0; k < f->ncmds; k++)
+                    free(f->cmds[k]);
+                f->ncmds = 0;
+            }
+            f->cmds_rule = rule_serial;
+            f->cmd_file = cur_file;
+            f->cmd_line = rule_line;
+        }
         f->cmds = xrealloc(f->cmds, (f->ncmds + 1) * sizeof(char *));
         f->cmds[f->ncmds++] = xstrdup(cmd);
     }
@@ -1284,6 +1415,8 @@ static void parse_rule(char *line, char *colon, int is_double)
     free(tpart);
     char **targets = split(texp, 0);
     end_rule();
+    rule_serial++;
+    rule_line = cur_line;
     if (!targets[0]) {
         split_free(targets);
         free(texp);
@@ -1362,12 +1495,26 @@ static void parse_rule(char *line, char *colon, int is_double)
                 default_goal = f;
             else if (!default_goal && t[0] == '.' && strchr(t, '/'))
                 default_goal = f;
+            if (is_double ? f->deps || f->ncmds : f->is_double_colon)
+                die("target file '%s' has both : and :: entries", t);
+            if (is_double) {
+                /* each :: rule is separate: a file of its own (not in the
+                   table) holding its prerequisites and recipe */
+                f->is_double_colon = 1;
+                struct file *r = xmalloc(sizeof(*r));
+                memset(r, 0, sizeof(*r));
+                r->name = f->name;
+                r->is_double_colon = 2;
+                struct file **pp = &f->dcrules;
+                while (*pp)
+                    pp = &(*pp)->dcnext;
+                *pp = r;
+                f = r;
+            }
             for (int j = 0; deps[j]; j++)
                 add_dep(f, file_get(deps[j]), 0);
             for (int j = 0; odeps && odeps[j]; j++)
                 add_dep(f, file_get(odeps[j]), 1);
-            if (is_double)
-                f->is_double_colon = 1;
             rule_targets[nrule_targets++] = f;
         }
         /* only targets that get a recipe here: a new recipe replaces an old one */
@@ -1376,20 +1523,8 @@ static void parse_rule(char *line, char *colon, int is_double)
             split_free(odeps);
         split_free(targets);
     }
-    if (rule_targets || rule_pattern) {
-        /* remember where the recipe starts; warn about overrides when it does */
-        for (int i = 0; i < nrule_targets; i++)
-            rule_targets[i]->cmd_file = cur_file, rule_targets[i]->cmd_line = cur_line;
-        if (inline_cmd) {
-            for (int i = 0; i < nrule_targets; i++) {
-                struct file *f = rule_targets[i];
-                for (int k = 0; k < f->ncmds; k++)
-                    free(f->cmds[k]);
-                f->ncmds = 0;
-            }
-            add_recipe_line(inline_cmd);
-        }
-    }
+    if ((rule_targets || rule_pattern) && inline_cmd)
+        add_recipe_line(inline_cmd);    /* replaces an earlier recipe, as lines below would */
     free(texp);
     free(dexp);
 }
@@ -1577,7 +1712,15 @@ static void parse_line(char *line, int is_recipe)
     if (!colon) {
         if (is_recipe)
             die("recipe commences before first target");
-        die("missing separator");
+        /* a line of function calls ($(info ...), $(eval ...)) that comes to nothing */
+        end_rule();
+        char *e = expand(s);
+        int blank = !*trim(e);
+        free(e);
+        free(copy);
+        if (!blank)
+            die("missing separator");
+        return;
     }
     /* the recipe part after ';' must keep its comment characters: use the raw line */
     char *raw = xstrdup(line);
@@ -1598,6 +1741,114 @@ static void parse_line(char *line, int is_recipe)
     free(copy);
 }
 
+/* define NAME [=|:=|::=|+=|?=] ... endef: the lines between, as they are,
+   joined by newlines. LINE is the define line (trimmed, comment stripped). */
+static void read_define(struct reader *r, char *line)
+{
+    char *name = trim(line + 6);
+    int kind = '=';
+    size_t n = strlen(name);
+    if (n >= 3 && !strcmp(name + n - 3, "::=")) kind = ':', name[n - 3] = 0;
+    else if (n >= 2 && !strcmp(name + n - 2, ":=")) kind = ':', name[n - 2] = 0;
+    else if (n >= 2 && (name[n - 2] == '+' || name[n - 2] == '?') && name[n - 1] == '=')
+        kind = name[n - 2], name[n - 2] = 0;
+    else if (n >= 1 && name[n - 1] == '=') name[n - 1] = 0;
+    name = trim(name);
+    int start = cur_line, nest = 1, is_recipe;
+    struct str body = { 0 };
+    sadds(&body, "");
+    int first = 1;
+    for (;;) {
+        char *l = read_line(r, &is_recipe);
+        if (!l) {
+            cur_line = start;
+            die("missing 'endef', unterminated 'define'");
+        }
+        char *t = l;
+        while (*t == ' ' || *t == '\t')
+            t++;
+        if (!is_recipe && !strncmp(t, "define", 6) && (!t[6] || isspace((unsigned char)t[6])))
+            nest++;
+        else if (!is_recipe && !strncmp(t, "endef", 5) && (!t[5] || isspace((unsigned char)t[5]) || t[5] == '#') &&
+                 !--nest) {
+            free(l);
+            break;
+        }
+        if (!first)
+            saddc(&body, '\n');
+        sadds(&body, l);
+        first = 0;
+        free(l);
+    }
+    cur_line = r->line;
+    if (reading_active() && *name) {
+        char *ename = expand(name);
+        char *tn = trim(ename);
+        struct var *v = var_find(tn);
+        if (kind == '=')
+            var_set(tn, body.s, 1, O_FILE);
+        else if (kind == ':') {
+            char *e = expand(body.s);
+            var_set(tn, e, 0, O_FILE);
+            free(e);
+        } else if (kind == '?') {
+            if (!v)
+                var_set(tn, body.s, 1, O_FILE);
+        } else if (!v) {
+            var_set(tn, body.s, 1, O_FILE);
+        } else {
+            struct str nv = { 0 };
+            sadds(&nv, v->value);
+            if (v->value[0])
+                saddc(&nv, '\n');
+            if (v->recursive)
+                sadds(&nv, body.s);
+            else {
+                char *e = expand(body.s);
+                sadds(&nv, e);
+                free(e);
+            }
+            var_set(tn, nv.s, v->recursive, O_FILE);
+            free(nv.s);
+        }
+        free(ename);
+    }
+    free(body.s);
+}
+
+static void read_lines(struct reader *r)
+{
+    int saved_ncond = ncond;
+    char *line;
+    int is_recipe;
+    for (;;) {
+        cur_line = r->line + 1;
+        line = read_line(r, &is_recipe);
+        if (!line)
+            break;
+        cur_line = r->line;
+        if (!is_recipe) {
+            char *t = line;
+            while (*t == ' ' || *t == '\t')
+                t++;
+            if (!strncmp(t, "define", 6) && (!t[6] || isspace((unsigned char)t[6]))) {
+                end_rule();
+                char *copy = xstrdup(t);
+                strip_comment(copy);
+                read_define(r, copy);
+                free(copy);
+                free(line);
+                continue;
+            }
+        }
+        parse_line(line, is_recipe);
+        free(line);
+    }
+    if (ncond != saved_ncond)
+        die("missing 'endif'");
+    end_rule();
+}
+
 static void read_makefile(const char *path, int must_exist)
 {
     FILE *f = strcmp(path, "-") ? fopen(path, "r") : stdin;
@@ -1606,26 +1857,32 @@ static void read_makefile(const char *path, int must_exist)
             die("%s: %s", path, strerror(errno));
         return;
     }
-    struct reader r = { f, xstrdup(path), 0 };
+    struct reader r = { f, 0, 0, xstrdup(path), 0 };
     cur_file = r.name;
-    int saved_ncond = ncond;
-    char *line;
-    int is_recipe;
-    for (;;) {
-        cur_line = r.line + 1;
-        line = read_line(&r, &is_recipe);
-        if (!line)
-            break;
-        cur_line = r.line;
-        parse_line(line, is_recipe);
-        free(line);
-    }
-    if (ncond != saved_ncond)
-        die("missing 'endif'");
-    end_rule();
+    read_lines(&r);
     if (f != stdin)
         fclose(f);
     cur_line = 0;
+}
+
+/* $(eval TEXT): TEXT read as makefile lines, where the call is */
+static void eval_text(const char *text)
+{
+    const char *sf = cur_file;
+    int sl = cur_line;
+    struct file **st = rule_targets;
+    int snt = nrule_targets;
+    struct prule *sp = rule_pattern;
+    rule_targets = 0;
+    nrule_targets = 0;
+    rule_pattern = 0;
+    struct reader r = { 0, text, 0, cur_file, sl ? sl - 1 : 0 };
+    read_lines(&r);
+    cur_file = sf;
+    cur_line = sl;
+    rule_targets = st;
+    nrule_targets = snt;
+    rule_pattern = sp;
 }
 
 /* ---- built-in rules and variables ---- */
@@ -1755,7 +2012,7 @@ static int find_pattern_rule(struct file *f, int depth)
 static int can_make(const char *name, int depth)
 {
     struct file *f = file_lookup(name);
-    if (f && (f->ncmds || f->deps || f->phony))
+    if (f && (f->ncmds || f->deps || f->phony || f->dcrules))
         return 1;
     struct stat st;
     if (stat(name, &st) == 0)
@@ -1872,52 +2129,125 @@ static int run_command(const char *cmd)
     return st;
 }
 
+/* Run one recipe line (expanded). Returns 0, or -1 if it failed. */
+static int run_line(struct file *f, int i, char *c)
+{
+    int silent = opt_s, ignore = opt_i, force = 0;
+    for (;; c++) {
+        if (*c == '@')
+            silent = 1;
+        else if (*c == '-')
+            ignore = 1;
+        else if (*c == '+')
+            force = 1;
+        else if (*c != ' ' && *c != '\t')
+            break;
+    }
+    if (!*c)
+        return 0;
+    if (!silent || opt_n)
+        printf("%s\n", c);
+    if (opt_n && !force)
+        return 0;
+    int st = run_command(c);
+    if (st != 0) {
+        int code = st < 0 ? 127 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+        if (ignore) {
+            fprintf(stderr, "%s: [%s:%d: %s] Error %d (ignored)\n", progname, f->cmd_file ? f->cmd_file : "",
+                    f->cmd_line + i + 1, f->name, code);
+            return 0;
+        }
+        fprintf(stderr, "%s: *** [%s:%d: %s] Error %d\n", progname, f->cmd_file ? f->cmd_file : "",
+                f->cmd_line + i + 1, f->name, code);
+        if (!f->phony && !f->precious) {
+            struct stat st2;
+            if (stat(f->name, &st2) == 0 && S_ISREG(st2.st_mode) && file_mtime(f) != stat_mtime(&st2)) {
+                fprintf(stderr, "%s: *** Deleting file '%s'\n", progname, f->name);
+                unlink(f->name);
+            }
+        }
+        return -1;
+    }
+    return 0;
+}
+
 static int run_recipe(struct file *f)
 {
     for (int i = 0; i < f->ncmds; i++) {
         char *cmd = expand(f->cmds[i]);
+        /* a variable of several lines (define) gives several recipe lines,
+           each with its own @ - +; backslash-newline still joins */
         char *c = cmd;
-        int silent = opt_s, ignore = opt_i, force = 0;
-        for (;; c++) {
-            if (*c == '@')
-                silent = 1;
-            else if (*c == '-')
-                ignore = 1;
-            else if (*c == '+')
-                force = 1;
-            else if (*c != ' ' && *c != '\t')
-                break;
+        int r = 0;
+        while (c && r == 0) {
+            char *nl = c;
+            while ((nl = strchr(nl, '\n')) && nl > c && nl[-1] == '\\')
+                nl++;
+            if (nl)
+                *nl = 0;
+            r = run_line(f, i, c);
+            c = nl ? nl + 1 : 0;
         }
-        if (!*c) {
-            free(cmd);
-            continue;
-        }
-        if (!silent || opt_n)
-            printf("%s\n", c);
-        if (opt_n && !force) {
-            free(cmd);
-            continue;
-        }
-        int st = run_command(c);
         free(cmd);
-        if (st != 0) {
-            int code = st < 0 ? 127 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
-            if (ignore) {
-                fprintf(stderr, "%s: [%s:%d: %s] Error %d (ignored)\n", progname, f->cmd_file ? f->cmd_file : "",
-                        f->cmd_line + i + 1, f->name, code);
+        if (r < 0)
+            return -1;
+    }
+    return 0;
+}
+
+/* The :: rules of f: each one's recipe runs when the target is missing, a
+   prerequisite of that rule is newer, or the rule has no prerequisites. */
+static int build_double_colon(struct file *f, int depth)
+{
+    long long my = f->phony ? -1 : file_mtime(f);
+    int failed = 0;
+    for (struct file *r = f->dcrules; r; r = r->dcnext) {
+        int need = opt_B || my < 0 || f->phony || !r->deps, bad = 0;
+        for (struct dep *d = r->deps; d; d = d->next) {
+            if (build(d->f, depth + 1, f->name) < 0) {
+                bad = 1;
+                if (!opt_k)
+                    break;
                 continue;
             }
-            fprintf(stderr, "%s: *** [%s:%d: %s] Error %d\n", progname, f->cmd_file ? f->cmd_file : "",
-                    f->cmd_line + i + 1, f->name, code);
-            if (!f->phony && !f->precious) {
-                struct stat st2;
-                if (stat(f->name, &st2) == 0 && S_ISREG(st2.st_mode) && file_mtime(f) != stat_mtime(&st2)) {
-                    fprintf(stderr, "%s: *** Deleting file '%s'\n", progname, f->name);
-                    unlink(f->name);
-                }
-            }
-            return -1;
+            if (!d->order_only && (d->f->remade || (file_mtime(d->f) >= 0 && my >= 0 && file_mtime(d->f) > my)))
+                need = 1;
         }
+        if (bad) {
+            failed = 1;
+            if (!opt_k)
+                break;
+            continue;
+        }
+        if (!need || !r->ncmds)
+            continue;
+        if (opt_q)
+            exit(1);
+        if (opt_d)
+            fprintf(stderr, "%s: remaking '%s' (:: rule at %s:%d)\n", progname, f->name,
+                    r->cmd_file ? r->cmd_file : "", r->cmd_line);
+        r->phony = f->phony;
+        r->precious = f->precious;
+        r->mtime = my;
+        r->mtime_known = 1;
+        collect_auto(r, my);
+        recipes_run++;
+        int rc = run_recipe(r);
+        free_auto();
+        f->mtime_known = 0;
+        f->remade = 1;
+        if (rc < 0) {
+            errors++;
+            failed = 1;
+            if (!opt_k)
+                exit(2);
+        }
+    }
+    f->state = 2;
+    if (failed) {
+        fprintf(stderr, "%s: Target '%s' not remade because of errors.\n", progname, f->name);
+        f->failed = 1;
+        return -1;
     }
     return 0;
 }
@@ -1933,8 +2263,20 @@ static int build(struct file *f, int depth, const char *parent)
         return 0;
     }
     f->state = 1;
+    if (f->dcrules)
+        return build_double_colon(f, depth);
     if (!f->ncmds && !f->phony)
         find_pattern_rule(f, 0);
+    if (!f->ncmds && !f->deps && !f->phony) {
+        /* no rule at all: .DEFAULT's recipe, if there is one */
+        struct file *def = file_lookup(".DEFAULT");
+        if (def && def->ncmds) {
+            f->cmds = def->cmds;
+            f->ncmds = def->ncmds;
+            f->cmd_file = def->cmd_file;
+            f->cmd_line = def->cmd_line;
+        }
+    }
     long long my = f->phony ? -1 : file_mtime(f);
     int need = opt_B || my < 0 || f->phony;
     const char *why = need ? (f->phony ? "it is phony" : my < 0 ? "it does not exist" : "-B was given") : 0;
@@ -2014,14 +2356,16 @@ static void print_database(void)
     printf("\n# Files\n");
     for (int h = 0; h < NHASH; h++)
         for (struct file *f = files[h]; f; f = f->next) {
-            if (!f->deps && !f->ncmds)
+            if (!f->deps && !f->ncmds && !f->dcrules)
                 continue;
-            printf("%s:", f->name);
-            for (struct dep *d = f->deps; d; d = d->next)
-                printf(" %s%s", d->order_only ? "| " : "", d->f->name);
-            printf("\n");
-            for (int i = 0; i < f->ncmds; i++)
-                printf("\t%s\n", f->cmds[i]);
+            for (struct file *r = f->dcrules ? f->dcrules : f; r; r = f->dcrules ? r->dcnext : 0) {
+                printf("%s:%s", f->name, f->dcrules ? ":" : "");
+                for (struct dep *d = r->deps; d; d = d->next)
+                    printf(" %s%s", d->order_only ? "| " : "", d->f->name);
+                printf("\n");
+                for (int i = 0; i < r->ncmds; i++)
+                    printf("\t%s\n", r->cmds[i]);
+            }
         }
     printf("\n# Pattern rules\n");
     for (struct prule *p = prules; p; p = p->next) {
@@ -2044,13 +2388,86 @@ static void usage(void)
 
 extern char **environ;
 
+/* command-line variables (VAR=value), for MAKEFLAGS and the environment */
+static char **cmdline_vars;
+static int ncmdline_vars;
+
+static void cmdline_assignment(const char *a)
+{
+    char *copy = xstrdup(a);
+    if (!assignment(copy, O_CMDLINE))
+        die("bad assignment '%s'", a);
+    free(copy);
+    /* a later one for the same variable replaces an earlier one */
+    size_t nl = strcspn(a, ":+?!=");
+    for (int i = 0; i < ncmdline_vars; i++)
+        if (!strncmp(cmdline_vars[i], a, nl) && strchr(":+?!=", cmdline_vars[i][nl])) {
+            if (a[nl] != '+') {
+                free(cmdline_vars[i]);
+                memmove(cmdline_vars + i, cmdline_vars + i + 1, (ncmdline_vars - i - 1) * sizeof(char *));
+                ncmdline_vars--;
+            }
+            break;
+        }
+    cmdline_vars = xrealloc(cmdline_vars, (ncmdline_vars + 1) * sizeof(char *));
+    cmdline_vars[ncmdline_vars++] = xstrdup(a);
+}
+
+/* Single-letter options, from the command line or MAKEFLAGS. Returns 0 if
+   the letter is not one. */
+static int flag_option(char c)
+{
+    switch (c) {
+    case 'n': opt_n = 1; break;
+    case 's': opt_s = 1; break;
+    case 'i': opt_i = 1; break;
+    case 'k': opt_k = 1; break;
+    case 'B': opt_B = 1; break;
+    case 'p': opt_p = 1; break;
+    case 'q': opt_q = 1; break;
+    case 'd': opt_d = 1; break;
+    default: return 0;
+    }
+    return 1;
+}
+
+/* MAKEFLAGS from a parent make: "ns -- VAR=value ..." (blanks in a value
+   escaped with a backslash). Letters it does not know are passed over. */
+static void read_makeflags(const char *mf)
+{
+    int nth = 0;
+    while (*mf) {
+        while (*mf == ' ' || *mf == '\t')
+            mf++;
+        if (!*mf)
+            break;
+        struct str w = { 0 };
+        sadds(&w, "");
+        for (; *mf && *mf != ' ' && *mf != '\t'; mf++) {
+            if (*mf == '\\' && mf[1])
+                mf++;
+            saddc(&w, *mf);
+        }
+        char *word = w.s;
+        if (strchr(word, '=') && word[0] != '-')
+            cmdline_assignment(word);
+        else if (word[0] == '-' && word[1] != '-')
+            for (char *p = word + 1; *p; p++)
+                flag_option(*p);
+        else if (word[0] != '-' && nth == 0)
+            for (char *p = word; *p; p++)
+                flag_option(*p);
+        nth++;
+        free(word);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *makefiles[8];
     int nmf = 0;
     const char *goals[64];
     int ngoals = 0;
-    char cmdline_vars[2048] = "";
 
     for (char **e = environ; e && *e; e++) {
         char *eq = strchr(*e, '=');
@@ -2062,6 +2479,8 @@ int main(int argc, char **argv)
             var_set(name, eq + 1, 0, O_ENV);
     }
     builtins();
+    if (getenv("MAKEFLAGS"))
+        read_makeflags(getenv("MAKEFLAGS"));
 
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
@@ -2094,44 +2513,54 @@ int main(int argc, char **argv)
                     p--;
                     goto next_arg;
                 }
-                case 'n': opt_n = 1; break;
-                case 's': opt_s = 1; break;
-                case 'i': opt_i = 1; break;
-                case 'k': opt_k = 1; break;
-                case 'B': opt_B = 1; break;
-                case 'p': opt_p = 1; break;
-                case 'q': opt_q = 1; break;
-                case 'd': opt_d = 1; break;
                 case 'j':
                     /* parallel jobs: accepted, builds stay sequential */
                     if (!p[1] && i + 1 < argc && isdigit((unsigned char)argv[i + 1][0]))
                         i++;
                     goto next_arg;
                 default:
-                    usage();
+                    if (!flag_option(*p))
+                        usage();
                 }
             }
         next_arg:
             continue;
         }
         if (strchr(a, '=')) {
-            /* VAR=value on the command line */
-            char *copy = xstrdup(a);
-            if (!assignment(copy, O_CMDLINE))
-                die("bad assignment '%s'", a);
-            free(copy);
-            size_t n = strlen(cmdline_vars);
-            snprintf(cmdline_vars + n, sizeof(cmdline_vars) - n, "%s%s", n ? " " : "", a);
+            /* VAR=value on the command line: it overrides the makefile's */
+            cmdline_assignment(a);
             continue;
         }
         if (ngoals < 64)
             goals[ngoals++] = a;
     }
-    char mflags[64];
-    snprintf(mflags, sizeof(mflags), "%s%s%s%s%s", opt_n ? "n" : "", opt_s ? "s" : "", opt_i ? "i" : "",
-             opt_k ? "k" : "", opt_B ? "B" : "");
-    setenv("MAKEFLAGS", mflags, 1);
-    var_set("MAKEFLAGS", mflags, 0, O_DEFAULT);
+    /* MAKEFLAGS for sub-makes: the options, then the command-line variables
+       (which also go into the environment of recipes, as in GNU make) */
+    struct str mflags = { 0 };
+    sadds(&mflags, opt_n ? "n" : "");
+    sadds(&mflags, opt_s ? "s" : "");
+    sadds(&mflags, opt_i ? "i" : "");
+    sadds(&mflags, opt_k ? "k" : "");
+    sadds(&mflags, opt_B ? "B" : "");
+    if (ncmdline_vars)
+        sadds(&mflags, " --");
+    for (int i = 0; i < ncmdline_vars; i++) {
+        saddc(&mflags, ' ');
+        for (const char *p = cmdline_vars[i]; *p; p++) {
+            if (*p == ' ' || *p == '\t' || *p == '\\')
+                saddc(&mflags, '\\');
+            saddc(&mflags, *p);
+        }
+        size_t nl = strcspn(cmdline_vars[i], ":+?!=");
+        char *name = xstrndup(cmdline_vars[i], nl);
+        char *v = var_value(name);
+        setenv(name, v, 1);
+        free(v);
+        free(name);
+    }
+    setenv("MAKEFLAGS", mflags.s, 1);
+    var_set("MAKEFLAGS", mflags.s, 0, O_DEFAULT);
+    free(mflags.s);
     {
         char cwd[512];
         if (getcwd(cwd, sizeof(cwd)))
@@ -2188,7 +2617,7 @@ int main(int argc, char **argv)
             continue;
         }
         if (recipes_run == before && !opt_q) {
-            if (!f->phony && (f->ncmds || f->deps) && file_mtime(f) >= 0)
+            if (!f->phony && (f->ncmds || f->deps || f->dcrules) && file_mtime(f) >= 0)
                 printf("%s: '%s' is up to date.\n", progname, f->name);
             else
                 printf("%s: Nothing to be done for '%s'.\n", progname, f->name);

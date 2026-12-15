@@ -312,7 +312,7 @@ Echo (`echo_char`): nothing unless `ECHO`, except a newline when `ECHONL`. With 
 ### TTY read: `tty_read`
 
 1. **Job control** (`job_control`): if the caller's process has this TTY as controlling terminal, a foreground group is set and the caller is not in it, then: if SIGTTIN is ignored or blocked, return `-EIO`; otherwise send SIGTTIN to the caller's group and return `-ERESTARTSYS` (the read restarts after `SIGCONT`). Processes without the TTY as controlling terminal (e.g. after `setsid`) read without this check.
-2. **Raw mode with `VMIN` = 0** and nothing queued: return 0 at once (a polling read; `top` uses this).
+2. Nothing readable and **`O_NONBLOCK`** on the file (`open` or `fcntl(F_SETFL)`): return `-EAGAIN`. Otherwise, **raw mode with `VMIN` = 0** and nothing queued: return 0 at once (a polling read; `top` uses this).
 3. Otherwise sleep interruptibly on `rwait` until `readable()`: in canonical mode `delims > 0` (a complete line or a `^D` is queued); in raw mode `q` non-empty. A signal returns `-ERESTARTSYS`. The thread's `wait_what` is `"tty read"`.
 4. Under the lock, pop entries into a 256-byte stack buffer, up to `min(n, 256)` bytes:
    - canonical mode stops after a `'\n'` (included), or at a `Q_EOF` marker (consumed, not returned). A marker with nothing before it is end of file: the read returns 0;
@@ -684,7 +684,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 **TTY**
 
 - Only the console TTY exists; no pseudo-terminals, so `rshd` sessions do not get a terminal.
-- `VTIME` is ignored; `VMIN` > 1 behaves like 1. `O_NONBLOCK` is ignored by `tty_read` (only raw mode with `VMIN` = 0 gives non-blocking reads).
+- `VTIME` is ignored; `VMIN` > 1 behaves like 1.
 - Output processing flags are ignored: `\n` always becomes `\r\n`, even with `OPOST` cleared.
 - `IXON` (`^S`/`^Q`), `ECHOK`, `IEXTEN` gating of `^W`, `CREAD`, and `_POSIX_VDISABLE` (a `c_cc` value of 0 disabling a character) are not implemented. Setting a control character to 0 makes NUL bytes trigger it. `'\b'` always erases.
 - The window size is whatever was last set with `TIOCSWINSZ` (24 × 80 at boot); the serial line can't report resizes, and there is no `SIGWINCH`.
@@ -701,7 +701,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 
 ## Potential improvements
 
-1. **Implement `VMIN`/`VTIME` and `O_NONBLOCK` for the TTY** — Wait until `VMIN` bytes are available, use `VTIME` as an inter-byte or overall timeout per POSIX, and return `-EAGAIN` for non-blocking files. Editors and serial tools depend on this. Impact: medium. Effort: medium.
+1. **Implement `VMIN`/`VTIME` for the TTY** — Wait until `VMIN` bytes are available, and use `VTIME` as an inter-byte or overall timeout per POSIX (`O_NONBLOCK` is done: `-EAGAIN`). Editors and serial tools depend on this. Impact: medium. Effort: medium.
 2. **Retry RX refills and expose driver counters** — When `post_rx` fails, remember the deficit and refill from the next interrupt or from `netd`; print `rx_refill_failures`, `tx_queue_full`, posted RX buffers and TX in-flight in `/proc/net` or the `net` command. Today a burst of allocation failures silently and permanently starves receive. Impact: medium. Effort: small.
 3. **Add a read barrier in `virtq_get` and use the config generation counter** — Fence after reading `used->idx` and before reading the element; read 64-bit config fields under ConfigGeneration (0x0fc); wait for Status to read 0 after reset. Cheap spec compliance that matters on real hardware or other hypervisors. Impact: medium. Effort: small.
 4. **Per-request completion for block I/O** — Give each `blk_req` its own wait entry (or wake only the owner thread) instead of waking every waiter on `done_wq`. Reduces wakeups and context switches under concurrent I/O. Impact: medium. Effort: small.

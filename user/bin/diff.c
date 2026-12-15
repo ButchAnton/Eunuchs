@@ -290,6 +290,18 @@ struct group {
 static struct group *groups;
 static long ngroups;
 
+/* For -B: an empty line; with -b or -w (which ignore trailing white
+ * space), also one of only white space, as GNU diff has it. */
+static int blank_line(const struct file *f, long k)
+{
+    if (!ign_space_change && !ign_all_space)
+        return f->len[k] == 0;
+    for (size_t c = 0; c < f->len[k]; c++)
+        if (!isspace((unsigned char)f->line[k][c]))
+            return 0;
+    return 1;
+}
+
 static void find_groups(const struct file *a, const struct file *b)
 {
     long i = 0, j = 0, cap = 0;
@@ -311,13 +323,9 @@ static void find_groups(const struct file *a, const struct file *b)
         if (ign_blank) {
             int all_blank = 1;
             for (long k = g.a0; k < g.a1 && all_blank; k++)
-                for (size_t c = 0; c < a->len[k]; c++)
-                    if (!isspace((unsigned char)a->line[k][c]))
-                        all_blank = 0;
+                all_blank = blank_line(a, k);
             for (long k = g.b0; k < g.b1 && all_blank; k++)
-                for (size_t c = 0; c < b->len[k]; c++)
-                    if (!isspace((unsigned char)b->line[k][c]))
-                        all_blank = 0;
+                all_blank = blank_line(b, k);
             if (all_blank) {
                 i = g.a1, j = g.b1;
                 continue;
@@ -702,6 +710,8 @@ int main(int argc, char **argv)
                 const char *v = f[1] ? f + 1 : i + 1 < argc ? argv[++i] : 0;
                 if (!v)
                     usage();
+                if (!f[1])              /* -U N: the header shows the N too */
+                    ol += snprintf(opts_text + ol, sizeof(opts_text) - ol, " %s", v);
                 fmt = *f == 'U' ? 'u' : 'c';
                 ctx = atoi(v);
                 f += strlen(f) - 1;

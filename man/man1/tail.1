@@ -8,6 +8,11 @@ tail \- the last lines of a file
 .RI [ file ]
 .br
 .B tail
+.B \-n
+.BI + count
+.RI [ file ]
+.br
+.B tail
 .BI \- count
 .RI [ file ]
 .SH DESCRIPTION
@@ -26,35 +31,34 @@ The whole input is read into memory first.
 .BI "\-n " count "\fR, \fP\-" count
 Copy the last
 .I count
-lines instead.
-The option must come first, and
-.B \-n
-must be a separate argument from its number.
+lines instead (none for 0).
+The option must come first; the number may be attached
+.RB ( \-n5 ).
+A count that is not a number is an error.
+.TP
+.BI "\-n +" count
+Copy from line
+.I count
+(the first line is 1) to the end.
 .SH EXIT STATUS
 0, or 1 if
 .I file
-could not be opened.
+could not be opened or the count is not valid.
 .SH EXAMPLES
 .EX
 tail /etc/passwd
 dmesg | tail \-n 20
+ps \-e | tail \-n +2
 .EE
 .SH SEE ALSO
 .BR head (1),
 .BR tac (1),
 .BR more (1)
 .SH BUGS
-.B "tail \-n 0"
-prints the whole input instead of nothing.
 Only one file is read; further arguments are ignored.
 There is no
 .B \-f
-(follow a growing file),
+(follow a growing file) or
 .B \-c
-(bytes), or
-.BI + count
-(from line
-.IR count ).
-.B \-n5
-(the number attached) is taken as a file name.
+(bytes).
 If memory runs out while reading, the failure is not detected.

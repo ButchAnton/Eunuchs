@@ -23,7 +23,7 @@ int main(int argc, char **argv)
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) < 0 || listen(s, 4) < 0) {
-        printf("rshd: port %d: %s\n", port, strerror(errno));
+        eprintf("rshd: port %d: %s\n", port, strerror(errno));
         return 1;
     }
     printf("rshd: remote shell on port %d\n", port);
@@ -49,6 +49,7 @@ int main(int argc, char **argv)
             write(1, hello, strlen(hello));
             char *sh[] = { "esh", "-i", NULL };
             execv("/bin/esh", sh);
+            eprintf("rshd: cannot run /bin/esh: %s\n", strerror(errno));
             _exit(127);
         }
         close(c);

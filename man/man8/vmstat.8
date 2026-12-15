@@ -24,9 +24,9 @@ lines in all have been printed, or for ever without a
 The header is printed again every 20 lines.
 .PP
 .EX
-procs \-\-\-\-\-\-\-\-\-\-\-memory (KiB)\-\-\-\-\-\-\-\-\-\-\- \-swap/s\-\- \-\-faults/s\-\- \-reclaim\- \-cpu\-
- r  b    free   cache swpcach    swpd   si   so  minor major  scan free  us id
- 1  0   41236   10872       0       0    0    0    211     3     0    0   4 96
+procs \-\-\-\-\-memory (KiB)\-\-\-\-\- \-swap/s\-\- \-faults/s\- \-reclaim\- \-\-\-\-cpu\-\-\-\-
+ r  b    free   cache   swpd   si   so   min  maj scan free  us  sy  id
+ 1  0   41236   10872      0    0    0   211    3    0    0   1   3  96
 .EE
 .PP
 The columns are:
@@ -43,26 +43,36 @@ Free memory, in KiB, now.
 .B cache
 Memory holding pages of files (the page cache), in KiB.
 .TP
-.B swpcach
-Memory holding pages that are also in swap (the swap cache), in KiB.
+.B swpcache
+Memory holding pages that are also in swap (the swap cache), in KiB
+.RB ( \-w
+only).
 .TP
 .B swpd
 Swap space in use, in KiB
 .RB ( swapon (8)).
 .TP
 .BR si ", " so
-Pages read from and written to swap, per second.
+KiB read from and written to swap, per second.
 .TP
-.BR minor ", " major
-Page faults per second.
+.BR min ", " maj
+Page faults per second
+.RB ( minor " and " major
+with
+.BR \-w ).
 A major fault had to read a file or swap; a minor one did not.
 .TP
 .BR scan ", " free
 Page-table entries the page reclaimer looked at, and pages it freed,
 per second.
 .TP
-.BR us ", " id
-Busy and idle time, as a percentage of all the CPUs together.
+.BR us ", " sy ", " id
+Time spent running user code, in the kernel (system calls, faults,
+interrupts and kernel threads), and idle, as percentages of all the
+CPUs' time together.
+The kernel counts user time when a CPU traps out of user mode, and
+system time as the rest of the time it is not idle
+.RI ( /proc/stat ).
 .PP
 The figures come from
 .I /proc/vmstat
@@ -73,8 +83,9 @@ Options must come before
 .IR delay .
 .TP
 .B \-w
-Wide output: wider columns and longer column names, for large machines
-or rates.
+Wide output: wider columns, longer column names and the swap cache, for
+large machines or rates.
+The default table fits in 71 columns.
 .TP
 .B \-s
 Print every counter in
@@ -89,7 +100,8 @@ Memory and paging counters
 .RB ( proc (5)).
 .TP
 .I /proc/stat
-Running and blocked processes, and the CPUs' busy and idle times.
+Running and blocked processes, and each CPU's user, system and idle
+times.
 .SH EXIT STATUS
 0, or 1 if
 .B \-s
@@ -120,13 +132,11 @@ and
 .B in
 and
 .B cs
-(interrupts and context switches) columns, the swap columns count pages,
-not KiB, and the
-.B us
-column is all busy time, user and system together; there is no
-.B sy
+(interrupts and context switches),
+.B wa
 or
-.BR wa .
+.B st
+columns.
 None of the Linux options other than
 .B \-w
 and

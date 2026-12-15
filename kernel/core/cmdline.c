@@ -6,7 +6,9 @@
 
 /*
  * Kernel command line: space-separated `key` or `key=value` words.
- * Stored tokenized: each word NUL-terminated in cmdline_buf.
+ * Stored tokenized: each word NUL-terminated in cmdline_buf. Words after a
+ * lone "--" are not options but arguments for init (as in Linux):
+ * "init=/bin/init -- -1 /bin/hello" runs `/bin/init -1 /bin/hello`.
  *
  * Every option the kernel understands is listed in `options` below: boot
  * warns about anything else (usually a typo that would otherwise be
@@ -20,23 +22,43 @@ static char raw[256];
 static char cmdline_buf[256];
 static char *words[MAX_ARGS];
 static int nwords;
+static char *init_words[MAX_ARGS];     /* after "--" */
+static int ninit_words;
 
 void cmdline_init(const char *bootargs)
 {
     strlcpy(raw, bootargs ? bootargs : "", sizeof(raw));
     strlcpy(cmdline_buf, raw, sizeof(cmdline_buf));
-    nwords = 0;
+    nwords = ninit_words = 0;
 
     char *p = cmdline_buf;
-    while (*p && nwords < MAX_ARGS) {
+    bool for_init = false;
+    for (;;) {
         while (kisspace(*p))
             *p++ = '\0';
         if (!*p)
             break;
-        words[nwords++] = p;
+        char *w = p;
         while (*p && !kisspace(*p))
             p++;
+        if (*p)
+            *p++ = '\0';
+        if (!for_init && !strcmp(w, "--"))
+            for_init = true;
+        else if (for_init && ninit_words < MAX_ARGS)
+            init_words[ninit_words++] = w;
+        else if (!for_init && nwords < MAX_ARGS)
+            words[nwords++] = w;
     }
+}
+
+/* The words after "--", for init's argv[1..]: up to max of them; how many. */
+int cmdline_init_args(char **argv, int max)
+{
+    int n = 0;
+    for (; n < ninit_words && n < max; n++)
+        argv[n] = init_words[n];
+    return n;
 }
 
 const char *cmdline_get(const char *key)
@@ -74,13 +96,15 @@ static const struct {
     { "quiet", "", NULL, "console shows only warnings and errors" },
     { "break", "", NULL, "enter the debug monitor early in boot" },
     { "panic", "=shutdown", "shutdown", "exit QEMU on panic instead of entering the monitor" },
-    { "init", "=path", NULL, "program to run as pid 1 (default /bin/init)" },
+    { "init", "=path", NULL, "program to run as pid 1 (default /bin/init); words after -- are its arguments" },
     { "ktest", "[=prefix]", NULL, "run the kernel unit tests, then power off" },
     { "utest", "[=mode]", NULL, "run the user tests (or one scenario), then power off" },
     { "tracedump", "=host-path", NULL, "after ktest/utest, write the trace to the Mac" },
     { "trace", "=groups", NULL, "trace groups: sched,irq,lock,mm,mark,syscall,proc,blk,fs,net" },
     { "profile", "[=hz]", NULL, "start the sampling profiler at boot (default 500 Hz)" },
     { "nopoison", "", NULL, "don't poison freed pages (faster; hides use-after-free)" },
+    { "noswap", "", NULL, "don't use the swap partition" },
+    { "noasid", "", NULL, "no ASIDs: flush the TLB on every address-space switch" },
     { "smp", "=n", NULL, "use at most n CPUs" },
     { "lockdep", "=off|warn|panic", "off|warn|panic", "lock-order checking" },
     { "watchdog", "=seconds", NULL, "hard-lockup watchdog (0 = off)" },

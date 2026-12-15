@@ -78,6 +78,12 @@ int select(int nfds, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv)
     int rc = poll(p, (nfds_t)n, ms);
     if (rc < 0)
         return rc;
+    for (int i = 0; i < n; i++) {
+        if (p[i].revents & POLLNVAL) {  /* poll reports a closed descriptor; select fails */
+            errno = EBADF;
+            return -1;
+        }
+    }
     if (r)
         FD_ZERO(r);
     if (w)

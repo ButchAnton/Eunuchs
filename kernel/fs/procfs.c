@@ -75,8 +75,16 @@ static void gen_stat(print_fn print)
     u64 tb = platform.timebase ? platform.timebase : 1;
     print("uptime_ms %lu\ncpus %d\n", (unsigned long)(rdtime() * 1000 / tb), ncpus_online);
     for (int i = 0; i < ncpus_online; i++) {
-        u64 idle = thread_cpu_ticks(cpus[i].idle) * 1000 / tb;
-        print("cpu%d idle_ms %lu switches %lu\n", i, (unsigned long)idle, (unsigned long)cpus[i].switches);
+        /* busy: to the last switch, plus the current slice if it isn't idle's
+           (read without locks: a snapshot, as top and vmstat want) */
+        struct cpu *c = &cpus[i];
+        u64 now = rdtime(), last = c->last_switch, busy = c->busy_ticks, user = c->user_ticks;
+        if (c->cur_thread != c->idle && now > last)
+            busy += now - last;
+        u64 sys = busy > user ? busy - user : 0;
+        print("cpu%d idle_ms %lu user_ms %lu system_ms %lu switches %lu\n", i,
+              (unsigned long)(thread_cpu_ticks(c->idle) * 1000 / tb), (unsigned long)(user * 1000 / tb),
+              (unsigned long)(sys * 1000 / tb), (unsigned long)c->switches);
     }
     int procs = 0, running = 0, blocked = 0;
     unsigned long flags = spin_lock_irqsave(&proc_lock);

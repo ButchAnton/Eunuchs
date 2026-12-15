@@ -33,6 +33,7 @@ static short pair_fg[64], pair_bg[64];
 static struct termios saved_tio, cur_tio;
 static int tty = 0;
 static int pushed = ERR;                /* ungetch */
+static WINDOW *cursor_win;              /* the last window refreshed: the cursor is its */
 static attr_t bkgd;
 
 /* ---- output ---- */
@@ -282,6 +283,8 @@ WINDOW *newwin(int r, int c, int y, int x)
 
 int delwin(WINDOW *w)
 {
+    if (w == cursor_win)
+        cursor_win = stdscr;
     if (w && w != stdscr)
         free(w);
     return OK;
@@ -600,10 +603,24 @@ int clearok(WINDOW *w, bool on) { (void)w; if (on) full_redraw = 1; return OK; }
 
 /* ---- refresh: send what changed ---- */
 
+/* A refresh after endwin (a shell escape, say) goes back to the screen. */
+static void resume(void)
+{
+    set_tio();
+    active = 1;
+    enter_screen();
+    signal(SIGTSTP, on_tstp);
+}
+
 int doupdate(void)
 {
-    if (!active)
-        return ERR;
+    if (!active) {
+        if (!stdscr || !virt)
+            return ERR;                 /* (no initscr yet) */
+        resume();
+    }
+    static int last_y = -1, last_x = -1;   /* where we last left the cursor */
+    int start = olen;
     attr_t cur = (attr_t)-1;
     if (full_redraw) {
         sgr(A_NORMAL);
@@ -647,13 +664,28 @@ int doupdate(void)
     }
     if (cur != A_NORMAL)
         sgr(A_NORMAL);
-    outf("\033[%d;%dH", stdscr->y0 + stdscr->cy + 1, stdscr->x0 + stdscr->cx + 1);
+    WINDOW *cw = cursor_win ? cursor_win : stdscr;
+    int cy = cw->y0 + cw->cy, cx = cw->x0 + cw->cx;
+    if (olen == start && cy == last_y && cx == last_x) {
+        oflush();                       /* nothing changed: nothing more to send */
+        return OK;
+    }
+    outf("\033[%d;%dH", cy + 1, cx + 1);
+    last_y = cy;
+    last_x = cx;
     oflush();
     return OK;
 }
 
-int wrefresh(WINDOW *w) { (void)w; return doupdate(); }
-int refresh(void) { return doupdate(); }
+/* (The windows share one virtual screen, so this sends every change, not
+   only W's; the cursor is left at W's cursor.) */
+int wrefresh(WINDOW *w)
+{
+    cursor_win = w;
+    return doupdate();
+}
+
+int refresh(void) { return wrefresh(stdscr); }
 
 /* ---- input ---- */
 
@@ -723,6 +755,8 @@ static int escape(void)
 
 int wgetch(WINDOW *w)
 {
+    if (active)
+        wrefresh(w);                    /* what was drawn shows before we wait */
     if (pushed != ERR) {
         int c = pushed;
         pushed = ERR;

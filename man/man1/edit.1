@@ -438,11 +438,16 @@ and the blank lines after it).
 .BR i ", " a ", " I ", " A
 Insert before the cursor, after it, before the first non-blank, at the end
 of the line.
+A count repeats the text typed when Escape ends the insert:
+.B 3ihello
+Escape inserts
+.BR hellohellohello .
 .TP
 .BR o ", " O
 Open a new line below or above (with the current line's indentation if
 .BR autoindent ),
 and insert.
+With a count, that many lines are opened, each with the typed text.
 .TP
 .B R
 Replace mode: typed characters overwrite; Backspace restores what was
@@ -725,10 +730,23 @@ Command names can be abbreviated as in vi.
 .TP
 .BR :w " [\fIfile\fR], " :w! " [\fIfile\fR]"
 Write the buffer, to its file or to
+.IR file .
+As in Vim,
+.B :w
 .I file
-(which becomes the buffer's file).
+writes a copy: the buffer keeps its own name and stays modified, unless it
+had no name, in which case
+.I file
+becomes its name.
+It refuses to overwrite an existing
+.I file
+that is not the buffer's own
+.RB ( "E13: File exists" )
+unless
 .B !
-writes a read-only buffer.
+is given;
+.B !
+also writes a read-only buffer.
 .TP
 .BR :wq " [\fIfile\fR], " :x ", " :xit
 Write and quit;
@@ -1053,8 +1071,11 @@ Commands that need a region need an active one.
 .SS "Searching and replacing"
 .TP
 .BR C\-s ", " C\-r
-Incremental search forward or backward, for the literal string (with
-smart case).
+Incremental search forward or backward, for the literal string (case
+is ignored unless the string has a capital letter: emacs turns on
+.B ignorecase
+and
+.BR smartcase ).
 Each key extends the string and moves to the next match;
 .B C\-s
 or
@@ -1178,7 +1199,9 @@ Replace, with or without asking, a string or a regular expression.
 and
 .BR C\-r .
 .TP
-\fBsave\-buffer\fR, \fBwrite\-file\fR, \fBfind\-file\fR, \fBinsert\-file\fR, \fBrevert\-buffer\fR, \fBsave\-some\-buffers\fR
+\fBsave\-buffer\fR, \fBwrite\-file\fR, \fBfind\-file\fR, \fBinsert\-file\fR,
+.TQ
+\fBrevert\-buffer\fR, \fBsave\-some\-buffers\fR
 As the keys above.
 .TP
 .BR switch\-to\-buffer ", " kill\-buffer ", " list\-buffers
@@ -1324,11 +1347,6 @@ no swap or backup files, and no
 .B c
 (confirm) flag for
 .BR :s .
-.B :w
-.I file
-makes
-.I file
-the buffer's file name, which Vim does only for an unnamed buffer.
 .B ignorecase
 is off but
 .B smartcase
@@ -1416,4 +1434,3 @@ deletes six lines).
 and
 .B r
 take one byte, not one UTF-8 character.
-A count before an insert command does not repeat the inserted text.

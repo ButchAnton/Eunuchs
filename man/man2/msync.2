@@ -54,7 +54,8 @@ and
 .BR MS_ASYNC .
 .TP
 .B ENOMEM
-Part of the range is not mapped.
+Part of the range is not mapped (the mappings in the rest of it are
+written all the same).
 .TP
 .B EIO
 A page could not be written to the disk.
@@ -69,6 +70,3 @@ on the file, before memory is reclaimed, and every 5 seconds.
 .SH SEE ALSO
 .BR mmap (2),
 .BR sync (2)
-.SH BUGS
-Only the first eight shared mappings in the range are written; pages of
-later ones are marked changed and left for the next writeback.

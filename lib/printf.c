@@ -478,9 +478,20 @@ int kvcbprintf(fmt_out_fn out, void *arg, const char *fmt, va_list ap)
             break;
         }
         case 'n': {
-            int *np = va_arg(ap, int *);
-            if (np)
-                *np = st.count;
+            /* the count so far, stored in an object of the length's type */
+            void *np = va_arg(ap, void *);
+            if (!np)
+                break;
+            switch (len) {
+            case L_CHAR: *(signed char *)np = (signed char)st.count; break;
+            case L_SHORT: *(short *)np = (short)st.count; break;
+            case L_LONG: *(long *)np = st.count; break;
+            case L_LLONG: *(long long *)np = st.count; break;
+            case L_SIZE: *(size_t *)np = (size_t)st.count; break;
+            case L_PTRDIFF: *(ptrdiff_t *)np = st.count; break;
+            case L_INTMAX: *(long long *)np = st.count; break;
+            default: *(int *)np = st.count; break;
+            }
             break;
         }
 #endif

@@ -18,8 +18,11 @@ decoded from the system call table:
 .PP
 .EX
 [4 hello] write(1, "hello from pid 4 (parent 3), 1 a"..., 45) = 45
-[5 cat] openat(\-100, "/nonexistent", 0, 0) = \-1 ENOENT (No such file or directory)
+[5 cat] openat(\-100, "/nonexistent", 0, 0) = \-1 ENOENT
+    (No such file or directory)
 .EE
+.PP
+(The last line is folded here to fit the page.)
 .PP
 Each line has the process id and name, the call and its arguments
 (strings up to 40 bytes, buffers up to 32, argument vectors up to 6

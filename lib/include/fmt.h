@@ -4,7 +4,10 @@
 /*
  * Freestanding printf core shared by the kernel, userland libc, and host tests.
  * Supports: flags "-+ #0", width/precision (incl. '*'), length hh h l ll z t j,
- * conversions d i u o x X p s c %.
+ * conversions d i u o x X p s c %. Built with FMT_FLOAT (the user libc; the
+ * kernel has no floating point) it also does f F e E g G a A, with the L
+ * length for long double, and n, which stores the count so far in the
+ * object the length modifier names (int by default).
  */
 
 #include <stdarg.h>

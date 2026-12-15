@@ -23,16 +23,22 @@ and if that one is missing or is not a kernel, the one on
 manages those two slots.
 .PP
 Alone, it shows what is in each slot: its size and the build line of the
-kernel's banner, such as
+kernel's banner (or why it cannot be read, or
+.B NOT A EUNUCHS KERNEL
+before the build line), such as
 .PP
 .EX
 /boot/kernel.elf        1342 KiB  built Dec 14 2026 10:02:11 by tcc
-/boot.old/kernel.elf    1351 KiB  built Dec 13 2026 18:40:57 by gcc 16.2.0
+/boot.old/kernel.elf    1351 KiB  built Dec 13 2026 18:40:57
+    by gcc 16.2.0
 .EE
 .PP
-or why it cannot be read, or
-.B NOT A EUNUCHS KERNEL
-before the build line.
+(The last line is folded here to fit the page.)
+.PP
+A copy left by a
+.B kinstall
+that was cut short (see below) is listed after them.
+Anyone may look; installing and rolling back are for root.
 .PP
 With a
 .IR kernel ,
@@ -64,6 +70,22 @@ synced with
 and renamed over it, so a crash leaves either the old kernel or the new
 one in each slot, never part of one.
 .PP
+A rollback writes and syncs both copies before it renames either, and
+renames the one in
+.I /boot
+first.
+A crash before that leaves both slots as they were; a crash between the
+two renames leaves the previous kernel in both slots (so it boots) and
+the current one in
+.IR /boot.old/kernel.elf.new ,
+which
+.B kinstall
+lists and
+.B kinstall
+.I /boot.old/kernel.elf.new
+puts back.
+Neither kernel is lost at any point.
+.PP
 On a disk without boot partitions (a single efs filesystem), the slots
 are
 .I /boot/kernel.elf
@@ -79,6 +101,12 @@ is on the same filesystem as
 .TP
 .B \-r
 Reboot into the new kernel once it is installed.
+This goes through
+.BR init (8),
+as
+.BR reboot (8)
+does: every process is told to exit, and the filesystems are synced,
+before the machine restarts.
 .TP
 .B \-\-rollback
 Swap the two slots, so that the previous kernel boots next.
@@ -87,6 +115,10 @@ If
 has no kernel, the one in
 .I /boot.old
 is moved into it.
+The kernel in
+.I /boot.old
+must be a Eunuchs kernel, as for an install; if it is not, nothing is
+changed.
 .SH FILES
 .TP
 .I /boot/kernel.elf
@@ -97,9 +129,14 @@ The previous kernel, booted if the first is missing or bad.
 .TP
 .IR /boot/kernel.old.elf
 The previous kernel on a disk without boot partitions.
+.TP
+.IB slot .new
+A copy being written; one that is still there after a crash is listed.
 .SH EXIT STATUS
-0 on success; 1 if a kernel cannot be read or written, or is not a
-Eunuchs kernel; 2 for a usage error.
+0 on success; 1 if the caller is not root
+.RB ( "kinstall: must be root" ),
+a kernel cannot be read or written, or is not a Eunuchs kernel; 2 for a
+usage error.
 .SH EXAMPLES
 Build a kernel on Eunuchs and boot it:
 .PP
@@ -131,29 +168,8 @@ for a kernel built on Eunuchs) shows which kernel came up.
 .BR selfhost (7),
 .BR eunuchs (7)
 .SH BUGS
-.B \-r
-calls
-.BR reboot (2)
-directly, like
-.BR "reboot \-f" :
-the filesystems are synced, but no process is told to exit first.
-Use
-.B kinstall
-then
-.BR reboot (8)
-for an orderly restart.
-.PP
-.B \-\-rollback
-writes the current kernel over the one in
-.I /boot.old
-before it writes the old one to
-.IR /boot ;
-a crash between the two leaves the current kernel in both slots, and the
-previous one is lost.
-It also does not check that the kernel in
-.I /boot.old
-is a kernel.
-.PP
-There is no check that the caller is root; the permissions of
-.I /boot
-decide.
+A kernel is read whole into memory before it is written.
+The boot loader does not look at
+.I .new
+files, so after a crash in the middle of a rollback the current kernel
+must be put back by hand, as above.

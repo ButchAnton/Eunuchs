@@ -28,7 +28,7 @@ struct statfs {
     unsigned long f_bavail; /* free blocks for ordinary users */
     unsigned long f_files;  /* inodes */
     unsigned long f_ffree;  /* free inodes */
-    struct { int val[2]; } f_fsid;  /* val[0]: the st_dev of its files */
+    struct { int val[2]; } f_fsid;  /* val[0]: its files\(aq st_dev */
     long f_namelen;         /* longest name: 59 on efs, else 255 */
     long f_frsize;          /* = f_bsize */
     long f_flags;           /* 0 */

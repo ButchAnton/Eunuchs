@@ -33,6 +33,9 @@ Stop the machine in the kernel's debug monitor
 with the
 .B dbg
 process current.
+Root only; for other users the kernel refuses and nothing happens
+(no message: see
+.BR BUGS ).
 The monitor's
 .B c
 command continues.
@@ -64,6 +67,9 @@ Arm a crash point for testing the filesystem's crash recovery: the
 machine stops, as if the power had failed, at
 .I point
 in the next filesystem commit.
+Root only
+.RB ( EPERM
+otherwise).
 .I point
 is
 .B after\-log
@@ -93,11 +99,8 @@ dbg fscrash after\-commit; touch /x
 .BR efs (5),
 .BR monitor (7)
 .SH BUGS
-Every operation is open to every user, including
-.B break
-and
-.BR fscrash ,
-which stop the whole machine.
+.B dbg break
+run by a user other than root says nothing, though the kernel refused.
 .B vm
 and
 .B files

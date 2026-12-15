@@ -579,6 +579,359 @@ def main():
         ("man 5 ls", "No manual entry for ls in section 5"),
         ("man -a intro | grep -c '^INTRO('", "7"),
         ("MANWIDTH=40 man true | awk 'length > 40' | wc -l", "0"),
+        # long example lines are folded, not cut off; the default leaves a margin
+        ("MANWIDTH=44 man strace | awk 'length > 44' | wc -l", "0"),
+        ("MANWIDTH=44 man strace | grep -c '^ *(No such file or directory)'", "1"),
+        ("man stat | awk '{ if (length > n) n = length } END { print \"widest\", n }'", "widest 78"),
+    ])
+
+    # fixes to the text tools: awk (NULs from printf, unreadable files, regex
+    # RS and RT), xxd (-b, -g 0, -r patching), tr, sort, uniq, sed (y escapes,
+    # t after n/N, F e v), diff (-r headers, -B) and bc
+    interactive("text tool fixes", [
+        ("awk 'BEGIN { printf \"a%cb[%-3c]\\n\", 0, 0 }' | tr '\\0' Z", "aZb[Z  ]"),
+        ("awk 'END { print \"lines\", NR }' /nonexist /etc/passwd; echo rc=$?", "lines 2\r\nrc=2"),
+        ("printf 'a1b22c333d' | awk -v RS='[0-9]+' '{ printf \"%s<%s>\", $0, RT } END { print \"\" }'",
+         "a<1>b<22>c<333>d<>"),
+        ("printf 'AB' | xxd -b", "00000000: 01000001 01000010"),
+        ("printf 'hi\\n' | xxd -g 0", "00000000: 68690a"),
+        ("printf 'abcdef' > /tmp/xp; echo '00000002: 5859' | xxd -r - /tmp/xp; cat /tmp/xp; echo", "abXYef"),
+        ("printf 'a b c\\n' | tr ' ' '[\\n*]' | paste -s -d,", "a,b,c"),
+        ("echo abcd | tr abcd '[x*]D'; echo abc | tr abc 'X[y*]Z'", "xxxD\r\nXyZ"),
+        ("printf ' b\\na\\n  c\\n' | sort -b | paste -s -d:", "a: b:  c"),
+        ("printf 'B 1\\nb 2\\nA 3\\nb 4\\n' | sort -f -u -k1,1 | paste -s -d,", "A 3,B 1"),
+        ("echo \"[$(printf 'a\\na\\nb\\n' | uniq -d -u)]\"", "[]"),
+        ("printf 'a\\tb\\n' | sed 'y/\\t/_/'", "a_b"),
+        ("printf 'x\\ny\\n' | sed 's/x/X/;N;t;s/$/ no-t/'", "X\r\ny no-t"),
+        ("cd /etc; sed -n '$F' pass?d; cd /", "passwd\r\n"),
+        ("echo 'echo exe''cuted' | sed e", "executed"),
+        ("echo x | sed '1e echo be''fore'", "before\r\nx"),
+        ("echo ok | sed 'v 4.2' | sed 's/ok/vers&/'", "versok"),
+        ("mkdir -p /tmp/dr1 /tmp/dr2; echo a > /tmp/dr1/f; echo b > /tmp/dr2/f; diff -r -U 0 /tmp/dr1 /tmp/dr2",
+         "diff -r -U 0 /tmp/dr1/f /tmp/dr2/f"),
+        ("printf 'a\\nb\\n' > /tmp/bl1; printf 'a\\n  \\nb\\n' > /tmp/bl2; diff -B /tmp/bl1 /tmp/bl2", "1a2"),
+        ("diff -B -w /tmp/bl1 /tmp/bl2; echo rc=$?", "rc=0"),
+        ("echo '(x = 7*6)' | bc", "42"),
+        ("printf 'if (0) {\\n 1\\n}\\nelse {\\n 600+66\\n}\\n' | bc", "666"),
+        ("echo '1A; A; ibase=8; 19' | bc | paste -s -d,", "19,10,15"),
+        ("echo 'length(0) + 100' | bc", "101"),
+        ("echo 'l(-1)' | bc -l 2>&1 >/dev/null", "bc: l() of a non-positive number"),
+    ])
+
+    # eutils and the process tools: symbolic chmod, chown with groups, wc
+    # names and totals, yes stopping on a write error, id from /etc/passwd
+    # and /etc/group, every signal name in kill, env's options and statuses,
+    # tail -n 0 and +N, usage messages, mv into a directory and across
+    # filesystems, profile/stress usage on stderr, ps -p -1, top's euid and -o,
+    # grep's exit status 2
+    interactive("command fixes", [
+        ("touch /tmp/cf; chmod 600 /tmp/cf; chmod u+x,g=u,o+r /tmp/cf; stat /tmp/cf", "mode 774"),
+        ("chmod u+q /tmp/cf; echo rc=$?", "invalid mode: 'u+q'\r\nrc=1"),
+        ("chmod 75x /tmp/cf || stat /tmp/cf", "mode 774"),
+        ("umask 077; chmod 0 /tmp/cf; chmod +r /tmp/cf; umask 022; stat /tmp/cf", "mode 400"),
+        ("chmod a=rx,u+w,-x /tmp/cf; stat /tmp/cf", "mode 644"),
+        ("mkdir -p /tmp/cr/d && touch /tmp/cr/d/f && chmod -R go-rwx /tmp/cr && ls -l /tmp/cr/d", "-rw------- 1 root"),
+        ("chmod -R a+X /tmp/cr && ls -ld /tmp/cr/d", "drwx--x--x "),
+        ("chmod 755", "usage: chmod"),
+        ("chown guest:guest /tmp/cf && ls -l /tmp/cf", "guest guest 0"),
+        ("chown root: /tmp/cf && ls -l /tmp/cf", "root root 0"),
+        ("chown :guest /tmp/cf && ls -l /tmp/cf", "root guest 0"),
+        ("chown -R 1000:0 /tmp/cr && ls -l /tmp/cr/d", "guest root 0"),
+        ("chown root:nogroup /tmp/cf", "invalid group: 'nogroup'"),
+        ("chown root", "usage: chown"),
+        ("printf 'ab\\ncd\\n' > /tmp/w1; echo é > /tmp/w2; wc /tmp/w1 /tmp/w2",
+         "      1       1       3 /tmp/w2\r\n      3       3       9 total"),
+        ("wc -m /tmp/w2; wc -lc < /tmp/w1", "      2 /tmp/w2\r\n      2       6\r\n"),
+        ("wc -x /tmp/w1; echo rc=$?", "unknown option -x\r\nusage: wc"),
+        ("yes a b | head -2 | paste -s -d,", "a b,a b"),
+        ("/bin/sh -c \"trap '' PIPE; yes | head -1\"", "yes: standard output: Broken pipe"),
+        ("id", "uid=0(root) gid=0(root) groups=0(root)\r\n"),
+        ("cp /etc/group /tmp/group.save; echo staff:x:50:guest >> /etc/group; id guest; id -Gn guest; "
+         "cp /tmp/group.save /etc/group", "uid=1000(guest) gid=1000(guest) groups=1000(guest),50(staff)\r\nguest staff"),
+        ("cp /bin/eutils /tmp/id && cp /bin/top /tmp/top && chmod u+s /tmp/id /tmp/top", None),
+        ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
+        ("/tmp/id", "uid=1000(guest) gid=1000(guest) euid=0(root) groups=1000(guest)"),
+        ("/tmp/top -b -n 1 | awk '/\\/tmp\\/top -b/ { print \"user:\" toupper($2) }'", "user:ROOT"),
+        ("exit", None),
+        ("/bin/kill -l | tail -1", "28 WINCH  Window changed"),
+        ("/bin/kill -l 6 TTIN 137 | paste -s -d,", "ABRT,21,KILL"),
+        ("sh -c 'sleep 5 & /bin/kill -WINCH $!; /bin/kill -s sigbus $!; echo sent=$?'", "sent=0"),
+        ("/bin/kill -FOO 1", "unknown signal -FOO"),
+        ("env -i A=1 B=2 env | paste -s -d+", "A=1+B=2"),
+        ("env -u HOME env | grep -c ^HOME=", "\r\n0\r\n"),
+        ("env nosuchcmd; echo rc=$?", "rc=127"),
+        ("env /etc/passwd; echo rc=$?", "rc=126"),
+        ("seq 5 | tail -n 0 | wc -l; seq 5 | head -n 0 | wc -l", "      0\r\n      0\r\n"),
+        ("seq 5 | tail -n +4 | paste -s -d,; seq 5 | head -n2 | paste -s -d:", "4,5\r\n1:2"),
+        ("tail -n x /etc/passwd", "invalid number of lines"),
+        ("mv /tmp/cf", "usage: mv"),
+        ("cd /tmp && touch m1 m2 && mkdir -p md && mv m1 m2 md && ls md | paste -s -d,; cd /", "m1,m2"),
+        ("echo across > /tmp/xd && mv /tmp/xd /home/xd && tr a-z A-Z < /home/xd; test -e /tmp/xd || echo gone; "
+         "rm /home/xd", "ACROSS\r\ngone"),
+        ("profile run nosuchcmd; echo rc=$?", "rc=127"),
+        ("profile run nosuchcmd 2>&1 | tr a-z A-Z", "NOSUCHCMD: NO SUCH FILE"),
+        ("profile bogus > /dev/null", "usage: profile"),
+        ("stress -x > /dev/null", "usage: stress"),
+        ("ps -p -1; echo rc=$?", "-1: not a process or session id\r\nrc=1"),
+        ("top -o bogus", "unknown sort field 'bogus'"),
+        ("grep root /etc/passwd /nonexist; echo rc=$?", "No such file or directory\r\nrc=2"),
+        ("grep -q root /etc/passwd /nonexist; echo rc=$?", "rc=0"),
+        ("grep -s root /nonexist; echo rc=$?", "rc=2"),
+        ("grep -s root /nonexist 2>&1 | wc -c", "      0\r\n"),
+    ])
+
+    # kinstall, ifconfig, ping, shutdown, netstat, vmstat and the daemons
+    # (httpd, echod, rshd) over the loopback interface. On a disk of its own
+    # (kinstall writes the kernels) with a NIC (ifconfig eth0); kinstall -r
+    # last, since it reboots through init.
+    adminimg = os.path.join(build, "test-admin.img")
+    shutil.copyfile(img, adminimg)
+    get = "printf '%s /%s HTTP/1.0\\r\\n\\r\\n' | nc localhost 8000"
+    interactive("admin and daemon fixes", [
+        ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
+        ("kinstall --rollback", "kinstall: must be root"),
+        ("ifconfig lo", "inet 127.0.0.1"),
+        ("httpd 2>&1 | tr a-z A-Z", "HTTPD: PORT 80:"),
+        ("echod 2>&1 | tr a-z A-Z", "ECHOD: PORT 7:"),
+        ("rshd 2>&1 | tr a-z A-Z", "RSHD: PORT 23:"),
+        ("exit", None),
+        # kinstall: --rollback refuses a non-kernel and leaves no .new files
+        ("cp /bin/hello /boot.old/kernel.elf && kinstall --rollback; echo rc=$?", "not rolling back", False),
+        (None, "rc=1"),
+        ("cp /boot/kernel.elf /boot.old/kernel.elf && kinstall --rollback", "(was in /boot.old/kernel.elf)"),
+        ("echo n=$(ls /boot /boot.old | grep -c new)", "n=0"),
+        # ifconfig: errors change nothing, go to stderr, and fail
+        ("ifconfig lo 1.2.3; echo rc=$?", "bad address 1.2.3", False), (None, "rc=1"),
+        ("ifconfig lo netmask; echo rc=$?", "netmask needs an address", False), (None, "rc=2"),
+        ("ifconfig eth0 10.0.2.99 gw bogus; ifconfig eth0", "bad address bogus", False),
+        (None, "inet 10.0.2.15"),
+        ("ifconfig nosuch 2>&1 >/dev/null | tr a-z A-Z", "NO INTERFACE NOSUCH"),
+        # ping: seconds, until ^C (with the statistics), errors on stderr
+        ("ping -c 3 -i 0.2 localhost", "3 packets transmitted, 3 received, 0% packet loss"),
+        ("ping localhost", "icmp_seq=3", False),
+        (b"\x03", "packets transmitted"),
+        ("ping -i 5ms localhost 2>&1 | tr a-z A-Z", "BAD VALUE FOR -I: 5MS"),
+        ("ping -c 1 nosuchhost 2>&1 >/dev/null | tr a-z A-Z", "UNKNOWN HOST NOSUCHHOST"),
+        # shutdown: -P in the usage; a delayed -k can be cancelled
+        ("shutdown -x 2>&1 | tr P Q", "-p | -Q]"),
+        ("shutdown -k +5 just testing", "warning of a power off at"),
+        ("shutdown -c", "has been cancelled"),
+        ("shutdown -c", "no shutdown is pending"),
+        # vmstat: user and system time from /proc/stat; si/so in KiB/s
+        ("grep cpu0 /proc/stat", "system_ms"),
+        ("awk '/^cpu[0-9]/ { u += $5 } END { print \"user\" \"-\" (u > 0 ? \"ok\" : \"none\") }' /proc/stat",
+         "user-ok"),
+        ("vmstat 1 2", "us  sy  id"),
+        ("vmstat 1 2 | awk '{ if (length > n) n = length } END { print \"widest\", n }'", "widest 71"),
+        ("vmstat -w 1 1", "-swap (KiB/s)-"),
+        ("top -b -n 1 | head -5", "CPU0"),
+        # httpd: streaming, HEAD, symbolic links, .. components, an empty path
+        ("httpd -p 8000 &", "serving /www on port 8000", False),
+        ("echo n=$(netstat -t | grep -c :8000)", "n=0"),
+        ("netstat -at | grep :8000", "LISTEN"),
+        ("netstat -l | grep :8000", "LISTEN"),
+        ("netstat -x; echo rc=$?", "unknown option -x", False), (None, "rc=2"),
+        ("netstat tu; echo rc=$?", "rc=2"),
+        ("netstat -N", "ARP table:"),
+        ("netstat -r", "Genmask"),
+        ("dd if=/dev/zero of=/www/big bs=1024 count=100 2>/dev/null; "
+         "echo got $(%s | wc -c)" % (get % ("GET", "big")), "got 1025"),
+        (get % ("HEAD", "big") + " | grep Length", "Content-Length: 102400"),
+        ("echo got $(%s | wc -c | awk '{ print ($1 < 1000 ? \"head\" \"ers\" : \"body\") }')" %
+         (get % ("HEAD", "big")), "got headers"),
+        ("echo n=$(%s | grep -c found)" % (get % ("HEAD", "nosuch")), "n=0"),
+        ("echo n=$(%s | grep -c '<li>')" % (get % ("HEAD", "proc/")), "n=0"),
+        (get % ("GET", "proc/") + " | grep meminfo", "<a href=\"/proc/meminfo\">"),
+        ("printf 'GET  HTTP/1.0\\r\\n\\r\\n' | nc localhost 8000", "400 Bad Request"),
+        ("echo dotdot > /www/a..b; " + get % ("GET", "a..b"), "200 OK"),
+        (get % ("GET", "x/../index.html"), "403 Forbidden"),
+        ("ln -s /etc /www/etc; " + get % ("GET", "etc/passwd"), "403 Forbidden"),
+        ("ln -s index.html /www/home.html; " + get % ("GET", "home.html"), "200 OK"),
+        # echod logs each connection
+        ("echod -p 7007 &", "echoing on tcp and udp port 7007", False),
+        ("echo hi | nc localhost 7007", "echod: tcp connection from 127.0.0.1"),
+        ("kinstall -r /boot/kernel.elf", "init: rebooting", False),
+        (None, "Eunuchs 0.1 (riscv64)", False, 30),
+        (None, "root@eunuchs:/# ", False, 30),
+    ], extra=["-netdev", "user,id=net0", "-device", "virtio-net-device,netdev=net0"], image=adminimg)
+
+    # Fixes to esh, edit, db and tcc: exec's options, declaration builtins
+    # after an assignment, jobs on stdout, $0 after -c, FILE:LINE errors in
+    # sourced files, [[ -k ]] and [[ -N ]], a script without #!, vi's counted
+    # inserts and :w FILE (a copy), db --help, -x FILE and repeated aliases,
+    # tcc's -lm and -pthread. Expected text never appears in the command.
+    interactive("shell and tool fixes", [
+        ("n=fake; esh -c \"exec -a ${n}name cat /proc/self/cmdline\" | tr '\\0' ' '; echo",
+         "fakename /proc/self/cmdline"),
+        ("esh -c 'exec -l cat /proc/self/cmdline' | tr '\\0' :", "-cat:/proc/self/cmdline:"),
+        ("X=5 esh -c 'Y=6 exec -c env' | wc -l", "      1\r\n"),
+        ("esh -c 'exec -q ls'; echo rc=$?", "bad option: -q\r\nrc=1"),
+        ("X=1 export Y=2$((3)); echo Y=$Y X=$X.; env | grep -c '^Y=23'", "Y=23 X=.\r\n1\r\n"),
+        ("f() { X=3 local y=4$((5)); echo y=$y X=$X.; }; f; echo after=$y.", "y=45 X=.\r\nafter=."),
+        ("sleep 30 &", "[1] "),
+        ("jobs -p | wc -l", "      1\r\n"),
+        ("jobs | tr a-z A-Z", "[1]  + RUNNING    SLEEP 30"),
+        ("kill %1", "terminated  sleep 30"),
+        ("esh -c 'echo zero=$0 one=$1' -x -y", "zero=-x one=-y"),
+        ("echo 'nosuchcmd$((1))' > /tmp/rc.sh; source /tmp/rc.sh", "rc.sh:1: command not found: nosuchcmd1"),
+        ("touch /tmp/stk; chmod 1777 /tmp/stk; [[ -k /tmp/stk && ! -k /etc/passwd ]] && echo k=$((1+1))",
+         "k=2"),
+        ("[[ -N /etc/passwd && ! -N /nonexistent ]] && echo n=$((2+2))", "n=4"),
+        ("echo 'echo noshebang$((7))' > /tmp/ns; chmod 755 /tmp/ns; /tmp/ns", "noshebang7"),
+        ("echo base > /tmp/vc.txt", None),
+        ("vi /tmp/vc.txt", None, False), (b"3iab\x1b", None, False), (b"2oxy\x1b", None, False),
+        (b":w /tmp/vc2.txt\r", None, False), (b":wq\r", None),
+        ("cat /tmp/vc.txt /tmp/vc2.txt", "abababbase\r\nxy\r\nxy\r\nabababbase\r\nxy\r\nxy\r\n"),
+        ("db --help > /tmp/dbh; echo rc=$?; grep -c 'repeats' /tmp/dbh", "rc=0\r\n1\r\n"),
+        ("printf 'echo from%s\\n' file > /tmp/dbx; db -batch -x /tmp/dbx /bin/true", "fromfile"),
+        ("printf 'int c(void) { return 1; }\\nint b(void) { return c() + 1; }\\n' > /tmp/f.c", None),
+        ("echo 'int main(void) { return b() - 2; }' >> /tmp/f.c", None),
+        ("tcc -g -o /tmp/f /tmp/f.c && printf 'break c\\nrun\\nfin\\n\\nquit\\n' | db /tmp/f",
+         "Value returned is $2 = 2"),
+        ("echo '#include <math.h>' > /tmp/m.c", None),
+        ("echo 'int main(void) { return (int)sqrt(49.0) - 7; }' >> /tmp/m.c", None),
+        ("tcc -o /tmp/m /tmp/m.c -lm -pthread && /tmp/m && echo math=ok$((1))", "math=ok1"),
+        ("tcc -h | grep 'dwarf runtime'", "debug info (version 5)"),
+    ])
+
+    interactive("libc fixes", [
+        # sleep is in unistd.h; sig_atomic_t, EWOULDBLOCK, ENOTSUP and EDOM exist
+        ("echo '#include <unistd.h>' > /tmp/u.c; echo '#include <signal.h>' >> /tmp/u.c", None),
+        ("echo '#include <errno.h>' >> /tmp/u.c", None),
+        ("echo 'sig_atomic_t f = EWOULDBLOCK + ENOTSUP + EDOM;' >> /tmp/u.c", None),
+        ("echo 'int main(void) { return sleep(0) + f - 11 - 95 - 33; }' >> /tmp/u.c", None),
+        ("tcc -Wall -Werror -o /tmp/u /tmp/u.c && /tmp/u && printf 'unistd %s\\n' ok", "unistd ok"),
+        # ttyname names the device the descriptor is open on
+        ("cd /dev; tty < tty0; tty < null; cd /", "/dev/tty0\r\nnot a tty"),
+    ])
+
+    # fixes to the file and system tools: mktemp with short templates,
+    # truncate and dd errors, chgrp -R and links, realpath of missing paths,
+    # seq -f, pkill/pgrep/killall/nohup options, ls modes and --hide, find,
+    # xargs, tar modes and -v, gzip, nc, mount/umount, and make (::, $+,
+    # overriding recipes, command-line variables in sub-makes, .DEFAULT,
+    # define, call, eval)
+    interactive("file and system tool fixes", [
+        ("f=$(mktemp /tmp/mtXXX) && [ -f $f ] && echo len=${#f}", "len=10"),
+        ("u=$(mktemp -u /tmp/mqXXX); echo ulen=${#u}", "ulen=10"),
+        ("truncate -s '' /tmp/tr1; echo t1=$?", "t1=1"),
+        ("truncate; echo t2=$?", "t2=1"),
+        ("truncate -s 0 /etc/passwd/x; echo t3=$?", "t3=1"),
+        ("timeout 5 dd if=/tmp of=/dev/null conv=noerror 2>&1 | grep 'records in'", "0+16 records in"),
+        ("mkdir -p /tmp/cg/d && ln -s .. /tmp/cg/d/up && chgrp -R guest /tmp/cg; echo cg=$?", "cg=0"),
+        ("find /tmp/cg/d -maxdepth 0 -printf '%g'; echo", "guest\r\n"),
+        ("mkdir -p /tmp/rp/real && ln -s /tmp/rp/real /tmp/rp/ln && realpath -m /tmp/rp/ln/miss/x",
+         "/tmp/rp/real/miss/x"),
+        ("readlink -f /tmp/rp/ln/new", "/tmp/rp/real/new"),
+        ("realpath /tmp/rp/ln/a/b; echo r=$?", "r=1"),
+        ("seq -f '%d' 3; echo s=$?", "exactly one floating-point conversion"),
+        ("seq -f 'n=%.1f%%' 2 3 | paste -s -d,", "n=2.0%,n=3.0%"),
+        ("sleep 1000 &", None),
+        ("echo killed=$(pkill -c sleep)", "killed=1"),
+        ("sleep 0.2; pgrep sleep; echo pg=$?", "pg=1"),
+        ("pgrep -e sh; echo pe=$?", "pe=2"),
+        ("killall -z foo", "unknown option -z"),
+        ("nohup --", "usage: nohup"),
+        ("mkdir -p /tmp/st /tmp/st2 && chmod 1777 /tmp/st && chmod 1770 /tmp/st2 && ls -ld /tmp/st /tmp/st2 | cut -c1-10 | paste -s -d,",
+         "drwxrwxrwt,drwxrwx--T"),
+        ("ls --color=always -d /tmp/st | tr '\\033' E", "E[30;42m/tmp/st"),
+        ("mkdir -p /tmp/hd && touch /tmp/hd/a.o /tmp/hd/b.c && ls -A --hide='*.o' /tmp/hd | paste -s -d,", "a.o,b.c"),
+        ("ls --hide='*.o' /tmp/hd | paste -s -d:", "\r\nb.c\r\n"),
+        ("find /tmp -size 3q", "invalid -size unit"),
+        ("find /tmp/rp/ln -ls", " -> /tmp/rp/real"),
+        ("echo aaaaaaaaaa | xargs -x -s 8 echo; echo x=$?", "x=1"),
+        ("printf 'a\\nb\\n' | xargs -n1 nosuchcmd; echo x2=$?", "x2=127"),
+        ("printf 'a\\nb\\n' | xargs -n1 nosuchcmd 2>&1 | awk 'END { print \"errs=\" NR }'", "errs=1"),
+        ("echo q | xargs -i echo '<{}>'", "<q>"),
+        ("printf 'a b\\nc\\n' | xargs -l echo | paste -s -d,", "a b,c"),
+        ("cd /tmp && touch su.f && chmod 4755 su.f && tar cf su.tar su.f && mkdir -p rx && tar xf su.tar -C rx && ls -l rx/su.f; cd /",
+         "-rwsr-xr-x"),
+        ("cd /tmp && tar cvf /tmp/v.tar su.f 2>/dev/null | tr a-z A-Z; cd /", "SU.F"),
+        ("cd /tmp && echo zz > orig.txt && gzip orig.txt && mv orig.txt.gz renamed.gz && gunzip -N renamed.gz && tr z Q < orig.txt; cd /",
+         "QQ"),
+        ("cd /tmp && ln -s orig.txt lnk && gzip lnk; echo g=$?; cd /", "g=2"),
+        ("cd /tmp && ln orig.txt hl && gzip hl; echo g2=$?; cd /", "has 1 other link -- unchanged"),
+        ("cd /tmp && gzip -q hl; echo g3=$?; cd /", "g3=2"),
+        ("nc 2>&1 >/dev/null | tr a-z A-Z", "USAGE: NC"),
+        ("(sleep 1; echo hi | nc -u localhost 7123) & printf 'rep%sly\\n' x | timeout 5 nc -lu 7123; sleep 2",
+         "repxly", True, 15),
+        ("mkdir -p /tmp/m1 && mount -o ro proc /tmp/m1; echo mo=$?", "unsupported option 'ro'"),
+        ("mkdir -p /tmp/m2 && mount -t proc proc /tmp/m1 && mount -t proc proc /tmp/m2 && umount proc", "mounted on several directories"),
+        ("umount /tmp/m1 /tmp/m2; echo um=$?", "um=0"),
+        ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
+        ("cd /tmp && mkdir -p gx && tar xf su.tar -C gx && ls -l gx/su.f; cd", "-rwxr-xr-x"),
+        ("pkill -0 -x init; echo pk=$?", "pk=1"),
+        ("exit", None),
+        ("mkdir -p /tmp/mkd && cd /tmp/mkd && printf 'o:: a\\n\\t@echo dc:$?\\no:: b\\n\\t@echo dc:$?\\n' > mk1; cd /", None),
+        ("cd /tmp/mkd && touch a b && sleep 1 && touch o && sleep 1 && touch b && make -f mk1 | paste -s -d,; cd /", "\r\ndc:b\r\n"),
+        ("printf 'd: p p q\\n\\t@echo \"[$+] [$^]\"\\np q:\\n\\t@:\\n' > /tmp/mk2 && make -f /tmp/mk2", "[p p q] [p q]"),
+        ("printf 'r:\\n\\t@echo old\\nr:\\n\\t@echo new-$@\\n' > /tmp/mk3 && make -f /tmp/mk3", "overriding recipe for target 'r'"),
+        ("make -f /tmp/mk3 2>/dev/null", "\r\nnew-r\r\n"),
+        ("printf 'V = mk\\nall:\\n\\t@echo top=$(V)\\n\\t@$(MAKE) -f /tmp/mk5\\n' > /tmp/mk4", None),
+        ("printf 'V = sub\\nall:\\n\\t@echo sub=$(V) flags=$(MAKEFLAGS)\\n' > /tmp/mk5", None),
+        ("make -s -f /tmp/mk4 V=cl", "sub=cl flags=s -- V=cl"),
+        ("printf 'all: nofile\\n.DEFAULT:\\n\\t@echo made-by-default $@\\n' > /tmp/mk6 && make -f /tmp/mk6",
+         "made-by-default nofile"),
+        ("printf 'define T\\n$(1):\\n\\t@echo built-$$@\\nendef\\n$(eval $(call T,zz))\\n' > /tmp/mk7", None),
+        ("printf 'say = <$(1)|$(2)>\\nall: zz\\n\\t@echo \"$(call say,a,b)\"\\n' >> /tmp/mk7 && make -f /tmp/mk7 all",
+         "built-zz\r\n<a|b>"),
+    ])
+
+    # Kernel file system, exec and boot-option fixes. Boot options: noswap and
+    # noasid are known options, and the words after "--" are init's arguments.
+    boot("boot options", "noswap noasid init=/bin/init -- -1 /bin/poweroff",
+         expect=["swap: off (noswap)", "ASIDs off (noasid)", "running /bin/poweroff once",
+                 "init: powering off"],
+         forbid=["unknown boot option"])
+    # tests/guest/fsfix.c (from a 9p share) checks O_NONBLOCK on pipes and the
+    # terminal, 59-byte names in readdir, getdents64 with a tiny buffer, deep
+    # getcwd, ctime updates, #! scripts, fstat of a socket, dup3 flags, mount
+    # over / and rmdir /, overlong symlink targets and trailing slashes.
+    fsfix_share = os.path.join(build, "test-fsfix")
+    shutil.rmtree(fsfix_share, ignore_errors=True)
+    os.makedirs(fsfix_share)
+    shutil.copy(os.path.join(ROOT, "tests", "guest", "fsfix.c"), fsfix_share)
+    longdir = "/tmp/fsfixmnt/" + "/".join(["m" * 30] * 3)    # 106 bytes
+    interactive("kernel fs fixes", [
+        ("tcc -o /tmp/fsfix /mnt/host/fsfix.c && /tmp/fsfix", "FSFIX ALL PASSED", True, 60),
+        ("cat /etc/passwd/", "Not a directory"),
+        ("rmdir /", "Device or resource busy"),
+        ("mount -t proc proc /", "Device or resource busy"),
+        ("mkdir -p %s && mount -t proc proc %s && awk '$2 ~ /fsfixmnt/ { print \"len=\" length($2) }' "
+         "/proc/mounts; umount %s" % (longdir, longdir, longdir), "len=106"),
+        ("echo '#!/bin/awk -f' > /tmp/fa; echo 'BEGIN { print \"awk\", \"saw\", ARGV[1] }' >> /tmp/fa", None),
+        ("chmod 755 /tmp/fa && /tmp/fa hi", "awk saw hi"),
+        ("echo '#!/bin/sh' > /tmp/fs; echo 'echo sh got $0 $1' >> /tmp/fs; chmod 755 /tmp/fs", None),
+        ("echo x | xargs /tmp/fs", "sh got /tmp/fs x"),
+        # the kernel refuses a text file without #! (ENOEXEC); execvp, used by
+        # xargs, then runs it with /bin/sh, as glibc's does
+        ("echo just text > /tmp/fj; chmod 755 /tmp/fj; echo x | xargs /tmp/fj", "command not found: just"),
+        ("cp /tmp/fsfix /tmp/fsfix-su && chmod 4755 /tmp/fsfix-su && echo s > /tmp/fsfix-secret && "
+         "chmod 600 /tmp/fsfix-secret && mkdir /tmp/fsfix-nox && chmod 644 /tmp/fsfix-nox", None),
+        ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
+        ("/tmp/fsfix-su access", "FSFIX ACCESS PASSED"),
+        ("cd /tmp/fsfix-nox", "cd: permission denied"),
+        ("exit", None),
+    ], extra=["-fsdev", "local,id=fsfix,path=%s,security_model=none" % fsfix_share,
+              "-device", "virtio-9p-device,fsdev=fsfix,mount_tag=host"])
+
+    # Kernel signal, process and network rules seen from the shell: an
+    # ordinary user may not signal root's processes, stop the machine
+    # (dbg break, dbg fscrash) or run the profiler; an owner may chgrp a file
+    # to their own group, not to another; a new profiling rate takes effect.
+    interactive("kernel signal and net fixes", [
+        ("sleep 1000 &", None),
+        ("profile start 1000; profile start 2000; head -1 /proc/profile; profile stop; profile clear",
+         "running, 2000 Hz"),
+        ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
+        ("kill $(pgrep sleep)", "Operation not permitted"),
+        ("profile start", "Operation not permitted"),
+        ("dbg fscrash after-log", "Operation not permitted"),
+        ("dbg break; echo machine' 'still' 'up", "machine still up"),
+        ("echo x > /tmp/gf; chgrp guest /tmp/gf && echo chgrp' 'done", "chgrp done"),
+        ("chgrp root /tmp/gf", "Operation not permitted"),
+        ("exit", None),
+        ("kill $(pgrep sleep); sleep 0.2; pgrep -c sleep", "0"),
     ])
 
     interactive("toolchain and editors", [
@@ -625,7 +978,7 @@ def main():
     interactive("boot loader, reboot", [
         ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
         ("reboot", "Operation not permitted"),
-        ("kinstall --rollback", "Permission denied"),
+        ("kinstall --rollback", "must be root"),
         ("exit", None),
         ("kinstall", "/boot.old/kernel.elf"),
         ("kinstall /bin/hello", "not a Eunuchs kernel"),

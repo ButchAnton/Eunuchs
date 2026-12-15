@@ -17,11 +17,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/ptrace.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <poll.h>
+#include <pwd.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 
@@ -1494,9 +1496,9 @@ static void t_float(void)
 
 static int str_is(const char *got, const char *want)
 {
-    if (!strcmp(got, want))
+    if (got && !strcmp(got, want))
         return 1;
-    printf("      got \"%s\", want \"%s\"\n", got, want);
+    printf("      got \"%s\", want \"%s\"\n", got ? got : "(null)", want);
     return 0;
 }
 
@@ -1625,6 +1627,236 @@ static void t_libc(void)
     CHECK(asprintf(&s2, "%d-%s", 7, "x") == 3 && !strcmp(s2, "7-x"));
 }
 
+/* fwrite into a pipe whose reader takes 2500 bytes and quits: how many of
+   ten 1000-byte items fwrite says it wrote (with buffering MODE). */
+static size_t fwrite_to_quitter(int mode)
+{
+    int p[2];
+    static char data[10000];
+    if (pipe(p) < 0)
+        return (size_t)-1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(p[1]);
+        char b[500];
+        for (int got = 0; got < 2500;) {
+            long n = read(p[0], b, 2500 - got < 500 ? (size_t)(2500 - got) : sizeof(b));
+            if (n <= 0)
+                break;
+            got += n;
+        }
+        _exit(0);
+    }
+    close(p[0]);
+    sighandler_t old = signal(SIGPIPE, SIG_IGN);
+    FILE *f = fdopen(p[1], "w");
+    setvbuf(f, 0, mode, BUFSIZ);
+    size_t r = fwrite(data, 1000, 10, f);
+    if (r == 10)
+        fflush(f);
+    int err = ferror(f);
+    fclose(f);
+    waitpid(pid, 0, 0);
+    signal(SIGPIPE, old);
+    return err ? r : (size_t)-1;
+}
+
+static int rx(const char *pat, int flags, const char *s, int so, int eo, int g1so, int g1eo);
+
+static void t_libc_fixes(void)
+{
+    char b[256];
+    char *end;
+
+    /* names POSIX and C ask for */
+    sig_atomic_t flag = 1;
+    CHECK(flag == 1 && EWOULDBLOCK == EAGAIN && ENOTSUP == EOPNOTSUPP && EDOM == 33);
+    CHECK(str_is(strerror(0), "Success") && str_is(strerror(EDOM), "Numerical argument out of domain"));
+
+    /* math errors set errno */
+    errno = 0;
+    CHECK(sqrt(4) == 2 && pow(2, 10) == 1024 && near(log(M_E), 1) && errno == 0);
+    errno = 0; CHECK(isnan(sqrt(-1)) && errno == EDOM);
+    errno = 0; CHECK(log(0) == -HUGE_VAL && errno == ERANGE);
+    errno = 0; CHECK(isnan(log(-1)) && errno == EDOM);
+    errno = 0; CHECK(isnan(asin(2)) && errno == EDOM);
+    errno = 0; CHECK(isnan(fmod(1, 0)) && errno == EDOM);
+    errno = 0; CHECK(isnan(pow(-8, 1.0 / 3)) && errno == EDOM);
+    errno = 0; CHECK(pow(10, 400) == HUGE_VAL && errno == ERANGE);
+    errno = 0; CHECK(pow(0, -1) == HUGE_VAL && errno == ERANGE);
+    errno = 0; CHECK(exp(1000) == HUGE_VAL && errno == ERANGE);
+    errno = 0; CHECK(exp(-1000) == 0 && errno == ERANGE);
+    errno = 0; CHECK(isnan(sin(1.0 / 0.0)) && errno == EDOM);
+
+    /* %n stores into the type its length modifier names */
+    signed char hh[4];
+    short h[2];
+    long l = -1;
+    long long ll = -1;
+    size_t z = 0;
+    memset(hh, 0x55, sizeof(hh));
+    memset(h, 0x55, sizeof(h));
+    snprintf(b, sizeof(b), "abc%hhndefg%hn%ln%lln%zn", &hh[0], &h[0], &l, &ll, &z);
+    CHECK(hh[0] == 3 && hh[1] == 0x55 && h[0] == 7 && h[1] == 0x5555 && l == 7 && ll == 7 && z == 7);
+    int i, j;
+    memset(hh, 0x55, sizeof(hh));
+    memset(h, 0x55, sizeof(h));
+    l = ll = -1;
+    CHECK(sscanf("12345 x", "%d%hhn %hn%c%ln%lln", &i, &hh[0], &h[0], b, &l, &ll) == 2 &&
+          hh[0] == 5 && hh[1] == 0x55 && h[0] == 6 && h[1] == 0x5555 && l == 7 && ll == 7);
+    CHECK(sscanf("5 % 7", "%d%%%d", &i, &j) == 2 && i == 5 && j == 7);   /* %% skips white space */
+
+    /* regcomp: an unmatched \) in a BRE is an error; ) in an ERE is a character */
+    regex_t re;
+    CHECK(regcomp(&re, "a\\)", 0) == REG_EPAREN);
+    CHECK(rx("a)", REG_EXTENDED, "xa)", 1, 3, -2, 0));
+    CHECK(rx("\\(a\\)b", 0, "xab", 1, 3, 1, 2));
+
+    /* remove: unlink's error, unless it was a directory */
+    CHECK(remove("/tmp/.ut-no-such-file") == -1 && errno == ENOENT);
+    errno = 0;
+    if (unlink("/proc/loadavg") < 0) {
+        int e = errno;
+        CHECK(remove("/proc/loadavg") == -1 && errno == e);
+    }
+    CHECK(mkdir("/tmp/.ut-rmdir", 0755) == 0 && remove("/tmp/.ut-rmdir") == 0);
+
+    /* fflush on a pipe keeps the read-ahead */
+    int p[2];
+    CHECK(pipe(p) == 0);
+    write(p[1], "hello world\n", 12);
+    close(p[1]);
+    FILE *pf = fdopen(p[0], "r");
+    CHECK(fgetc(pf) == 'h' && fflush(pf) == 0 && fgets(b, sizeof(b), pf) && str_is(b, "ello world\n"));
+    fclose(pf);
+
+    /* fwrite counts the items that got out before an error */
+    size_t n = fwrite_to_quitter(_IONBF);
+    CHECK(n >= 2 && n < 10);
+    n = fwrite_to_quitter(_IOFBF);
+    CHECK(n >= 2 && n < 10);
+
+    /* malloc and friends */
+    errno = 0;
+    CHECK(malloc((size_t)1 << 50) == 0 && errno == ENOMEM);
+    errno = 0;
+    CHECK(calloc((size_t)1 << 40, (size_t)1 << 30) == 0 && errno == ENOMEM);
+    char *m = malloc(100);
+    CHECK(m && realloc(m, 0) == 0);
+
+    /* strtol: a bad base */
+    const char *ten = "10";
+    errno = 0;
+    CHECK(strtol(ten, &end, 1) == 0 && errno == EINVAL && end == ten);
+    errno = 0;
+    CHECK(strtoul(ten, &end, 37) == 0 && errno == EINVAL && end == ten);
+    errno = 0;
+    CHECK(strtol("z", 0, 36) == 35 && errno == 0);
+
+    /* strftime: ISO 8601 week-based year and week */
+    static const struct { int y, m, d; const char *want; } iso[] = {
+        { 2021, 1, 1, "2020 20 53" }, { 2024, 12, 30, "2025 25 01" },
+        { 2026, 12, 15, "2026 26 51" }, { 2008, 12, 29, "2009 09 01" },
+    };
+    for (unsigned k = 0; k < sizeof(iso) / sizeof(iso[0]); k++) {
+        struct tm tm;
+        memset(&tm, 0, sizeof(tm));
+        tm.tm_year = iso[k].y - 1900;
+        tm.tm_mon = iso[k].m - 1;
+        tm.tm_mday = iso[k].d;
+        timegm(&tm);
+        strftime(b, sizeof(b), "%G %g %V", &tm);
+        CHECK(str_is(b, iso[k].want));
+    }
+
+    /* setenv and putenv */
+    CHECK(setenv("", "x", 1) == -1 && errno == EINVAL);
+    CHECK(setenv("A=B", "x", 1) == -1 && errno == EINVAL);
+    static char pe[] = "UT_PUTENV=one";
+    CHECK(putenv(pe) == 0 && str_is(getenv("UT_PUTENV"), "one"));
+    strcpy(pe + 10, "two");                     /* the string is the variable */
+    CHECK(str_is(getenv("UT_PUTENV"), "two"));
+    static char longname[220];
+    memset(longname, 'N', 200);
+    strcpy(longname + 200, "=long");
+    CHECK(putenv(longname) == 0);
+    longname[200] = 0;
+    CHECK(!getenv(longname));                   /* (the name is now all of the string) */
+    longname[200] = '=';
+    char name200[201];
+    memcpy(name200, longname, 200);
+    name200[200] = 0;
+    CHECK(str_is(getenv(name200), "long"));
+    unsetenv(name200);
+    unsetenv("UT_PUTENV");
+    CHECK(!getenv("UT_PUTENV") && !getenv(name200));
+
+    /* getpwnam inside a getpwent loop leaves the loop alone */
+    int all = 0, again = 0;
+    setpwent();
+    while (getpwent())
+        all++;
+    endpwent();
+    struct passwd *pw;
+    while ((pw = getpwent())) {
+        again++;
+        CHECK(getpwnam("root") && getpwuid(0));
+    }
+    endpwent();
+    CHECK(all > 1 && again == all);
+
+    /* gethostname: too small a buffer */
+    char host[64], tiny[2];
+    CHECK(gethostname(host, sizeof(host)) == 0 && host[0]);
+    CHECK(gethostname(tiny, sizeof(tiny)) == -1 && errno == ENAMETOOLONG && strlen(tiny) == 1);
+    CHECK(gethostname(tiny, 0) == -1 && errno == EINVAL);
+
+    /* execvp runs a file with no #! and no ELF header with /bin/sh */
+    write_file("/tmp/ut_script", "echo script ran $1 > /tmp/ut_script.out\n", O_TRUNC);
+    chmod("/tmp/ut_script", 0755);
+    for (int k = 0; k < 2; k++) {
+        unlink("/tmp/ut_script.out");
+        pid_t pid = fork();
+        if (pid == 0) {
+            char *argv[] = { "ut_script", k ? "path" : "slash", 0 };
+            if (k) {
+                setenv("PATH", "/tmp:/bin", 1);
+                execvp("ut_script", argv);
+            } else {
+                execvp("/tmp/ut_script", argv);
+            }
+            _exit(127);
+        }
+        int st = -1;
+        waitpid(pid, &st, 0);
+        CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0 && read_file("/tmp/ut_script.out", b, sizeof(b)) > 0 &&
+              str_is(b, k ? "script ran path\n" : "script ran slash\n"));
+    }
+    unlink("/tmp/ut_script");
+    unlink("/tmp/ut_script.out");
+
+    /* select fails on a closed descriptor */
+    fd_set rs;
+    struct timeval tv = { 0, 0 };
+    close(50);
+    FD_ZERO(&rs);
+    FD_SET(50, &rs);
+    CHECK(select(51, &rs, 0, 0, &tv) == -1 && errno == EBADF);
+
+    /* ttyname: the device's own name, or ENOTTY */
+    CHECK(pipe(p) == 0);
+    errno = 0;
+    CHECK(ttyname(p[0]) == 0 && errno == ENOTTY);
+    close(p[0]);
+    close(p[1]);
+    int t0 = open("/dev/tty0", O_RDWR | O_NOCTTY);
+    CHECK(t0 >= 0 && str_is(ttyname(t0), "/dev/tty0"));
+    close(t0);
+    int con = open("/dev/console", O_RDWR | O_NOCTTY);
+    CHECK(con >= 0 && str_is(ttyname(con), "/dev/console"));
+    close(con);
+}
+
 static int rx(const char *pat, int flags, const char *s, int so, int eo, int g1so, int g1eo)
 {
     regex_t re;
@@ -1673,12 +1905,305 @@ static void t_regex(void)
     CHECK(rx("[[:alpha:]]+", E, "12ab3", 2, 4, -2, 0));
 }
 
+/* ---- signals, processes and sockets: permission and restart rules ---- */
+
+static volatile int usr1_hits, chld_hits, bus_hits;
+static void on_usr1(int s) { (void)s; usr1_hits++; }
+static void on_chld(int s) { (void)s; chld_hits++; }
+
+static void set_handler(int sig, void (*fn)(int), int flags, struct sigaction *old)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = fn;
+    sa.sa_flags = flags;
+    sigaction(sig, &sa, old);
+}
+
+/* kill: only processes of one's own uid (SIGCONT: in one's session); kill(-1) too */
+static void t_kill_permission(void)
+{
+    pid_t target = fork();
+    if (target == 0) {
+        setpgid(0, 0);
+        sleep_ms(5000);
+        _exit(0);
+    }
+    sleep_ms(20);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int bad = 0;
+        if (setgid(1000) || setuid(1000))
+            _exit(100);
+        if (!(kill(target, SIGTERM) == -1 && errno == EPERM))
+            bad |= 1;
+        if (!(kill(target, 0) == -1 && errno == EPERM))
+            bad |= 2;
+        if (!(kill(-target, SIGTERM) == -1 && errno == EPERM))
+            bad |= 4;
+        if (!(kill(-1, 0) == -1 && errno == EPERM))     /* nobody else runs as 1000 */
+            bad |= 8;
+        if (kill(target, SIGCONT) != 0)                 /* same session */
+            bad |= 16;
+        if (kill(getpid(), 0) != 0 || kill(0, 0) != 0)  /* ourselves; our group has us */
+            bad |= 32;
+        _exit(bad);
+    }
+    int st = -1;
+    waitpid(pid, &st, 0);
+    if (!WIFEXITED(st) || WEXITSTATUS(st))
+        printf("    kill as uid 1000: status %#x\n", st);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    CHECK(waitpid(target, &st, WNOHANG) == 0);          /* not touched */
+    CHECK(kill(target, SIGKILL) == 0);
+    waitpid(target, &st, 0);
+}
+
+static void t_signal_fixes(void)
+{
+    /* sigprocmask: a bad `how` changes nothing, *oldset included */
+    sigset_t set = 0, old = 0x5a5a;
+    CHECK(sigprocmask(99, &set, &old) == -1 && errno == EINVAL && old == 0x5a5a);
+
+    /* sigsuspend sleeps on through a stop and continue; SA_NOCLDSTOP: no
+       SIGCHLD for the stop; wait4 reports the stopped child's rusage */
+    usr1_hits = chld_hits = 0;
+    struct sigaction oldchld;
+    set_handler(SIGCHLD, on_chld, SA_NOCLDSTOP | SA_RESTART, &oldchld);
+    pid_t pid = fork();
+    if (pid == 0) {
+        set_handler(SIGUSR1, on_usr1, 0, 0);
+        sigset_t b = 1u << SIGUSR1, none = 0;
+        sigprocmask(SIG_BLOCK, &b, 0);
+        int r = sigsuspend(&none);
+        _exit(r == -1 && errno == EINTR && usr1_hits == 1 ? 0 : 1);
+    }
+    sleep_ms(50);
+    CHECK(kill(pid, SIGSTOP) == 0);
+    struct rusage ru;
+    memset(&ru, 0xff, sizeof(ru));
+    int st = 0;
+    CHECK(wait4(pid, &st, WUNTRACED, &ru) == pid && WIFSTOPPED(st));
+    CHECK(ru.ru_maxrss > 0 && ru.ru_utime.tv_sec >= 0);
+    sleep_ms(20);
+    CHECK(chld_hits == 0);
+    CHECK(kill(pid, SIGCONT) == 0);
+    sleep_ms(50);
+    CHECK(waitpid(pid, &st, WNOHANG) == 0);             /* still in sigsuspend */
+    CHECK(kill(pid, SIGUSR1) == 0);
+    CHECK(wait_exit(pid, 0));
+    CHECK(chld_hits == 1);                              /* the exit */
+    sigaction(SIGCHLD, &oldchld, 0);
+
+    /* setpgid: a negative group; a child that has exec'd */
+    CHECK(setpgid(0, -1) == -1 && errno == EINVAL);
+    pid = fork();
+    if (pid == 0) {
+        char *argv[] = { "/bin/sleep", "5", 0 };
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    sleep_ms(300);
+    CHECK(setpgid(pid, pid) == -1 && errno == EACCES);
+    kill(pid, SIGKILL);
+    waitpid(pid, &st, 0);
+}
+
+/* A restarted nanosleep or ppoll sleeps only until its first deadline. */
+static void t_restart_deadlines(void)
+{
+    usr1_hits = 0;
+    struct sigaction old;
+    set_handler(SIGUSR1, on_usr1, SA_RESTART, &old);
+    pid_t pid = fork();
+    if (pid == 0) {
+        sleep_ms(300);
+        kill(getppid(), SIGUSR1);
+        _exit(0);
+    }
+    unsigned long t0 = uptime_ms();
+    struct timespec ts = { 0, 600000000 };
+    int r = nanosleep(&ts, 0);
+    unsigned long el = uptime_ms() - t0;
+    if (el >= 850)
+        printf("    nanosleep took %lu ms\n", el);
+    CHECK(r == 0 && usr1_hits == 1 && el >= 590 && el < 850);
+    waitpid(pid, 0, 0);
+
+    /* ppoll's mask is in force while it waits; the handler runs; EINTR */
+    usr1_hits = 0;
+    set_handler(SIGUSR1, on_usr1, SA_RESTART, 0);
+    sigset_t b = 1u << SIGUSR1, none = 0, cur = 0;
+    sigprocmask(SIG_BLOCK, &b, 0);
+    pid = fork();
+    if (pid == 0) {
+        sleep_ms(100);
+        kill(getppid(), SIGUSR1);
+        _exit(0);
+    }
+    struct timespec two = { 2, 0 };
+    long pr = __syscall(SYS_ppoll, 0, 0, (long)&two, (long)&none, 0, 0);
+    CHECK(pr == -EINTR && usr1_hits == 1);
+    sigprocmask(SIG_BLOCK, 0, &cur);
+    CHECK(cur & b);                                     /* the old mask is back */
+    sigprocmask(SIG_UNBLOCK, &b, 0);
+    waitpid(pid, 0, 0);
+    sigaction(SIGUSR1, &old, 0);
+
+    /* ppoll stopped and continued: restarted, its timeout counted from the start */
+    pid = fork();
+    if (pid == 0) {
+        unsigned long t = uptime_ms();
+        struct timespec six = { 0, 600000000 };
+        long q = __syscall(SYS_ppoll, 0, 0, (long)&six, 0, 0, 0);
+        unsigned long e = uptime_ms() - t;
+        _exit(q == 0 ? (e < 850 ? 0 : 2) : 1);
+    }
+    sleep_ms(150);
+    kill(pid, SIGSTOP);
+    int st = 0;
+    CHECK(waitpid(pid, &st, WUNTRACED) == pid && WIFSTOPPED(st));
+    sleep_ms(200);
+    kill(pid, SIGCONT);
+    st = 0;
+    waitpid(pid, &st, 0);
+    if (!WIFEXITED(st) || WEXITSTATUS(st))
+        printf("    restarted ppoll: status %#x\n", st);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
+/* chown: an owner may change the group to their own; set-id bits go */
+static void t_chown_group(void)
+{
+    const char *f = "/tmp/ut_chown";
+    write_file(f, "x", O_TRUNC);
+    CHECK(chown(f, 1000, 0) == 0 && chmod(f, 06755) == 0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int bad = 0;
+        if (setgid(1000) || setuid(1000))
+            _exit(100);
+        if (chown(f, -1, 1000) != 0)
+            bad |= 1;
+        if (!(chown(f, -1, 0) == -1 && errno == EPERM))
+            bad |= 2;
+        if (!(chown(f, 0, -1) == -1 && errno == EPERM))
+            bad |= 4;
+        if (chown(f, 1000, -1) != 0)                    /* to oneself: a no-op */
+            bad |= 8;
+        _exit(bad);
+    }
+    int st = -1;
+    waitpid(pid, &st, 0);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    struct stat sb;
+    CHECK(stat(f, &sb) == 0 && sb.st_uid == 1000 && sb.st_gid == 1000 && !(sb.st_mode & 06000));
+    unlink(f);
+}
+
+static sigjmp_buf bus_jmp;
+static void on_bus(int s) { (void)s; bus_hits++; siglongjmp(bus_jmp, 1); }
+
+/* PTRACE_GETSIGINFO: a page-fault SIGBUS is BUS_ADRERR; a later kill is SI_USER */
+static void t_ptrace_siginfo(void)
+{
+    write_file("/tmp/ut_bus", "x", O_TRUNC);
+    pid_t pid = fork();
+    if (pid == 0) {
+        ptrace(PTRACE_TRACEME, 0, 0, 0);
+        int fd = open("/tmp/ut_bus", O_RDONLY);
+        volatile char *p = mmap(0, 8192, PROT_READ, MAP_SHARED, fd, 0);
+        set_handler(SIGBUS, on_bus, 0, 0);
+        if (!sigsetjmp(bus_jmp, 1))
+            (void)p[4096];                  /* past the end of the file */
+        kill(getpid(), SIGBUS);             /* the tracer suppresses this one */
+        _exit(bus_hits == 1 ? 7 : 1);
+    }
+    struct ptrace_siginfo si;
+    CHECK(wait_stopped(pid, SIGBUS));
+    CHECK(ptrace(PTRACE_GETSIGINFO, pid, 0, &si) == 0 && si.si_code == BUS_ADRERR);
+    CHECK(ptrace(PTRACE_CONT, pid, 0, (void *)SIGBUS) == 0);
+    CHECK(wait_stopped(pid, SIGBUS));
+    CHECK(ptrace(PTRACE_GETSIGINFO, pid, 0, &si) == 0 && si.si_code == SI_USER && si.si_addr == 0);
+    CHECK(ptrace(PTRACE_CONT, pid, 0, 0) == 0);
+    CHECK(wait_exit(pid, 7));
+    unlink("/tmp/ut_bus");
+}
+
+static void t_socket_fixes(void)
+{
+    signal(SIGPIPE, SIG_IGN);
+    char buf[16];
+    int port, l = tcp_listener(&port);
+    struct sockaddr_in a = lo_addr(port);
+    /* connect again after a non-blocking one: 0 once it is up, then EISCONN */
+    int c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    CHECK(connect(c, (struct sockaddr *)&a, sizeof(a)) < 0 && errno == EINPROGRESS);
+    struct pollfd pf = { c, POLLOUT, 0 };
+    CHECK(poll(&pf, 1, 2000) == 1);
+    CHECK(connect(c, (struct sockaddr *)&a, sizeof(a)) == 0);
+    CHECK(connect(c, (struct sockaddr *)&a, sizeof(a)) < 0 && errno == EISCONN);
+    fcntl(c, F_SETFL, 0);
+    int srv = accept(l, 0, 0);
+    CHECK(srv >= 0);
+    /* FIONREAD; SHUT_RD still reads what is buffered, then the end */
+    CHECK(write(srv, "hello", 5) == 5);
+    sleep_ms(50);
+    int n = -1;
+    CHECK(ioctl(c, FIONREAD, &n) == 0 && n == 5);
+    CHECK(shutdown(c, SHUT_RD) == 0);
+    CHECK(read(c, buf, sizeof(buf)) == 5 && !memcmp(buf, "hello", 5));
+    CHECK(read(c, buf, sizeof(buf)) == 0);
+    /* a reset is reported once: send gets ECONNRESET, then EPIPE */
+    CHECK(write(c, "unread", 6) == 6);
+    sleep_ms(50);
+    close(srv);
+    sleep_ms(50);
+    CHECK(write(c, "x", 1) < 0 && errno == ECONNRESET);
+    CHECK(write(c, "x", 1) < 0 && errno == EPIPE);
+    close(c);
+    /* ... or by SO_ERROR, which clears it */
+    c = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(connect(c, (struct sockaddr *)&a, sizeof(a)) == 0);
+    srv = accept(l, 0, 0);
+    CHECK(write(c, "unread", 6) == 6);
+    sleep_ms(50);
+    close(srv);
+    sleep_ms(50);
+    int err = -1;
+    socklen_t el = sizeof(err);
+    CHECK(getsockopt(c, SOL_SOCKET, SO_ERROR, &err, &el) == 0 && err == ECONNRESET);
+    CHECK(getsockopt(c, SOL_SOCKET, SO_ERROR, &err, &el) == 0 && err == 0);
+    CHECK(read(c, buf, 1) == 0);
+    close(c);
+    close(l);
+    /* UDP: 1472 bytes at most; FIONREAD is the next datagram; SHUT_WR: EPIPE */
+    int u = socket(AF_INET, SOCK_DGRAM, 0), v = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in ua = lo_addr(0);
+    CHECK(bind(u, (struct sockaddr *)&ua, sizeof(ua)) == 0);
+    socklen_t len = sizeof(ua);
+    getsockname(u, (struct sockaddr *)&ua, &len);
+    static char big[1473];
+    CHECK(sendto(v, big, 1473, 0, (struct sockaddr *)&ua, sizeof(ua)) < 0 && errno == EMSGSIZE);
+    CHECK(sendto(v, big, 1472, 0, (struct sockaddr *)&ua, sizeof(ua)) == 1472);
+    CHECK(sendto(v, big, 10, 0, (struct sockaddr *)&ua, sizeof(ua)) == 10);
+    sleep_ms(50);
+    n = -1;
+    CHECK(ioctl(u, FIONREAD, &n) == 0 && n == 1472);
+    CHECK(shutdown(v, SHUT_WR) == 0);
+    CHECK(sendto(v, "x", 1, 0, (struct sockaddr *)&ua, sizeof(ua)) < 0 && errno == EPIPE);
+    close(u);
+    close(v);
+    signal(SIGPIPE, SIG_DFL);
+}
+
 static const struct {
     const char *name;
     void (*fn)(void);
 } tests[] = {
     { "regex", t_regex },
     { "libc", t_libc },
+    { "libc_fixes", t_libc_fixes },
     { "float", t_float },
     { "tcp_loopback_echo", t_tcp_loopback_echo },
     { "tcp_errors", t_tcp_errors },
@@ -1726,6 +2251,12 @@ static const struct {
     { "mprotect", t_mprotect },
     { "utimensat", t_utimensat },
     { "ptrace", t_ptrace },
+    { "kill_permission", t_kill_permission },
+    { "signal_fixes", t_signal_fixes },
+    { "restart_deadlines", t_restart_deadlines },
+    { "chown_group", t_chown_group },
+    { "ptrace_siginfo", t_ptrace_siginfo },
+    { "socket_fixes", t_socket_fixes },
 };
 
 /*

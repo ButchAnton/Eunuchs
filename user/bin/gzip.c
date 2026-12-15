@@ -2,11 +2,14 @@
  * gzip, gunzip, zcat: deflate compression (RFC 1951) in the gzip format
  * (RFC 1952), chosen by argv[0].
  *
- *   gzip [-cdfklnqtv19] [FILE...]      gunzip [-cfklqtv] [FILE...]      zcat [FILE...]
+ *   gzip [-cdfklNnqtv19] [FILE...]    gunzip [-cfklNnqtv] [FILE...]    zcat [FILE...]
  *
  * FILE is replaced by FILE.gz (or the reverse) keeping its mode and time,
  * unless -c (to standard output) or -k (keep the input). Without files, or
  * for -, standard input goes to standard output. -l lists, -t tests.
+ * gunzip -N takes the name and time stored in the file. Symbolic links and
+ * files with several links are left alone without -f. Exit status: 1 for an
+ * error, else 2 if there was a warning (which -q silences).
  *
  * The compressor is LZ77 over a 32 KiB window with hash chains and lazy
  * matching (the level sets how hard it looks), emitting a dynamic Huffman
@@ -16,6 +19,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +29,22 @@
 #include <unistd.h>
 
 static const char *prog;
-static int to_stdout, decompress, force, keep, list, no_name, quiet, test, verbose, level = 6;
+static int to_stdout, decompress, force, keep, list, quiet, test, verbose, level = 6;
+static int no_name = -1;                /* -n 1, -N 0; default: save (gzip), don't restore (gunzip) */
+static int warned;                      /* a warning was given: exit status 2 */
+
+/* A warning (silenced by -q): the exit status becomes 2 unless there is an error. */
+static void warn(const char *fmt, ...)
+{
+    char b[1200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    warned = 1;
+    if (!quiet)
+        eprintf("%s: %s\n", prog, b);
+}
 
 /* ---- CRC-32 (the zlib one) ---- */
 
@@ -307,8 +326,7 @@ static int gunzip_stream(FILE *in, FILE *out, const char *name, unsigned long lo
         int c2 = getc(in);
         if (c1 != 0x1f || c2 != 0x8b) {
             if (member) {
-                if (!quiet)
-                    eprintf("%s: %s: trailing garbage ignored\n", prog, name);
+                warn("%s: decompression OK, trailing garbage ignored", name);
                 break;
             }
             eprintf("%s: %s: not in gzip format\n", prog, name);
@@ -843,12 +861,12 @@ static int gzip_stream(FILE *in, FILE *out, const char *name, time_t mtime, unsi
     putc(0x1f, out);
     putc(0x8b, out);
     putc(8, out);
-    putc(name && !no_name ? 8 : 0, out);
-    put32(out, no_name ? 0 : (uint32_t)mtime);
+    putc(name && no_name <= 0 ? 8 : 0, out);
+    put32(out, no_name > 0 ? 0 : (uint32_t)mtime);
     putc(level == 9 ? 2 : level == 1 ? 4 : 0, out);
     putc(3, out);                       /* Unix */
     unsigned long long hdr = 10;
-    if (name && !no_name) {
+    if (name && no_name <= 0) {
         const char *base = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
         fputs(base, out);
         putc(0, out);
@@ -905,6 +923,32 @@ static int do_list(const char *name, FILE *in)
     return 0;
 }
 
+/* The FNAME and MTIME of the gzip header at the start of IN: 0, or -1 if
+   it is not one. */
+static int read_gz_header(FILE *in, char *orig, size_t size, time_t *mtime)
+{
+    unsigned char h[10];
+    size_t nl = 0;
+    orig[0] = 0;
+    if (fread(h, 1, 10, in) != 10 || h[0] != 0x1f || h[1] != 0x8b || h[2] != 8)
+        return -1;
+    *mtime = le32(h + 4);
+    if (h[3] & 4) {                     /* FEXTRA */
+        int xl = getc(in);
+        xl |= getc(in) << 8;
+        while (xl-- > 0)
+            getc(in);
+    }
+    if (h[3] & 8) {                     /* FNAME */
+        int c;
+        while ((c = getc(in)) != EOF && c)
+            if (nl + 1 < size)
+                orig[nl++] = c;
+        orig[nl] = 0;
+    }
+    return 0;
+}
+
 static int process(const char *name)
 {
     int is_stdin = !strcmp(name, "-");
@@ -916,16 +960,30 @@ static int process(const char *name)
     struct stat st;
     if (!is_stdin) {
         if (fstat(fileno(in), &st) < 0 || S_ISDIR(st.st_mode)) {
-            eprintf("%s: %s is a directory -- ignored\n", prog, name);
+            warn("%s is a directory -- ignored", name);
             fclose(in);
-            return 1;
+            return 2;
+        }
+        /* replacing a link (or one of several names) would surprise: only with -f */
+        struct stat lst;
+        int replacing = !to_stdout && !list && !test && !force;
+        if (replacing && lstat(name, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+            warn("%s is not a directory or a regular file - ignored", name);
+            fclose(in);
+            return 2;
+        }
+        if (replacing && st.st_nlink > 1) {
+            warn("%s has %lu other link%s -- unchanged", name, (unsigned long)st.st_nlink - 1,
+                 st.st_nlink > 2 ? "s" : "");
+            fclose(in);
+            return 2;
         }
     }
     if (list) {
         int r = do_list(name, in);
         if (!is_stdin)
             fclose(in);
-        return r;
+        return r ? 1 : warned ? 2 : 0;
     }
     if (test) {
         int r = gunzip_stream(in, 0, name, 0, 0, 0, 0) ? 1 : 0;
@@ -933,7 +991,7 @@ static int process(const char *name)
             fclose(in);
         if (verbose && !r)
             eprintf("%s:\t OK\n", name);
-        return r;
+        return r ? 1 : warned ? 2 : 0;
     }
     /* where the output goes */
     char outname[1024] = "";
@@ -946,23 +1004,41 @@ static int process(const char *name)
             else if (has_suffix(name, ".tgz"))
                 snprintf(outname, sizeof(outname), "%.*s.tar", (int)(strlen(name) - 4), name);
             else {
-                eprintf("%s: %s: unknown suffix -- ignored\n", prog, name);
+                warn("%s: unknown suffix -- ignored", name);
                 fclose(in);
-                return 1;
+                return 2;
+            }
+            if (no_name == 0) {
+                /* -N: the name stored in the file (its last component, in
+                   the input's directory) and its time */
+                char orig[256];
+                time_t omt = 0;
+                if (read_gz_header(in, orig, sizeof(orig), &omt) == 0) {
+                    const char *b = strrchr(orig, '/') ? strrchr(orig, '/') + 1 : orig;
+                    const char *slash = strrchr(name, '/');
+                    if (*b && strcmp(b, ".") && strcmp(b, ".."))
+                        snprintf(outname, sizeof(outname), "%.*s%s", slash ? (int)(slash - name + 1) : 0,
+                                 name, b);
+                    if (omt) {
+                        st.st_mtim.tv_sec = omt;
+                        st.st_mtim.tv_nsec = 0;
+                    }
+                }
+                rewind(in);
             }
         } else {
             if (has_suffix(name, ".gz") || has_suffix(name, ".tgz")) {
-                eprintf("%s: %s already has .gz suffix -- unchanged\n", prog, name);
+                warn("%s already has .gz suffix -- unchanged", name);
                 fclose(in);
-                return 1;
+                return 2;
             }
             snprintf(outname, sizeof(outname), "%s.gz", name);
         }
         struct stat ost;
         if (!force && stat(outname, &ost) == 0) {
-            eprintf("%s: %s already exists; not overwritten (use -f)\n", prog, outname);
+            warn("%s already exists; not overwritten (use -f)", outname);
             fclose(in);
-            return 1;
+            return 2;
         }
         if (!(out = fopen(outname, "w"))) {
             eprintf("%s: %s: %s\n", prog, outname, strerror(errno));
@@ -985,6 +1061,7 @@ static int process(const char *name)
         if (r < 0)
             eprintf("%s: %s: read error\n", prog, name);
     }
+    r = r ? 1 : 0;
     if (!is_stdin)
         fclose(in);
     if (fflush(out) != 0 || ferror(out)) {
@@ -1005,7 +1082,9 @@ static int process(const char *name)
         if (!keep)
             unlink(name);
     }
-    if (verbose && !r) {
+    if (!r && warned)
+        r = 2;
+    if (verbose && r != 1) {
         char rb[16];
         if (decompress)
             ratio(osz, isz, rb, sizeof(rb));
@@ -1013,7 +1092,7 @@ static int process(const char *name)
             ratio(isz, osz, rb, sizeof(rb));
         eprintf("%s:\t%s%s%s\n", name, rb, to_file ? " -- replaced with " : "", to_file ? outname : "");
     }
-    return r ? 1 : 0;
+    return r;
 }
 
 int main(int argc, char **argv)
@@ -1050,7 +1129,7 @@ int main(int argc, char **argv)
                 break;
             case 'h':
             default:
-                eprintf("usage: %s [-cdfklnqtv19] [FILE...]\n", prog);
+                eprintf("usage: %s [-cdfklNnqtv19] [FILE...]\n", prog);
                 return 1;
             }
         }
@@ -1058,8 +1137,13 @@ int main(int argc, char **argv)
     crc_init();
     if (i >= argc)
         return process("-");
+    /* 1 for an error, else 2 for a warning */
     int rc = 0;
-    for (; i < argc; i++)
-        rc |= process(argv[i]);
+    for (; i < argc; i++) {
+        warned = 0;
+        int r = process(argv[i]);
+        if (r == 1 || (r == 2 && rc == 0))
+            rc = r;
+    }
     return rc;
 }

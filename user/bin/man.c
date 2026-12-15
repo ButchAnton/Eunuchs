@@ -14,9 +14,11 @@
  * .RS .RE .B .I .BR .RB .IR .RI .BI .IB .SM .SB .nf .fi .EX .EE .br .sp .in
  * .ad .na .UR .UE .MT .ME .SY .YS .OP) and the common escapes (\fB \fI \fR
  * \fP \- \e \\ \& \(xx \[xx] \c, the space escapes). It fills and wraps text
- * to the terminal's width (MANWIDTH overrides), bold in bold and italics
+ * to the terminal's width less a small right margin (MANWIDTH gives the
+ * exact width), folds lines too wide to fit, shows bold in bold and italics
  * underlined when writing to a terminal, and pages through $MANPAGER,
- * $PAGER or "less -R".
+ * $PAGER or "less -R". MAN_WARN_WIDTH=1 reports each folded line on
+ * stderr (tools/manlint.py uses it).
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -42,6 +44,9 @@ enum { F_R, F_B, F_I };
 static int width = 80;
 static int styled;                      /* ANSI bold/underline */
 static FILE *out;
+static const char *src_path;            /* the page being formatted */
+static int src_line;                    /* and its line, for MAN_WARN_WIDTH */
+static int warn_width;                  /* report lines that had to be folded */
 
 struct line {
     char *c;                            /* characters */
@@ -112,6 +117,10 @@ static int tag_mode;                    /* collecting a .TP tag */
 static int no_space_next;               /* the next word follows a tag's padding */
 static struct line tag;
 
+/* Put the line being built.  A line too wide for the page (a long example
+ * in .nf text, or one word longer than the line) is folded, breaking at a
+ * space where it can, with the rest indented a little more, so nothing is
+ * lost past the right edge of the terminal. */
 static void put_line_text(void)
 {
     if (!cur_has_text && cur.n == 0)
@@ -120,10 +129,47 @@ static void put_line_text(void)
     int n = cur.n;
     while (n > 0 && cur.c[n - 1] == ' ')
         n--;
-    for (int i = 0; i < cur_indent; i++)
-        putc(' ', out);
-    emit_span(cur.c, cur.f, n);
-    putc('\n', out);
+    int indent = cur_indent;
+    if (warn_width && indent + span_width(&cur, 0, n) > width)
+        fprintf(stderr, "%s:%d: %d columns, wider than %d\n", src_path, src_line,
+                indent + span_width(&cur, 0, n), width);
+    int from = 0;
+    do {
+        int avail = width - indent;
+        if (avail < 10)
+            avail = 10;
+        int end = from, cols = 0;
+        while (end < n) {
+            int cont = (cur.c[end] & 0xc0) == 0x80;
+            if (!cont && cols == avail)
+                break;
+            cols += !cont;
+            end++;
+        }
+        int brk = end, next = end;
+        if (end < n)
+            for (int k = end; k > from; k--) {
+                if (cur.c[k] != ' ')
+                    continue;
+                int b = k;
+                while (b > from && cur.c[b - 1] == ' ')
+                    b--;
+                if (b > from) {         /* not inside the leading spaces */
+                    brk = b;
+                    next = k + 1;
+                    break;
+                }
+            }
+        for (int i = 0; i < indent; i++)
+            putc(' ', out);
+        emit_span(cur.c + from, cur.f + from, brk - from);
+        putc('\n', out);
+        while (next < n && cur.c[next] == ' ')
+            next++;
+        from = next;
+        if (indent == cur_indent)
+            indent += 4;                /* continuation lines hang */
+    } while (from < n);
     cur.n = 0;
     cur_has_text = 0;
 }
@@ -725,6 +771,7 @@ static void format_text(const char *text)
         memcpy(line, p, n);
         line[n] = 0;
         p += n + (e ? 1 : 0);
+        src_line++;
         if ((line[0] == '.' || line[0] == '\'') ) {
             if (line[1] == '\\' && line[2] == '"') {
                 free(line);
@@ -918,6 +965,10 @@ static void terminal_width(void)
         width = ws.ws_col;
     else if (getenv("COLUMNS") && atoi(getenv("COLUMNS")) >= 20)
         width = atoi(getenv("COLUMNS"));
+    /* Leave a right margin, as man-db does (78 columns of 80): a line that
+     * reaches the last column leaves many terminals waiting to wrap, and
+     * the pager's erase-to-end-of-line then takes its last character. */
+    width -= (width + 39) / 40;
     if (width > 100)
         width = 100;                    /* long lines are hard to read */
 }
@@ -947,6 +998,8 @@ static int show(const char *path, FILE *f)
     }
     out = f;
     reset_state();
+    src_path = path;
+    src_line = 0;
     format_text(t);
     free(t);
     return 0;
@@ -1201,6 +1254,7 @@ int main(int argc, char **argv)
     }
     terminal_width();
     styled = isatty(1) && !getenv("MAN_PLAIN");
+    warn_width = getenv("MAN_WARN_WIDTH") != 0;
     if (local) {
         FILE *f = where ? 0 : open_pager();
         int rc = 0;

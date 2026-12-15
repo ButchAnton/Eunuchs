@@ -138,6 +138,7 @@ The single global `platform` is the kernel's description of the machine. It is f
 - `raw[256]`: the original string (for `cmdline_raw`, the boot log and `plat`).
 - `cmdline_buf[256]`: a copy in which whitespace is overwritten with NULs.
 - `words[MAX_ARGS]` (32) and `nwords`: pointers to each word. A word is `key` or `key=value`; values cannot contain spaces (no quoting).
+- `init_words[MAX_ARGS]` and `ninit_words`: the words after a lone `--`, which are not options but arguments for init (as in Linux). `cmdline_init_args(argv, max)` copies them out for `kinit`.
 - `options[]`: the table of every known option: key, argument syntax, optional `|`-separated allowed values (`choices`), help text. The file comment asks to keep it in sync with `docs/DEBUGGING.md`.
 
 | Option | Choices validated | Consumed by |
@@ -147,11 +148,13 @@ The single global `platform` is the kernel's description of the machine. It is f
 | `quiet` | | `printk_apply_cmdline` |
 | `break` | | `kmain` |
 | `panic=shutdown` | `shutdown` | `panic.c: panic_finish` |
-| `init=path` | | `kinit` |
+| `init=path` (and the words after `--`) | | `kinit` |
 | `ktest[=prefix]`, `utest[=mode]`, `tracedump=path` | | `kinit` |
 | `trace=groups` | | trace |
 | `profile[=hz]` | | `profile_boot_option` |
 | `nopoison` | | `pmm_init` |
+| `noswap` | | `mm/swap.c: swap_init` |
+| `noasid` | | `mm/vmm.c: asid_init` |
 | `smp=n` | | `smp_init` |
 | `lockdep=off\|warn\|panic` | `off\|warn\|panic` | lockdep |
 | `watchdog=seconds`, `hung=seconds` | | timer, scheduler |
@@ -204,7 +207,7 @@ Output goes through the SBI legacy console. eboot has its own `memset`, `memcpy`
 
 The images' `boot` and `boot.old` partitions are mounted on `/boot` and `/boot.old`, and each holds `kernel.elf`. The Makefile puts `build/kernel.boot` there, the kernel with its DWARF stripped (about 356 KiB; GDB keeps reading `build/kernel.elf`): in both slots for a new image, and for an existing `disk.img` with `eudisk kernel install`, which moves the kernel in `boot` to `boot.old` first.
 
-**Installing a kernel on Eunuchs**: `kinstall [-r] NEW` copies `/boot/kernel.elf` to `/boot.old/kernel.elf`, then installs `NEW` as `/boot/kernel.elf`, each written beside its destination as `.new`, `fsync`ed and renamed (a crash leaves the old kernel or the new one); it does nothing if `NEW` is already the one in `/boot`, and `-r` reboots afterwards. `kinstall` alone shows the two slots; `kinstall --rollback` swaps them (or, if `/boot` is empty, moves the `/boot.old` kernel into it). On a bare image the slots are `/boot/kernel.elf` and `/boot/kernel.old.elf`. On the Mac, `eudisk kernel install` and `eudisk kernel rollback` do the same to an image. The `reboot` command (and `shutdown -r`) asks init to terminate every process first (see [10](10-user-space.md#init)); then `reboot(2)` (system call 142, root only) syncs every filesystem, waiting for the next log commit so that every completed write is on disk, then does a cold restart through SBI SRST, so QEMU runs OpenSBI, eboot and the new kernel; `poweroff` stops the machine. If the SBI has no SRST, `sbi_reboot` logs `the SBI cannot reset the machine (no SRST); powering off` and powers off; `sbi_shutdown` falls back to the legacy SBI shutdown (extension 0x08). The kernel's banner names its compiler (`built DATE TIME by gcc 16.2.0`, or `by tcc` for a self-built one), which shows which kernel came up.
+**Installing a kernel on Eunuchs**: `kinstall [-r] NEW` (root only) copies `/boot/kernel.elf` to `/boot.old/kernel.elf`, then installs `NEW` as `/boot/kernel.elf`, each written beside its destination as `.new`, `fsync`ed and renamed (a crash leaves the old kernel or the new one); it does nothing if `NEW` is already the one in `/boot`, and `-r` then reboots through init (`kill(1, SIGUSR1)`, as `reboot` does, so every process is told to exit first). `kinstall` alone shows the two slots, and any `.new` copy left by a crash; `kinstall --rollback` swaps them (or, if `/boot` is empty, moves the `/boot.old` kernel into it), after checking that the `/boot.old` file is a Eunuchs kernel. The swap is crash-safe: both copies are written as `.new` and synced before either rename, and `/boot`'s is renamed first, so a crash leaves the slots unchanged, or the previous kernel in both slots with the current one in `/boot.old/kernel.elf.new` (which `kinstall` lists), never losing either. On a bare image the slots are `/boot/kernel.elf` and `/boot/kernel.old.elf`. On the Mac, `eudisk kernel install` and `eudisk kernel rollback` do the same to an image. The `reboot` command (and `shutdown -r`) asks init to terminate every process first (see [10](10-user-space.md#init)); then `reboot(2)` (system call 142, root only) syncs every filesystem, waiting for the next log commit so that every completed write is on disk, then does a cold restart through SBI SRST, so QEMU runs OpenSBI, eboot and the new kernel; `poweroff` stops the machine. If the SBI has no SRST, `sbi_reboot` logs `the SBI cannot reset the machine (no SRST); powering off` and powers off; `sbi_shutdown` falls back to the legacy SBI shutdown (extension 0x08). The kernel's banner names its compiler (`built DATE TIME by gcc 16.2.0`, or `by tcc` for a self-built one), which shows which kernel came up.
 
 ### 1. Boot hart entry (`boot.S: _start`)
 
@@ -259,7 +262,7 @@ The order matters; each step relies on the ones before it.
 2. `p9_init()`, `vfs_init()`, then `reclaim_init()` (swap on the volume named `swap`, which `vfs_init`'s partition scan found, the free-memory marks, and the kswapd thread), then `net_init()`.
 3. If `ktest[=prefix]`: `ktest_run(prefix)`. If `utest[=arg]`: spawn `/bin/init -1 /bin/utests [arg]` and wait for it with `proc_wait_kernel`.
 4. If either ran: optionally `trace_dump_file(tracedump)` through semihosting, then `platform_exit(failed ? 1 : 0)`.
-5. Otherwise spawn `init=` (default `/bin/init`) after logging `boot complete; starting ... (Ctrl-] enters the debug monitor)`, or panic `cannot start %s`.
+5. Otherwise spawn `init=` (default `/bin/init`), with the command line's words after `--` as `argv[1..]` (at most 30), after logging `boot complete; starting ... (Ctrl-] enters the debug monitor)`, or panic `cannot start %s`.
 
 ### 4. Device-tree parsing (`fdt.c`)
 
@@ -289,7 +292,7 @@ The order matters; each step relies on the ones before it.
 
 ### 5. Command line (`cmdline.c`)
 
-- `cmdline_init(bootargs)` copies into `raw` and `cmdline_buf`, then splits `cmdline_buf` on whitespace (`kisspace`) into at most 32 words. Words past 32 are dropped without a warning.
+- `cmdline_init(bootargs)` copies into `raw` and `cmdline_buf`, then splits `cmdline_buf` on whitespace (`kisspace`) into at most 32 words, and up to 32 more after a lone `--` (`init_words`: `cmdline_get` and `cmdline_check` never see them). Words past 32 are dropped without a warning.
 - `cmdline_get(key)` returns, for the **first** word that equals `key` or starts with `key=`: `""` for a bare flag, the text after `=` otherwise, or `NULL` if no word matches. Prefixes do not match: `cmdline_has("pan")` is false for `panic=shutdown` (tested in `test_debug.c: cmdline`).
 - `cmdline_check()` looks every word's key (truncated to 31 characters) up in `options[]`. Unknown keys produce `unknown boot option '%s' ignored (boot with 'help' for the list)`. For options with `choices`, a value not in the list produces `boot option %s: '%s' is not one of %s`. Values of options without `choices` (numbers, paths) are not checked here. With `help`, the whole table is printed at `LOG_INFO`.
 
@@ -457,7 +460,7 @@ Kernel CPU numbers are therefore dense (0 .. n−1), and cpu0 is always the boot
 
 ### Boot options
 
-See the table under "Command line". The ones handled in this subsystem are `help`, `log=`, `quiet`, `break`, `panic=shutdown`, `init=`, `ktest`, `utest`, `tracedump=` and `smp=`. Pass them with `make run APPEND="..."`; QEMU puts them in `/chosen/bootargs`.
+See the table under "Command line". The ones handled in this subsystem are `help`, `log=`, `quiet`, `break`, `panic=shutdown`, `init=` (with `--` and init's arguments), `ktest`, `utest`, `tracedump=` and `smp=`. Pass them with `make run APPEND="..."`; QEMU puts them in `/chosen/bootargs`.
 
 ### Files
 

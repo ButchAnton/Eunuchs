@@ -23,6 +23,38 @@ If
 is empty, the program gets one argument, the last component of
 .IR path .
 .PP
+.I path
+may instead be an interpreter script, whose first line is
+.PP
+.RS
+.BI #! interpreter " \fR[\fPargument\fR]\fP"
+.RE
+.PP
+Then the kernel runs
+.I interpreter
+(an ELF executable, named by its full path) with the arguments
+.IR interpreter ,
+.I argument
+if there is one,
+.IR path ,
+and
+.I argv[1]
+onwards: a script starting with
+.B #!/bin/awk \-f
+run as
+.B script x
+is
+.BR "/bin/awk \-f script x" .
+As on Linux, the argument is the rest of the line, spaces and all, less the
+blanks around it, and the line (after the
+.BR #! )
+must fit in 127 bytes.
+The script needs execute permission; its set-user-ID and set-group-ID bits
+are ignored (the interpreter's count), and the process is named after the
+script.
+An interpreter that is itself a script is not run
+.RB ( ENOEXEC ).
+.PP
 The process keeps its process ID, parent, process group, session,
 controlling terminal, working directory,
 .BR umask (2),
@@ -92,7 +124,8 @@ take more than 128\~KiB.
 .B EACCES
 .I path
 is not a regular file, or the caller has no execute permission for it, or
-no search permission for one of its directories.
+no search permission for one of its directories (the same for a script's
+interpreter).
 Even root needs one of the file's execute bits.
 .TP
 .B EFAULT
@@ -113,12 +146,21 @@ bytes.
 .TP
 .B ENOENT
 .I path
-does not exist.
+does not exist, or neither does the interpreter a script names.
 .TP
 .B ENOEXEC
-The file is not an executable for Eunuchs: not a 64-bit RISC-V ELF
-executable, or one that cannot be loaded.
-The reason is written to the kernel log.
+The file is not an executable for Eunuchs: neither a 64-bit RISC-V ELF
+executable nor a script starting with
+.BR #! ,
+or an executable that cannot be loaded (the reason is written to the
+kernel log); or a script's
+.B #!
+line names no interpreter, is too long, or names an interpreter that is a
+script itself.
+(The shell runs a file that fails with
+.B ENOEXEC
+as a shell script; see
+.BR sh (1).)
 .TP
 .B ENOMEM
 There was not enough memory for the new image.
@@ -163,11 +205,6 @@ searches
 .BR exec (3),
 .BR sh (1)
 .SH BUGS
-The kernel does not run scripts: a file starting with
-.B #!
-fails with
-.BR ENOEXEC .
-.PP
 .I path
 is limited to 127 bytes, not
 .BR PATH_MAX .

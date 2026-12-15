@@ -162,7 +162,9 @@ static const char *field_end(const char *s, const char *end)
 static void key_span(const struct key *k, const char *line, size_t len, const char **a, const char **b)
 {
     const char *end = line + len;
-    if (!k->f1) {                       /* no -k: the whole line */
+    if (!k->f1) {                       /* no -k: the whole line (-b: from its first non-blank) */
+        while (k->blanks && line < end && isblank(*line))
+            line++;
         *a = line, *b = end;
         return;
     }
@@ -231,16 +233,23 @@ static int sort_keys_cmp(const struct sline *x, const struct sline *y)
     return 0;
 }
 
-static int sort_cmp(const void *pa, const void *pb)
+/* the keys, then (but not with -u) the whole line bytewise, reversed with -r */
+static int sort_lines_cmp(const struct sline *x, const struct sline *y)
 {
-    const struct sline *x = pa, *y = pb;
     int r = sort_keys_cmp(x, y);
     if (r || s_unique)
         return r;
-    /* last resort: the whole line, bytewise (reversed with -r), then input order */
     r = cmp_span(x->s, x->s + x->len, y->s, y->s + y->len, 0, 0);
+    return s_reverse ? -r : r;
+}
+
+/* for qsort: equal lines stay in input order, so -u keeps the first of each run */
+static int sort_cmp(const void *pa, const void *pb)
+{
+    const struct sline *x = pa, *y = pb;
+    int r = sort_lines_cmp(x, y);
     if (r)
-        return s_reverse ? -r : r;
+        return r;
     return x->idx < y->idx ? -1 : x->idx > y->idx;
 }
 
@@ -325,7 +334,7 @@ static int sort_main(int argc, char **argv)
         v[i] = (struct sline){ l.v[i], l.len[i], i };
     if (check) {
         for (size_t i = 1; i < l.n; i++) {
-            int r = sort_cmp(&v[i - 1], &v[i]);
+            int r = sort_lines_cmp(&v[i - 1], &v[i]);
             if (r > 0 || (s_unique && r == 0)) {
                 eprintf("sort: disorder at line %lu: %s\n", (unsigned long)i + 1, v[i].s);
                 return 1;
@@ -402,7 +411,8 @@ static int uniq_main(int argc, char **argv)
             n++;
             continue;
         }
-        if (prev && ((!dups && !singles) || (dups && n > 1) || (singles && n == 1))) {
+        /* -d: repeated lines only; -u: unrepeated only; both: none */
+        if (prev && ((!dups && !singles) || (dups && !singles && n > 1) || (singles && !dups && n == 1))) {
             if (count)
                 fprintf(out, "%7ld %s\n", n, prev);
             else
@@ -583,8 +593,9 @@ static int class_has(const char *name, size_t len, int c)
     exit(2);
 }
 
-/* Expand a tr set into OUT (at most 256... repeats allowed); returns the length. */
-static int expand_set(const char *s, unsigned char *out, int max)
+/* Expand a tr set into OUT; returns the length. A [c*] or [c*0] repeat
+ * stands for FILL copies of c (tr_main works out how many SET2 needs). */
+static int expand_set(const char *s, unsigned char *out, int max, long fill)
 {
     int n = 0;
     while (*s && n < max) {
@@ -598,16 +609,17 @@ static int expand_set(const char *s, unsigned char *out, int max)
                 continue;
             }
         }
-        if (s[0] == '[' && s[1] && s[2] == '*') {
-            /* [c*n] or [c*]: repeat c (n times; 0 or none: to fill SET2) */
+        if (s[0] == '[' && s[1]) {
+            /* [c*n] or [c*]: repeat c (n times, octal with a leading 0;
+             * 0 or none: to fill SET2); c may be an escape like \n */
             const char *p = s + 1;
             int c = unescape(&p);
             if (*p == '*') {
                 char *e;
-                long r = strtol(p + 1, &e, 10);
+                long r = strtol(p + 1, &e, p[1] == '0' ? 8 : 10);
                 if (*e == ']') {
                     if (r <= 0)
-                        r = max - n;        /* fill: trimmed by the caller */
+                        r = fill;
                     for (long i = 0; i < r && n < max; i++)
                         out[n++] = c;
                     s = e + 1;
@@ -648,8 +660,16 @@ static int tr_main(int argc, char **argv)
     if (nsets < 1 || nsets > 2 || (del && !squeeze && nsets != 1) || (!del && !squeeze && nsets != 2))
         die_usage("[-cds] SET1 [SET2]");
     static unsigned char s1[4096], s2[4096];
-    int n1 = expand_set(argv[optind], s1, sizeof(s1));
-    int n2 = nsets > 1 ? expand_set(argv[optind + 1], s2, sizeof(s2)) : 0;
+    int n1 = expand_set(argv[optind], s1, sizeof(s1), 0);
+    int n2 = 0;
+    if (nsets > 1) {
+        /* a [c*] in SET2 fills it out to SET1's length, wherever it is */
+        n2 = expand_set(argv[optind + 1], s2, sizeof(s2), 0);
+        if (n2 < n1 && expand_set(argv[optind + 1], s2, sizeof(s2), 1) > n2)
+            n2 = expand_set(argv[optind + 1], s2, sizeof(s2), n1 - n2);
+        else
+            n2 = expand_set(argv[optind + 1], s2, sizeof(s2), 0);
+    }
     unsigned char in1[256] = { 0 };
     for (int i = 0; i < n1; i++)
         in1[s1[i]] = 1;
@@ -1324,7 +1344,7 @@ static int xxd_reverse(FILE *in, FILE *out, int plain)
 
 static int xxd_main(int argc, char **argv)
 {
-    int c, cols = 16, group = 2, plain = 0, rev = 0, upper = 0, include = 0;
+    int c, cols = 16, group = 2, plain = 0, rev = 0, upper = 0, include = 0, bits = 0;
     long len = -1, seek = 0;
     int cols_set = 0, group_set = 0;
     while ((c = getopt(argc, argv, "c:g:l:s:pruib")) != -1) {
@@ -1337,23 +1357,37 @@ static int xxd_main(int argc, char **argv)
         case 'r': rev = 1; break;
         case 'u': upper = 1; break;
         case 'i': include = 1; break;
-        default: die_usage("[-p] [-i] [-r] [-u] [-c COLS] [-g BYTES] [-l LEN] [-s SEEK] [IN [OUT]]");
+        case 'b': bits = 1; break;
+        default: die_usage("[-b | -p | -i | -r] [-u] [-c COLS] [-g BYTES] [-l LEN] [-s SEEK] [IN [OUT]]");
         }
     }
     FILE *in = stdin, *out = stdout;
     const char *iname = optind < argc ? argv[optind] : 0;
     if (iname && strcmp(iname, "-") && !(in = fopen(iname, "r")))
         return fail(iname);
-    if (optind + 1 < argc && !(out = fopen(argv[optind + 1], rev ? "w" : "w")))
-        return fail(argv[optind + 1]);
+    if (optind + 1 < argc) {
+        /* -r patches the output file in place (no truncation), as xxd does */
+        int fd = open(argv[optind + 1], O_WRONLY | O_CREAT | (rev ? 0 : O_TRUNC), 0666);
+        if (fd < 0 || !(out = fdopen(fd, "w")))
+            return fail(argv[optind + 1]);
+    }
     if (rev)
         return xxd_reverse(in, out, plain);
     if (plain && !cols_set)
         cols = 30;
     if (include && !cols_set)
         cols = 12;
+    if (plain || include)
+        bits = 0;
+    if (bits) {
+        /* binary digits: 6 bytes a line, each its own group */
+        if (!cols_set)
+            cols = 6;
+        if (!group_set)
+            group = 1;
+    }
     if (cols < 1 || cols > 256)
-        die_usage("[-p] [-i] [-r] [-u] [-c COLS] [-g BYTES] [-l LEN] [-s SEEK] [IN [OUT]]");
+        die_usage("[-b | -p | -i | -r] [-u] [-c COLS] [-g BYTES] [-l LEN] [-s SEEK] [IN [OUT]]");
     if (!group_set && group > cols)
         group = cols;
     if (seek > 0)
@@ -1391,13 +1425,18 @@ static int xxd_main(int argc, char **argv)
             fputc('\n', out);
         } else {
             fprintf(out, "%08lx:", addr);
+            if (!group)
+                fputc(' ', out);
             for (int i = 0; i < cols; i++) {
                 if (group && i % group == 0)
                     fputc(' ', out);
-                if (i < n)
+                if (i < n && bits)
+                    for (int b = 7; b >= 0; b--)
+                        fputc('0' + (buf[i] >> b & 1), out);
+                else if (i < n)
                     fprintf(out, hx, buf[i]);
                 else
-                    fputs("  ", out);
+                    fputs(bits ? "        " : "  ", out);
             }
             fputs("  ", out);
             for (int i = 0; i < n; i++)

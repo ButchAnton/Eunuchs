@@ -41,7 +41,9 @@ and
 .B getpwuid
 the first whose user id is
 .IR uid ;
-each reads the file from the start and closes it.
+each reads the file from the start through a stream of its own, so a
+.B getpwent
+loop in progress is not disturbed.
 .PP
 .B getpwent
 returns the next entry of the file, opening it on the first call;
@@ -49,13 +51,21 @@ returns the next entry of the file, opening it on the first call;
 goes back to the first entry, and
 .B endpwent
 closes the file.
-Lines with fewer than seven fields are skipped.
+Lines with fewer than seven fields are skipped; lines may be of any
+length.
 .SH RETURN VALUE
 A pointer to the entry, or NULL if there is no such entry, the end of
 the file was reached, or the file cannot be opened.
 .PP
-The structure and its strings are static, and overwritten by the next
-call to any of these functions; copy what you need to keep.
+The structure and its strings are static: the entry from
+.B getpwent
+is overwritten by the next
+.BR getpwent ,
+and the one from
+.B getpwnam
+or
+.B getpwuid
+by the next call to either of them; copy what you need to keep.
 .SH FILES
 .TP
 .I /etc/passwd
@@ -64,12 +74,3 @@ the user database.
 .BR getgrnam (3),
 .BR passwd (5),
 .BR getuid (2)
-.SH BUGS
-Lines are read into a 512-byte buffer; a longer line is split and
-misread.
-.B getpwnam
-and
-.B getpwuid
-close the file, ending a
-.B getpwent
-loop in progress.

@@ -8,6 +8,13 @@
  * marked sleeping *before* the checks is what makes this race-free: a
  * wakeup between a check and the sleep just makes the sleep return at once.
  *
+ * A signal mask, if given, is in force for the whole call, as in sigsuspend:
+ * if a signal it lets through interrupts us, the handler runs with the
+ * caller's mask restored afterwards (signal_deliver), so a program can
+ * unblock a signal only while it waits. A signal with a handler gives
+ * EINTR (even SA_RESTART); one without (a stop and continue) restarts the
+ * call, which keeps its original deadline.
+ *
  * Debugging: a thread blocked here shows "poll" in ps; strace decodes ppoll.
  */
 #define LOG_SUBSYS SUBSYS_VFS
@@ -58,6 +65,9 @@ long do_ppoll(const u64 *a)
 {
     uintptr_t ufds = a[0];
     u64 nfds = a[1];
+    struct proc *p = current_proc();
+    bool restarted = p->nanosleep_restarting;  /* (see syscall_restart_check) */
+    p->nanosleep_restarting = false;
     if (nfds > POLL_MAX_FDS)
         return -EINVAL;
     struct pollfd fds[POLL_MAX_FDS];
@@ -69,13 +79,24 @@ long do_ppoll(const u64 *a)
         struct { long sec, nsec; } ts;
         if (copy_from_user(&ts, a[2], sizeof(ts)))
             return -EFAULT;
+        if (ts.sec < 0 || ts.nsec < 0 || ts.nsec >= 1000000000)
+            return -EINVAL;
         forever = false;
-        deadline = rdtime() + ms_to_rdtime((u64)ts.sec * 1000 + (u64)ts.nsec / 1000000);
+        deadline = restarted ? p->nanosleep_deadline
+                 : rdtime() + ms_to_rdtime((u64)ts.sec * 1000 + (u64)ts.nsec / 1000000);
     }
+    u32 mask = 0;
+    if (a[3] && copy_from_user(&mask, a[3], sizeof(mask)))
+        return -EFAULT;
 
     struct poll_table *pt = kzalloc(sizeof(*pt));
     if (!pt)
         return -ENOMEM;
+    if (a[3]) {
+        p->saved_blocked = p->sig_blocked;
+        p->restore_blocked = true;
+        p->sig_blocked = mask & ~(SIGBIT(SIGKILL) | SIGBIT(SIGSTOP));
+    }
     long ready = 0;
     for (;;) {
         set_current_sleeping("poll");
@@ -93,7 +114,8 @@ long do_ppoll(const u64 *a)
         if (ready || (!forever && rdtime() >= deadline))
             break;
         if (thread_signal_pending(current)) {
-            ready = -EINTR;
+            ready = -ERESTARTSYS;       /* EINTR if a handler runs, else again */
+            p->nanosleep_deadline = deadline;
             break;
         }
         schedule_until(forever ? 0 : deadline);
@@ -102,6 +124,10 @@ long do_ppoll(const u64 *a)
     set_current_running();
     poll_clear(pt);
     kfree(pt);
+    if (a[3] && ready != -ERESTARTSYS) {
+        p->sig_blocked = p->saved_blocked;  /* not interrupted: the old mask now */
+        p->restore_blocked = false;
+    }
     if (ready >= 0 && nfds && copy_to_user(ufds, fds, nfds * sizeof(struct pollfd)))
         return -EFAULT;
     return ready;

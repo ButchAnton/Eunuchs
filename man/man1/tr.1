@@ -71,15 +71,29 @@ The character
 .I c
 repeated
 .I n
-times.
+times
+.RI ( n
+is octal when it starts with 0).
+.I c
+may be an escape, as in
+.BR [\en*] .
 .TP
 .BI [ c *]
 The character
 .I c
 repeated as often as needed (in
 .IR set2 :
-to the length of
-.IR set1 ).
+to make it as long as
+.IR set1 ,
+wherever the repeat is, so
+.B "tr abcd \(aq[x*]d\(aq"
+maps
+.B abc
+to
+.B x
+and
+.B d
+to itself).
 .TP
 .BI \e c
 The escapes
@@ -132,11 +146,3 @@ tr \-cs \(aq[:alnum:]\(aq \(aq\en\(aq < text
 There are no equivalence classes
 .RB ( [=c=] ),
 and characters are bytes: there is no multi-byte support.
-In
-.BI [ c * n ]
-and
-.BI [ c *] ,
-.I c
-must be a plain character, not an escape:
-.B [\en*]
-is taken as four literal characters.

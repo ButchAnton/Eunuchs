@@ -257,9 +257,44 @@ log(0) is \-\fBHUGE_VAL\fP, and a result too large is
 .BR \(+-HUGE_VAL .
 A NaN argument gives a NaN.
 .SH ERRORS
-None:
-.I errno
-is never set, and there are no floating-point exception flags to test.
+.B math_errhandling
+is
+.BR MATH_ERRNO :
+errors are reported in
+.IR errno ,
+as C99 describes,
+which is set only on an error (set it to 0 first):
+.TP
+.B EDOM
+A domain error: the square root or logarithm of a negative number,
+.B asin
+or
+.B acos
+outside [\-1, 1],
+.B fmod
+or
+.B remainder
+by 0 or of an infinity,
+.BR sin ,
+.B cos
+or
+.B tan
+of an infinity, or a negative number to a non-integer power.
+The result is a NaN.
+.TP
+.B ERANGE
+A pole error (the logarithm of 0,
+.B pow
+of 0 to a negative power), which returns \(+-\fBHUGE_VAL\fP; or a result
+that overflows to \(+-\fBHUGE_VAL\fP or underflows to 0 from finite
+arguments, as
+.B exp(1000)
+and
+.B pow(10, \-400)
+do.
+.PP
+A NaN argument gives a NaN without an error.
+There are no floating-point exception flags to test.
 .SH EXAMPLES
 .EX
 double r = hypot(3, 4);                 /* 5 */

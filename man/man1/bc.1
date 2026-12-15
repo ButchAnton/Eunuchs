@@ -45,6 +45,20 @@ in force when they are evaluated, so after
 .BR ibase=16 ,
 .B FF
 is 255.
+As in GNU
+.BR bc ,
+a digit not below
+.B ibase
+counts as
+.BR ibase \-1
+in a constant of more than one character, before or after the point
+.RB ( 1A
+is 19 in base 10), but a constant of a single digit keeps its value
+whatever the base
+.RB ( A
+is always 10, so
+.B ibase=A
+sets base ten).
 A long constant may be continued on the next line with a backslash at
 the end of the line.
 A lone
@@ -160,6 +174,9 @@ non-zero digit to the last digit kept, so
 is 4 and
 .B length(.00123)
 is 3.
+Zero has its scale as its length, but at least 1:
+.B length(0)
+is 1.
 .TP
 .BI scale( expr )
 The scale of the value.
@@ -221,7 +238,9 @@ the next.
 .I expression
 Evaluate the expression, print its value and a newline, and set
 .BR last .
-An assignment is not printed.
+An assignment is not printed, unless it is in parentheses:
+.B (x = 5)
+prints 5.
 .TP
 .BI \(dq text \(dq
 Write the text as it is, with no newline added.
@@ -251,6 +270,17 @@ A block.
 Run the statement if the value is not 0, otherwise the
 .B else
 statement, if any.
+Newlines may come before the
+.BR else ,
+as in GNU
+.BR bc ,
+inside braces, in a function and in input that is not a terminal; at the
+top level of a terminal, the
+.B if
+runs at the end of its line, so the
+.B else
+must be on that line
+.RB ( "} else {" ).
 .TP
 .BI while " " ( expr ) " statement"
 Run the statement as long as the value is not 0.
@@ -336,7 +366,9 @@ the cosine;
 the arc tangent, in radians;
 .TP
 .BI l( x )
-the natural logarithm;
+the natural logarithm (for
+.I x
+not above 0, a complaint on standard error and 0);
 .TP
 .BI e( x )
 the exponential function;
@@ -410,26 +442,9 @@ sets the output base to sixteen.
 .BR expr (1),
 .BR awk (1)
 .SH BUGS
-A parenthesized assignment such as
-.B (x = 5)
-is not printed.
-.B else
-must be on the same line as the end of the statement before it, as in
-.BR "} else {" .
-.PP
 .B read()
 reads one plain number, not an expression, and reads from standard input
 even when that is where the program comes from.
-.PP
-A digit not below
-.B ibase
-keeps its value in a constant of several digits
-.RB ( 1A
-is 20 in base 10, where GNU
-.B bc
-makes it 19), except after the point in base 10, where it counts as 9.
-.B length(0)
-is 0.
 .PP
 Lines are broken at 70 characters in strings too, and the width cannot be
 changed (there is no
@@ -445,5 +460,6 @@ and
 .B \-w
 do not restrict the language to POSIX or warn about extensions.
 .B l()
-of a number not above 0 writes its complaint on standard output and
-returns 0.
+of a number not above 0 returns 0 where GNU
+.B bc
+returns a large negative number.

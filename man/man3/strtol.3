@@ -93,6 +93,13 @@ is
 .BR ULONG_MAX .
 .SH ERRORS
 .TP
+.B EINVAL
+.I base
+is not 0 or 2 to 36; the result is 0 and
+.I *end
+is
+.IR s .
+.TP
 .B ERANGE
 The value does not fit.
 .PP
@@ -113,9 +120,3 @@ if (end == arg || *end || errno)
 .BR atoi (3),
 .BR strtod (3),
 .BR scanf (3)
-.SH BUGS
-A
-.I base
-outside 0 and 2 to 36 is not rejected with
-.BR EINVAL :
-1 finds no digits, and anything above 36 acts like 36.

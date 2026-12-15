@@ -45,17 +45,46 @@ pid_t fork(void) { return ret(SC0(SYS_fork)); }
 int execve(const char *p, char *const argv[], char *const envp[]) { return ret(SC3(SYS_execve, p, argv, envp)); }
 int execv(const char *p, char *const argv[]) { return execve(p, argv, environ); }
 
+/* A file the kernel won't run (no ELF header, no #! line) is taken to be a
+   shell script, as execvp has always done: sh FILE ARGS. */
+static int exec_script(const char *file, char *const argv[])
+{
+    int n = 0;
+    while (argv[n])
+        n++;
+    char **v = malloc((n + 3) * sizeof(char *));
+    if (!v)
+        return -1;
+    v[0] = (char *)"/bin/sh";
+    v[1] = (char *)file;
+    for (int i = 1; i <= n; i++)
+        v[i + 1] = argv[i];             /* (argv[n] is the terminating null) */
+    if (!n)
+        v[2] = 0;
+    execve("/bin/sh", v, environ);
+    int e = errno;
+    free(v);
+    errno = e;
+    return -1;
+}
+
+static int execv_or_script(const char *file, char *const argv[])
+{
+    execv(file, argv);
+    return errno == ENOEXEC ? exec_script(file, argv) : -1;
+}
+
 int execvp(const char *file, char *const argv[])
 {
     if (strchr(file, '/'))
-        return execv(file, argv);
+        return execv_or_script(file, argv);
     const char *path = getenv("PATH");
     char buf[256];
     for (const char *p = path ? path : "/bin"; *p;) {
         const char *colon = strchr(p, ':');
         size_t n = colon ? (size_t)(colon - p) : strlen(p);
         snprintf(buf, sizeof(buf), "%.*s/%s", (int)n, p, file);
-        execv(buf, argv);
+        execv_or_script(buf, argv);
         if (errno != ENOENT)
             return -1;
         p += n + (colon ? 1 : 0);
@@ -225,6 +254,10 @@ static int own_environ(void)
 
 int unsetenv(const char *name)
 {
+    if (!name || !*name || strchr(name, '=')) {
+        errno = EINVAL;
+        return -1;
+    }
     own_environ();
     size_t n = strlen(name);
     for (char **e = environ; *e; e++) {
@@ -239,23 +272,61 @@ int unsetenv(const char *name)
     return 0;
 }
 
-int setenv(const char *name, const char *value, int overwrite)
+/* Put ENTRY ("NAME=value", NAME being its first NLEN bytes) in the
+   environment, in place of any NAME there was. */
+static int env_put(char *entry, size_t nlen)
 {
-    if (getenv(name) && !overwrite)
-        return 0;
-    unsetenv(name);
+    own_environ();
     int n = 0;
-    while (environ[n])
-        n++;
+    for (; environ[n]; n++) {
+        if (!strncmp(environ[n], entry, nlen) && environ[n][nlen] == '=') {
+            environ[n] = entry;
+            return 0;
+        }
+    }
     if (n >= 63) {
         errno = ENOMEM;
         return -1;
     }
-    char *s = malloc(strlen(name) + strlen(value) + 2);
-    snprintf(s, strlen(name) + strlen(value) + 2, "%s=%s", name, value);
-    environ[n] = s;
+    environ[n] = entry;
     environ[n + 1] = 0;
     return 0;
+}
+
+int setenv(const char *name, const char *value, int overwrite)
+{
+    if (!name || !*name || strchr(name, '=')) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (getenv(name) && !overwrite)
+        return 0;
+    size_t size = strlen(name) + strlen(value) + 2;
+    char *s = malloc(size);
+    if (!s)
+        return -1;                      /* (errno is ENOMEM) */
+    snprintf(s, size, "%s=%s", name, value);
+    if (env_put(s, strlen(name)) < 0) {
+        free(s);
+        return -1;
+    }
+    return 0;
+}
+
+/* The string itself becomes part of the environment: changing it later
+   changes the variable. Without an '=', NAME is removed (as glibc does). */
+int putenv(char *s)
+{
+    char *eq = strchr(s, '=');
+    if (!eq) {
+        unsetenv(s);
+        return 0;
+    }
+    if (eq == s) {
+        errno = EINVAL;
+        return -1;
+    }
+    return env_put(s, (size_t)(eq - s));
 }
 pid_t getpid(void) { return SC0(SYS_getpid); }
 pid_t getppid(void) { return SC0(SYS_getppid); }
@@ -463,6 +534,8 @@ char *strerror(int err)
         ERRNOS(X)
 #undef X
     }
+    if (err == 0)
+        return (char *)"Success";
     return (char *)"Unknown error";
 }
 
@@ -528,8 +601,10 @@ static void free_insert(struct block *b)
 
 void *malloc(size_t n)
 {
-    if (n > ((size_t)1 << 40))
+    if (n > ((size_t)1 << 40)) {
+        errno = ENOMEM;
         return 0;
+    }
     n = (n + 15) & ~15UL;
     struct block **pp = &free_list;
     for (struct block *b = free_list; b; pp = &b->next, b = b->next) {
@@ -555,8 +630,10 @@ void *malloc(size_t n)
     size_t need = n + sizeof(struct block);
     size_t chunk = need < 4096 ? 4096 : need;
     struct block *b = sbrk((long)chunk);
-    if (b == (void *)-1)
+    if (b == (void *)-1) {
+        errno = ENOMEM;
         return 0;
+    }
     heap_total += chunk;
     b->magic = MAGIC_USED;
     b->size = n;
@@ -587,8 +664,10 @@ void free(void *p)
 
 void *calloc(size_t n, size_t size)
 {
-    if (size && n > ((size_t)-1) / size)
+    if (size && n > ((size_t)-1) / size) {
+        errno = ENOMEM;
         return 0;
+    }
     void *p = malloc(n * size);
     if (p)
         memset(p, 0, n * size);
@@ -602,6 +681,10 @@ void *realloc(void *p, size_t n)
     struct block *b = (struct block *)p - 1;
     if (b->magic != MAGIC_USED)
         malloc_die("realloc of a bad pointer", p);
+    if (!n) {                           /* as glibc does: free it */
+        free(p);
+        return 0;
+    }
     if (b->size >= n)
         return p;
     void *q = malloc(n);

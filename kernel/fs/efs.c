@@ -133,9 +133,17 @@ static int efs_read_inode(struct inode *ip)
     return 0;
 }
 
+/*
+ * ip->u.efs is the inode as on disk: a change of mode, owner or link count
+ * (chmod, chown, link, unlink, rename's replaced target) is a status change,
+ * so it sets ctime. Writes and truncation set it with mtime.
+ */
 static int efs_write_inode(struct inode *ip)
 {
     struct efs_dinode *d;
+    if (ip->type != I_FREE && (ip->mode != ip->u.efs.mode || ip->uid != ip->u.efs.uid ||
+                               ip->gid != ip->u.efs.gid || ip->nlink != ip->u.efs.nlink))
+        ip->ctime = rtc_time_ns();
     struct buf *b = inode_block(ip, &d);
     ip->u.efs.type = ip->type == I_DIR ? EFS_T_DIR : ip->type == I_FILE ? EFS_T_FILE
                    : ip->type == I_LNK ? EFS_T_SYMLINK : EFS_T_FREE;
@@ -286,7 +294,7 @@ static int efs_truncate(struct inode *ip, u64 size)
             addrs[EFS_NDIRECT + 1] = 0;
     }
     ip->size = size;
-    ip->mtime = rtc_time_ns();
+    ip->mtime = ip->ctime = rtc_time_ns();
     return efs_write_inode(ip);
 }
 
@@ -358,7 +366,7 @@ static long efs_write(struct inode *ip, const void *src, u64 off, size_t n, bool
     }
     if (off + done > ip->size)
         ip->size = off + done;
-    ip->mtime = rtc_time_ns();
+    ip->mtime = ip->ctime = rtc_time_ns();
     efs_write_inode(ip);
     if (!done && n)
         return user ? -EFAULT : -ENOSPC;

@@ -195,14 +195,65 @@ static const char *basename(const char *path)
 
 /* ---- exec ---- */
 
+#define SCRIPT_LINE 128                 /* "#!interpreter [argument]" fits in it */
+
+static bool is_script(const struct exec_image *img)
+{
+    return img->size >= 2 && ((const char *)img->data)[0] == '#' && ((const char *)img->data)[1] == '!';
+}
+
+/*
+ * An interpreter script's first line, "#!interp [argument]", into `line`:
+ * *interp and *arg point into it (*arg NULL without an argument). As in
+ * Linux, the argument is the rest of the line, spaces and all, less the
+ * blanks around it. ENOEXEC: no interpreter, or a line too long.
+ */
+static int script_line(const struct exec_image *img, char *line, char **interp, char **arg)
+{
+    size_t n = MIN(img->size - 2, (size_t)SCRIPT_LINE - 1), len = 0;
+    const char *src = (const char *)img->data + 2;
+    while (len < n && src[len] != '\n')
+        len++;
+    if (len == n && img->size - 2 > n && src[n] != '\n')
+        return -ENOEXEC;                /* the line goes on: we'd cut it */
+    memcpy(line, src, len);
+    line[len] = 0;
+    while (len && (line[len - 1] == ' ' || line[len - 1] == '\t' || line[len - 1] == '\r'))
+        line[--len] = 0;
+    char *t = line;
+    while (*t == ' ' || *t == '\t')
+        t++;
+    if (!*t)
+        return -ENOEXEC;
+    *interp = t;
+    while (*t && *t != ' ' && *t != '\t')
+        t++;
+    *arg = NULL;
+    if (*t) {
+        *t++ = 0;
+        while (*t == ' ' || *t == '\t')
+            t++;
+        if (*t)
+            *arg = t;
+    }
+    return 0;
+}
+
+static long exec_image(struct proc *p, const char *path, struct exec_image *img, u16 fmode,
+                       u16 fuid, u16 fgid, char *const argv[], char *const envp[]);
+
 /*
  * Replace the calling process's image. Must run in p's own thread. On
  * success the user trap frame is set up to start the program; returns argc
  * (which becomes a0). On failure the old image is untouched.
+ *
+ * An interpreter script ("#!interp [arg]" on its first line) runs interp
+ * with argv interp, [arg], the script's path, then argv[1..]. One level:
+ * an interpreter that is itself a script is ENOEXEC, as is a file that is
+ * neither ELF nor a script (elf_load says why).
  */
 static long do_exec(struct proc *p, const char *path, char *const argv[], char *const envp[])
 {
-    char err[96];
     int e;
     u16 fmode, fuid, fgid;
     struct exec_image *img = image_load(path, &e, &fmode, &fuid, &fgid);
@@ -210,6 +261,53 @@ static long do_exec(struct proc *p, const char *path, char *const argv[], char *
         pr_debug("exec %s: %s\n", path, errno_name(-e));
         return e == -EISDIR ? -EACCES : e;
     }
+    if (!is_script(img))
+        return exec_image(p, path, img, fmode, fuid, fgid, argv, envp);
+
+    char line[SCRIPT_LINE], *interp = NULL, *arg = NULL;
+    e = script_line(img, line, &interp, &arg);
+    image_put(img);
+    if (e) {
+        pr_debug("exec %s: bad #! line\n", path);
+        return e;
+    }
+    img = image_load(interp, &e, &fmode, &fuid, &fgid);
+    if (!img) {
+        pr_debug("exec %s: interpreter %s: %s\n", path, interp, errno_name(-e));
+        return e == -EISDIR ? -EACCES : e;
+    }
+    if (is_script(img)) {
+        pr_debug("exec %s: interpreter %s is a script\n", path, interp);
+        image_put(img);
+        return -ENOEXEC;
+    }
+    int argc = 0;
+    while (argv[argc])
+        argc++;
+    char **sargv = kmalloc((argc + 4) * sizeof(char *));    /* interp, arg, path, argv[1..], NULL */
+    if (!sargv) {
+        image_put(img);
+        return -ENOMEM;
+    }
+    int n = 0;
+    sargv[n++] = interp;
+    if (arg)
+        sargv[n++] = arg;
+    sargv[n++] = (char *)path;
+    for (int i = 1; i < argc; i++)
+        sargv[n++] = argv[i];
+    sargv[n] = NULL;
+    long r = exec_image(p, path, img, fmode, fuid, fgid, sargv, envp);
+    kfree(sargv);
+    return r;
+}
+
+/* do_exec with the program file loaded (img: ours to keep or drop); path
+   names the process. */
+static long exec_image(struct proc *p, const char *path, struct exec_image *img, u16 fmode,
+                       u16 fuid, u16 fgid, char *const argv[], char *const envp[])
+{
+    char err[96];
     struct mm *mm = mm_create();
     if (!mm) {
         image_put(img);
@@ -218,7 +316,12 @@ static long do_exec(struct proc *p, const char *path, char *const argv[], char *
 
     uintptr_t entry, end;
     if (elf_load(mm, img->data, img->size, &entry, &end, err, sizeof(err))) {
-        pr_warn("exec %s: %s\n", path, err);
+        /* a file with no ELF header is plain ENOEXEC, which the shell and
+           execvp handle (a script without #!); a damaged ELF is worth a warning */
+        if (img->size >= 4 && !memcmp(img->data, "\x7f" "ELF", 4))
+            pr_warn("exec %s: %s\n", path, err);
+        else
+            pr_debug("exec %s: %s\n", path, err);
         mm_destroy(mm);
         image_put(img);
         return -ENOEXEC;
@@ -543,7 +646,8 @@ long sys_fork(void)
 
 /* ---- exit and wait ---- */
 
-/* p's own resource use so far (p is the current process, or exiting). */
+/* p's own resource use so far (p is the current process, exiting, or stopped
+   and looked at under proc_lock by wait4). */
 void proc_usage_self(struct proc *p, struct proc_usage *u)
 {
     memset(u, 0, sizeof(*u));
@@ -777,16 +881,26 @@ long sys_wait4(long pid, uintptr_t ustatus, long options, uintptr_t rusage)
             if (z->parent)
                 wake_up(&z->parent->child_wq);
             int status = z->exit_status, cpid = z->pid;
+            struct proc_usage zu = z->usage;    /* (the parent's to count, when it reaps) */
+            usage_add(&zu, &z->child_usage);
             spin_unlock_irqrestore(&proc_lock, flags);
             if (ustatus && copy_to_user(ustatus, &status, sizeof(status)))
+                return -EFAULT;
+            if (rusage && usage_to_user(rusage, &zu))
                 return -EFAULT;
             return cpid;
         }
         if (z && z->state != P_ZOMBIE) {        /* stopped: report, keep it */
             z->stop_reported = true;
             int status = WSTOPPED_ENC(z->stop_sig), cpid = z->pid;
+            /* its use so far: it is asleep, and proc_lock keeps its mm */
+            struct proc_usage zu;
+            proc_usage_self(z, &zu);
+            usage_add(&zu, &z->child_usage);
             spin_unlock_irqrestore(&proc_lock, flags);
             if (ustatus && copy_to_user(ustatus, &status, sizeof(status)))
+                return -EFAULT;
+            if (rusage && usage_to_user(rusage, &zu))
                 return -EFAULT;
             return cpid;
         }
@@ -884,7 +998,21 @@ void user_fault(struct trap_frame *tf, const char *what, int sig)
     u32 code = SCAUSE_CODE(tf->scause);
     p->si_signo = sig;
     p->si_addr = code == EXC_BREAKPOINT || code == EXC_ILLEGAL_INSN ? tf->sepc : tf->stval;
-    p->si_code = sig == SIGSEGV && p->mm && vma_find(p->mm, tf->stval) ? SEGV_ACCERR : 1;
+    bool page_fault = code >= EXC_INSN_PAGE_FAULT;
+    switch (sig) {
+    case SIGSEGV:
+        p->si_code = p->mm && vma_find(p->mm, tf->stval) ? SEGV_ACCERR : SEGV_MAPERR;
+        break;
+    case SIGBUS:        /* a misaligned access, or a page that cannot be had */
+        p->si_code = page_fault ? BUS_ADRERR : BUS_ADRALN;
+        break;
+    case SIGTRAP:
+        p->si_code = TRAP_BRKPT;
+        break;
+    default:
+        p->si_code = ILL_ILLOPC;
+        break;
+    }
     if (signal_handled(p, sig) || p->tracer) {
         pr_debug("pid %d (%s): %s at %#lx -> %s handler\n", p->pid, p->name, what,
                  (unsigned long)tf->stval, signal_name(sig));

@@ -1,57 +1,82 @@
 .TH MV 1 2026-12-14 "Eunuchs 0.1"
 .SH NAME
-mv \- rename a file
+mv \- move or rename files
 .SH SYNOPSIS
 .B mv
-.I old
-.I new
+.RB [ \-f ]
+.I source
+.I dest
+.br
+.B mv
+.RB [ \-f ]
+.IR source ...
+.I directory
 .SH DESCRIPTION
 .B mv
 renames
-.I old
+.I source
 to
-.I new
+.I dest
 with
 .BR rename (2).
 If
-.I new
+.I dest
 exists, it is replaced in one step, as
 .BR rename (2)
 describes (a directory can replace only an empty directory).
-Both names must be on the same filesystem.
 .PP
+If the last argument is a directory (or a symbolic link to one), each
+.I source
+is moved into it, keeping its last name:
+.B "mv a b dir"
+makes
+.B dir/a
+and
+.BR dir/b .
+With more than one
+.IR source ,
+the last argument must be a directory.
+.PP
+When
+.I source
+and the destination are on different filesystems
+.RB ( rename (2)
+fails with
+.BR EXDEV ),
 .B mv
-takes exactly two arguments and no options.
+copies
+.I source
+(a directory with everything in it, symbolic links as links) as
+.BR "cp \-r"
+would, then removes it.
+.SH OPTIONS
+.TP
+.B \-f
+Accepted for compatibility:
+.B mv
+never asks before replacing a file.
+.TP
+.B \-\-
+The end of the options.
 .SH EXIT STATUS
-0 on success, 1 if the rename failed, 2 for the wrong number of
-arguments.
+0 on success, 1 if any source could not be moved, 2 for a usage error.
+.SH EXAMPLES
+.EX
+mv notes notes.old
+mv a.c b.c /tmp/src
+mv /tmp/report /home/guest
+.EE
 .SH SEE ALSO
 .BR cp (1),
 .BR ln (1),
 .BR rm (1),
 .BR rename (2)
 .SH BUGS
-A directory as
-.I new
-is not treated as the place to move
-.I old
-into:
-.B "mv file dir"
-tries to replace
-.I dir
-itself and fails.
-Several sources cannot be moved at once.
-.PP
-Across filesystems the rename fails with
-.B EXDEV
-(\(lqInvalid cross-device link\(rq); there is no fallback to copying and
-removing.
-.PP
-With the wrong number of arguments,
-.B mv
-prints
-.B "eutils: unknown tool 'mv'"
-instead of a usage message.
-An argument that looks like an option (such as
-.BR \-f )
-is taken as a file name.
+A copy across filesystems keeps only the permission bits (less the
+umask): owners and times are not kept, and if the copy fails part-way,
+what was copied is left behind (the source is not removed).
+There is no
+.BR \-i ,
+.B \-n
+or
+.BR \-v .

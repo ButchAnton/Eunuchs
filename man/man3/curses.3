@@ -122,8 +122,10 @@ It is also called at
 .BR exit (3)
 if the program did not call it.
 Call
-.B initscr
-again to resume.
+.B refresh
+(or
+.BR initscr )
+to resume: the terminal is set up again and the whole screen repainted.
 .PP
 The size comes from the terminal
 .RB ( TIOCGWINSZ ;
@@ -163,8 +165,14 @@ of any window, and
 compares the virtual screen with what the terminal shows, sends only the
 cells that changed, in one
 .BR write (2),
-and leaves the cursor at the cursor position of
-.IR stdscr .
+and leaves the cursor at the cursor position of the window refreshed
+.RI ( stdscr
+for
+.BR refresh ;
+for
+.BR doupdate ,
+the last window refreshed).
+When nothing changed, nothing is sent.
 .B clear
 erases
 .I stdscr
@@ -347,7 +355,9 @@ and
 undo them.
 .PP
 .B getch
-reads a key.
+refreshes the window (as
+.B wrefresh
+does), so what was drawn is shown, then reads a key.
 By default it waits;
 .B nodelay
 makes it return
@@ -378,6 +388,13 @@ for F1 to F12, returns
 for Delete and Backspace, and
 .B \(aq\en\(aq
 for Enter when carriage return is not translated.
+As with ncurses, Enter gives
+.B \(aq\en\(aq
+(or
+.BR \(aq\er\(aq ),
+never
+.BR KEY_ENTER ,
+which is defined only for programs that test for it.
 It waits 60 ms after an Escape to tell a lone Escape (returned as 27)
 from a sequence; Alt with a key gives the key's code plus 0x200.
 .PP
@@ -488,24 +505,11 @@ and
 .BR init_color ,
 mouse input,
 .BR halfdelay ,
-.BR KEY_ENTER
-(defined, never returned), and soft labels.
+and soft labels.
 .PP
-.B getch
-does not refresh the screen first, as other curses do: call
-.B refresh
-before reading.
-.B refresh
-after
-.B endwin
-does nothing rather than resuming.
+As the windows share one virtual screen,
 .B wrefresh
-and
-.B doupdate
-redraw the whole screen, not one window, and the terminal's cursor is
-always left at
-.IR stdscr 's
-cursor.
+sends every change on the screen, not only those in its window.
 .B echo
 is the terminal's echo, not curses echoing into the window.
 The drawing functions return

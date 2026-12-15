@@ -140,16 +140,29 @@ void profile_sample(struct trap_frame *tf)
 
 /* ---- control ---- */
 
+/*
+ * Start sampling at hz (0: 500), or, if already running, switch to hz (0:
+ * keep the current rate); the samples taken so far are kept. The rate is
+ * clamped to HZ..5000 and rounded down to a multiple of HZ, which is what
+ * timer_set_profile_hz can do.
+ */
 int profile_start(u32 hz)
 {
-    if (profiling)
-        return 0;
     if (!hz)
-        hz = 500;
+        hz = profiling ? profile_hz : 500;
     if (hz < HZ)
         hz = HZ;
     if (hz > 5000)
         hz = 5000;
+    hz -= hz % HZ;                      /* the rate the timer really gives */
+    if (profiling) {
+        if (hz != profile_hz) {
+            profile_hz = hz;
+            timer_set_profile_hz(hz);
+            pr_info("profiling now at %u Hz\n", hz);
+        }
+        return 0;
+    }
     for (int i = 0; i < ncpus_online; i++) {
         if (!prof[i].buf) {
             prof[i].buf = kmalloc(PROF_BUF);
@@ -181,8 +194,8 @@ void profile_stop(void)
     u64 n = 0, d = 0;
     for (int i = 0; i < ncpus_online; i++)
         n += prof[i].samples, d += prof[i].dropped;
-    pr_info("profiling stopped: %lu samples%s%lu dropped (buffers full)\n", (unsigned long)n,
-            d ? ", " : ", ", (unsigned long)d);
+    pr_info("profiling stopped: %lu samples, %lu dropped%s\n", (unsigned long)n,
+            (unsigned long)d, d ? " (buffers full)" : "");
 }
 
 void profile_clear(void)
@@ -340,8 +353,11 @@ int profile_dump_file(const char *path)
     bool was = profiling;
     profile_stop();
     long fd = semihost_open(path, SEMIHOST_MODE_WB);
-    if (fd < 0)
+    if (fd < 0) {
+        if (was)
+            profile_start(profile_hz);
         return -1;
+    }
     struct prof_file_hdr h = { .version = 1, .ncpus = (u32)ncpus_online,
                                .timebase = platform.timebase, .hz = profile_hz,
                                .rec_hdr = sizeof(struct prof_rec) };

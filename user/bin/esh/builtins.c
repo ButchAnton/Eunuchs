@@ -1463,9 +1463,9 @@ static int b_jobs(int argc, char **argv)
     out_flush();
     for (int i = 0; i < MAXJOBS; i++) {
         struct job *j = jobtab[i];
-        if (!j)
-            continue;
-        job_print(j, longfmt, pids);
+        if (!j || j->fg)
+            continue;           /* not the pipeline jobs itself runs in (jobs | cat) */
+        job_print(j, longfmt, pids, 1);
         if (!j->stopped && !j->fg) {
             /* finished jobs are reported (and forgotten) here */
             int live = 0;
@@ -1893,7 +1893,7 @@ const struct builtin builtins[] = {
     { "echo", b_echo, "echo [-neE] args: print arguments (escapes are interpreted)" },
     { "emulate", b_noop, "(accepted for zsh compatibility; does nothing)" },
     { "eval", b_eval, "eval args: run arguments as a command" },
-    { "exec", b_noop, "exec cmd [args] | exec redirections: replace the shell, or redirect it" },
+    { "exec", b_noop, "exec [-cl] [-a name] cmd [args] | exec redirections: replace the shell, or redirect it" },
     { "exit", b_exit, "exit [n]: leave the shell" },
     { "export", b_noop, "export name[=value] ...: export variables to commands" },
     { "false", b_false, "do nothing, unsuccessfully" },

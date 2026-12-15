@@ -33,7 +33,9 @@ void out_flush(void)
 const char *err_prefix(void)
 {
     static char buf[160];
-    if (sh.interactive || !sh.script_name)
+    /* an interactive shell's own commands have no file to point at; a
+       file it sources (eshrc, source f) does */
+    if (!sh.script_name || (sh.interactive && !sh.file_depth))
         return "esh";
     snprintf(buf, sizeof(buf), "%s:%d", sh.script_name, sh.lineno);
     return buf;
@@ -403,7 +405,10 @@ int main(int argc, char **argv)
                 if (i + 1 >= argc)
                     return usage();
                 command = argv[++i];
-                goto opts_done_char;
+                /* the next argument is $0 and the rest are the positional
+                   parameters, whatever they look like */
+                i++;
+                goto opts_done;
             case 'i': force_interactive = on; break;
             case 'l': opts[OPT_LOGIN] = on; break;
             case 's': read_stdin = 1; break;
@@ -429,6 +434,7 @@ int main(int argc, char **argv)
         }
     opts_done_char:;
     }
+opts_done:
 
     init_vars(argv[0]);
 

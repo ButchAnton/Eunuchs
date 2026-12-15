@@ -189,7 +189,7 @@ header (40 bytes; struct prof_file_hdr; Python "<8sIIQIIQ")
   u32  version   1
   u32  ncpus
   u64  timebase
-  u32  hz        profile_hz (the requested rate, see Limitations)
+  u32  hz        profile_hz (the sampling rate, a multiple of HZ)
   u32  rec_hdr   sizeof(struct prof_rec) = 40 (decoder rejects a mismatch)
   u64  dropped   sum over CPUs
 per CPU: u64 nbytes, then nbytes of packed records
@@ -339,7 +339,7 @@ No atomics are used. A reader on another CPU may see a half-written newest recor
 ### Profiler
 
 **Start** (`profile_start(hz)`, from `profile=` in `profile_boot_option`, from the monitor's `profile start`, or from `SYS_debug DBG_PROFILE`):
-1. It clamps `hz` to [`HZ` (100), 5000], with 0 meaning 500.
+1. It clamps `hz` to [`HZ` (100), 5000], with 0 meaning 500 (or, if already running, the current rate), and rounds it down to a multiple of `HZ`, the rate the timer really gives. If the profiler is already running, it only switches to the new rate (`timer_set_profile_hz`, `profile_hz`), keeping the samples taken so far, and stops here.
 2. It allocates a 2 MiB `kmalloc` buffer for each online CPU that lacks one. Existing buffers are kept and appended to.
 3. It records `started`, calls `timer_set_profile_hz(hz)`, and release-stores `profiling = true`.
 
@@ -367,7 +367,7 @@ No atomics are used. A reader on another CPU may see a half-written newest recor
 - It counts kernel functions in `funcs[256]`, keyed by the *name pointer* returned from `ksym_lookup(pc - (i ? 1 : 0))`. Self time goes to the leaf only. Total time is counted once per sample even under recursion (the `seen[]` list).
 - It prints the top 12 processes and the top 30 functions (`TOP`), each sorted by selection sort. Percentages are of busy (non-idle) samples.
 
-**Dump** (`profile_dump_file`): stops profiling, writes the EUPROF1 header and each CPU's `used` bytes through semihosting, and restarts profiling if it was running.
+**Dump** (`profile_dump_file`): stops profiling, writes the EUPROF1 header and each CPU's `used` bytes through semihosting, and restarts profiling if it was running (also when the file cannot be opened).
 
 **Host side** (`euprof.py`):
 - `Profile` parses the dump and sorts the samples by time.
@@ -616,7 +616,7 @@ The targets:
 
 **`/proc` files backed by this code:** `/proc/trace` (`trace_print`, 200 events), `/proc/profile` (`profile_report`) and `/proc/lockdep` (`lockdep_print`). `/dev/kmsg` is backed by `log_ring_copy`.
 
-**System call:** `SYS_debug` (`syscall.c: do_debug`):
+**System call:** `SYS_debug` (`syscall.c: do_debug`). `DBG_BREAK`, `DBG_FSCRASH` (both stop the whole machine) and `DBG_PROFILE` (samples every process, writes host files) are for root (`EPERM` otherwise); the rest only concern the caller or print to the console:
 - `DBG_MARK` emits a `umark` trace event with 24 bytes of text and logs it;
 - `DBG_BREAK` enters the monitor;
 - `DBG_PROFILE` takes a sub-operation: 0 stop, 1 start(hz), 2 clear, 3 dump(path);
@@ -659,8 +659,6 @@ How to debug the debugging tools themselves, and the failure modes to expect:
 - **`trace_clear` races with writers.** It stores `head = 0` from one CPU while other CPUs do non-atomic `head++`, so a concurrent increment can undo the clear for that CPU.
 - **Trace dumps are not self-describing.** There is no event table in EUTRACE1, so decoding depends on the source tree's `trace_events.h`. Inserting an event in the middle of the list breaks older dumps.
 - **The two trace decoders disagree.** `eutrace.py` lacks the `_ip`, `tcp_*`, `proto`, `cpu` and `ipi` formats that `trace.c: fmt_arg` has, so `net_rx`, `tcp_state`, `ipi_send` and others show raw hex on the host. Its `str` decoding also only resolves strings stored in the kernel ELF.
-- **Profiler rate.** `timer_set_profile_hz` gives an actual rate of `HZ * (hz / HZ)`, while `profile_hz` and the EUPROF1 header record the requested `hz`. For example, `profile start 250` samples at 200 Hz but reports 250.
-- **`profile_dump_file` leaves profiling stopped if `semihost_open` fails.** It stops profiling first and returns -1 before reaching the restart.
 - **The profiler cannot see code running with interrupts off.** There is no NMI on this platform. Such time is charged to the instruction where interrupts are re-enabled.
 - **Profile buffers never wrap.** Once 2 MiB per CPU are used, every new sample is dropped. The in-kernel report caps the tables at 256 functions and 64 process names and silently ignores the rest.
 - **User frames in other threads' backtraces are symbolized against the wrong program.** `format_return` symbolizes user addresses using `current_proc()`, not the process of the thread being unwound. `bt <tid>` or `cpu <n>; bt` on another process's thread can show the user pc as hex or with names from the wrong program.
@@ -677,11 +675,10 @@ How to debug the debugging tools themselves, and the failure modes to expect:
 4. **Monitor commands as a linker section.** Register commands with a `MONITOR_CMD(name, args, help)` macro in a `.moncmds` section, as `KTEST` does, so subsystems can add commands next to their `*_print` functions without editing `monitor.c`'s 50-entry table. Impact: medium. Effort: medium.
 5. **Data symbols in `.ksyms`.** Also emit `d/D/b/B/r/R` symbols, with sizes or a separate table, and extend `ksym_lookup`'s range check. Then `sym jiffies`, `mem log_buf` and data addresses in reports become readable. Impact: medium. Effort: small.
 6. **Symbolize user frames with the right process.** Pass the target `struct proc *` into `backtrace_print`/`format_return` (from `thread_backtrace`, `cpu_backtrace` and panics of other CPUs) instead of using `current_proc()`. Impact: low. Effort: small.
-7. **Fix the profiler rate and dump edge cases.** Store the effective rate `HZ * per_tick` in `profile_hz` (or reject rates that are not multiples of `HZ`), restart profiling on the failure path of `profile_dump_file`, and fix the identical branches in `profile_stop`'s message. Impact: low. Effort: small.
-8. **Full-ring trace dumps when stopped.** In `trace_dump_file`, use the full 8192 records when `smp_world_stopped()` or `panic_depth`, and make `trace_clear` per-CPU (each CPU clears its own ring through an IPI, or a generation counter) to remove the clear/increment race. Impact: low. Effort: small.
-9. **A GDB helper smoke test.** Add `make gdb-check`: boot with `break`, attach GDB in batch mode, run every `eu-*` command, and fail on Python exceptions. Add it to `make ci` so struct renames are caught at once. Impact: medium. Effort: medium.
-10. **Profiler ring mode.** Optionally let the per-CPU buffer wrap (keep the newest samples) so that `profile` at boot followed by `eu-profile-dump` after a hang shows the minutes before the hang, not the first minute of boot. Impact: medium. Effort: medium.
-11. **A safer `ktest` in the monitor.** Tag tests that need the scheduler or SMP (a flag in `struct ktest`) and skip them when `ktest_run` is called with the world stopped, or have the monitor spawn a kthread to run the tests after `c`. Impact: low. Effort: medium.
-12. **Per-test timing and leak checks in the runner.** Have `ktest_run` record each test's duration and check generic invariants after each test (free pages, slab active counts, held spinlocks, `nheld_mutex`), the way some FS tests do by hand. Impact: medium. Effort: medium.
-13. **Semihosting in replays, or a GDB fallback.** Add `-semihosting-config` to `RROPTS` if QEMU's replay supports it. Otherwise make the monitor's `trace dump` and `profile dump` print the matching `eu-*-dump` hint when semihosting fails under `-icount`. Impact: low. Effort: small.
-14. **Faster `ksym_find`.** Emit a second index sorted by name in `gen_ksyms.py` and binary-search it. This matters for address parsing in scripts and for any future symbol-based breakpoint command. Impact: low. Effort: small.
+7. **Full-ring trace dumps when stopped.** In `trace_dump_file`, use the full 8192 records when `smp_world_stopped()` or `panic_depth`, and make `trace_clear` per-CPU (each CPU clears its own ring through an IPI, or a generation counter) to remove the clear/increment race. Impact: low. Effort: small.
+8. **A GDB helper smoke test.** Add `make gdb-check`: boot with `break`, attach GDB in batch mode, run every `eu-*` command, and fail on Python exceptions. Add it to `make ci` so struct renames are caught at once. Impact: medium. Effort: medium.
+9. **Profiler ring mode.** Optionally let the per-CPU buffer wrap (keep the newest samples) so that `profile` at boot followed by `eu-profile-dump` after a hang shows the minutes before the hang, not the first minute of boot. Impact: medium. Effort: medium.
+10. **A safer `ktest` in the monitor.** Tag tests that need the scheduler or SMP (a flag in `struct ktest`) and skip them when `ktest_run` is called with the world stopped, or have the monitor spawn a kthread to run the tests after `c`. Impact: low. Effort: medium.
+11. **Per-test timing and leak checks in the runner.** Have `ktest_run` record each test's duration and check generic invariants after each test (free pages, slab active counts, held spinlocks, `nheld_mutex`), the way some FS tests do by hand. Impact: medium. Effort: medium.
+12. **Semihosting in replays, or a GDB fallback.** Add `-semihosting-config` to `RROPTS` if QEMU's replay supports it. Otherwise make the monitor's `trace dump` and `profile dump` print the matching `eu-*-dump` hint when semihosting fails under `-icount`. Impact: low. Effort: small.
+13. **Faster `ksym_find`.** Emit a second index sorted by name in `gen_ksyms.py` and binary-search it. This matters for address parsing in scripts and for any future symbol-based breakpoint command. Impact: low. Effort: small.

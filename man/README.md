@@ -65,9 +65,15 @@ requests are ignored. No mdoc (`.Dd .Nm ...`), tbl, eqn or macro definitions.
 mandoc -T lint man/man1/ls.1          # no ERROR or WARNING lines
 cc -w -include sys/ioctl.h -D'eprintf(...)=fprintf(stderr,__VA_ARGS__)' \
    -o /tmp/man user/bin/man.c
-MANWIDTH=80 /tmp/man -l man/man1/ls.1 # what Eunuchs shows
+MANWIDTH=78 /tmp/man -l man/man1/ls.1 # what an 80-column terminal shows
 ```
 
+On a terminal `man` formats for the width less a small right margin (78
+columns of 80), and folds any line still too wide, such as a long line in an
+`.EX` example. Keep `.nf`/`.EX` lines within 78 columns as rendered (the body
+is indented 7, more inside `.IP` or `.RS`); fold a long line of program
+output by hand, indenting the rest by 4, and say so.
+
 `tools/manlint.py` checks every page (title, NAME line, sections, macros,
-aliases, cross-references) and that every program in `/bin` has a page; it
-runs in `make test-host`.
+aliases, cross-references, and lines too wide at 78 columns) and that every
+program in `/bin` has a page; it runs in `make test-host`.

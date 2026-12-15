@@ -440,7 +440,12 @@ static void draw_line(struct file *f, int i)
     }
     if (inv || opt_raw)
         out("\033[0m");
-    out("\033[K\n");
+    /* A line that ends in the last column leaves the cursor there, waiting
+     * to wrap; erasing to the end of the line would take that column's
+     * character with it, and there is nothing after it to erase anyway. */
+    if (col == 0 || col % cols)
+        out("\033[K");
+    out("\n");
 }
 
 /* The top line that ends the screen at `bot` (exclusive). */

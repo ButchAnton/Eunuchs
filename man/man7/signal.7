@@ -182,8 +182,10 @@ and
 sends it to every process at shutdown.
 .TP
 .BR SIGCHLD " 17 Ign"
-Child status changed: sent to a parent when a child exits or stops, and to
-a debugger when the process it traces stops.
+Child status changed: sent to a parent when a child exits or stops (not
+for a stop if its action has
+.BR SA_NOCLDSTOP ),
+and to a debugger when the process it traces stops.
 .BR init (8)
 and
 .BR esh (1)
@@ -255,20 +257,30 @@ or with
 .B SA_RESTART
 is started again after the handler returns.
 If no handler runs (the process was stopped and continued, or the signal
-was ignored), the call starts again by itself.
-.B sigsuspend
-always returns early, with
-.BR EINTR .
+was ignored), the call starts again by itself; a sleep keeps its original
+deadline.
+.BR sigsuspend (2)
+and
+.BR ppoll (2)
+fail with
+.B EINTR
+after any handler, even an
+.B SA_RESTART
+one, and wait on after a stop and continue.
 .SS Sending
 .BR kill (2)
 with a positive pid sends to that process; with 0, to the caller's process
-group; with \-1, to every process but init and the caller (root only); with
+group; with \-1, to every process but init and the caller; with
 a negative pid, to that process group.
-Only root may signal
-.BR init ;
-any other process may be signalled by anyone (see
-.BR BUGS ).
-Signal 0 only checks that the process exists.
+Root may signal any process; another user only processes whose real or
+saved user ID is their real or effective user ID (their own), plus
+.B SIGCONT
+to any process in their session.
+For a group or \-1 the processes the sender may signal get it, and
+.B EPERM
+means there were none.
+As init runs as root, only root can signal it.
+Signal 0 only checks that the process exists and may be signalled.
 .PP
 .B kill \-l
 lists the names.
@@ -290,14 +302,8 @@ There is no
 .BR SA_SIGINFO ,
 no
 .BR SA_ONSTACK
-(and so no alternate signal stack: a stack overflow cannot be caught),
-and
-.B SA_NOCLDSTOP
-is ignored.
+(and so no alternate signal stack: a stack overflow cannot be caught).
 Signals are not queued: two of the same kind before delivery count as one.
-.PP
-There are no permission checks on signals: any user can stop or kill any
-process but init.
 .PP
 No signal is sent on terminal hangup, background write, window change,
 timer expiry or arithmetic error.

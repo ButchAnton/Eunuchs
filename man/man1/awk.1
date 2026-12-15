@@ -134,9 +134,14 @@ need an action.
 A record ends at the record separator
 .BR RS ,
 a newline by default.
-Only the first character of
+A single character of
 .B RS
-is used.
+stands for itself; a longer
+.B RS
+is an extended regular expression, and a record ends at each text that
+matches it (as in gawk and mawk:
+.B RS="[,;]+"
+ends a record at each run of commas and semicolons).
 If
 .B RS
 is the empty string, records are separated by one or more empty lines
@@ -144,6 +149,9 @@ is the empty string, records are separated by one or more empty lines
 newline always separates fields, whatever
 .B FS
 is.
+The text that ended the last record read is in
+.B RT
+(empty at the end of the input when the last record has no separator).
 .PP
 The record is
 .BR $0 ,
@@ -616,7 +624,11 @@ floating point, as in
 .TP
 .B %c
 a character: for a number, the byte with that code; for a string (or a
-strnum), its first character;
+strnum), its first character.
+.B printf
+writes a NUL byte for
+.B %c
+of 0, and goes on with the rest of the format;
 .TP
 .B %s
 a string;
@@ -863,6 +875,11 @@ The length of the string matched by
 .B RS
 The record separator (a newline).
 .TP
+.B RT
+The text that ended the last record read, by the main input or
+.BR getline ,
+as in gawk.
+.TP
 .B RSTART
 The position of the string matched by
 .BR match .
@@ -942,9 +959,13 @@ run.
 .SH EXIT STATUS
 0, or the value given to
 .BR exit ;
-2 for a fatal error: a syntax error, an input file that cannot be opened,
-division by zero, an output file that cannot be written, or misuse of an
-array or function.
+2 for a fatal error: a syntax error, division by zero, an output file
+that cannot be written, or misuse of an array or function.
+An input file that cannot be opened is not fatal: as in gawk, awk says so
+on standard error, goes on with the next file, and exits with 2 at the end
+(unless
+.B exit
+gave a status other than 0).
 .SH EXAMPLES
 Print the first field of each line, or the user names and home
 directories of users with an id of at least 1000:
@@ -967,7 +988,8 @@ awk \(aq!seen[$0]++\(aq file
 Print the fields of each line in reverse order:
 .IP
 .EX
-awk \(aq{ for (i = NF; i > 0; i\-\-) printf "%s%s", $i, (i > 1 ? OFS : ORS) }\(aq
+awk \(aq{ for (i = NF; i > 0; i\-\-)
+          printf "%s%s", $i, (i > 1 ? OFS : ORS) }\(aq
 .EE
 .PP
 Count words, and show the commonest through
@@ -975,7 +997,8 @@ Count words, and show the commonest through
 .IP
 .EX
 awk \(aq{ for (i = 1; i <= NF; i++) n[tolower($i)]++ }
-     END { for (w in n) print n[w], w | "sort \-rn | head" }\(aq text
+     END { for (w in n)
+               print n[w], w | "sort \-rn | head" }\(aq text
 .EE
 .PP
 Read a command's output, and use a function:
@@ -1012,10 +1035,6 @@ since the C library has no
 .BR printf (3),
 .BR regex (7)
 .SH BUGS
-Only the first character of
-.B RS
-is used: there are no regular-expression or multi-character record
-separators.
 There is no
 .BR gensub ,
 .BR strftime ,
@@ -1029,14 +1048,18 @@ and no
 .B \-\-posix
 or other long options.
 .PP
-Strings cannot hold NUL bytes.
-.B printf
-and
+Strings cannot hold NUL bytes:
 .B sprintf
 with
 .B %c
-of 0 cut the output short at that point (the rest of the format is
-lost).
+of 0 gives a string that ends there
+.RB ( printf
+writes the whole text).
+A regular-expression
+.B RS
+does not see past a NUL byte in the input, and
+.B ^
+in it matches at the start of each record, not only of the file.
 .PP
 Characters are bytes:
 .BR length ,
@@ -1050,8 +1073,6 @@ and
 .B toupper
 change only ASCII letters.
 Strings compare byte by byte, not by locale.
-.PP
-An input file that cannot be opened is a fatal error, not a warning.
 .PP
 Regular expressions match the leftmost-first alternative, not the
 leftmost-longest one, which can change what

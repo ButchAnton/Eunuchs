@@ -39,11 +39,15 @@ Canonical name; every component but the last must exist.
 Canonical name; every component must exist.
 .TP
 .B \-m
-Canonical name; no component need exist (a name that cannot be resolved
-is only tidied up: no
+Canonical name; no component need exist.
+.PP
+For a name that does not exist, the part that does is resolved, links
+and all, and the rest is added without
 .BR . ,
 .B ..
-or repeated slashes).
+or repeated slashes, as
+.BR realpath (1)
+does.
 .TP
 .B \-n
 Do not print a newline after each name.

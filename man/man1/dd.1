@@ -99,7 +99,16 @@ Comma-separated conversions:
 Do not truncate the output file.
 .TP
 .B noerror
-Go on after a read error (reported) instead of stopping.
+Go on after a read error (reported) instead of stopping: the failed
+block is counted as a partial record in and skipped (the input is
+moved on by
+.BR ibs ;
+with
+.B sync
+a block of zeros takes its place).
+After 16 failed reads in a row
+.B dd
+stops.
 .TP
 .B sync
 Pad each short input block to
@@ -193,11 +202,6 @@ conversions;
 .B status=progress
 shows nothing.
 .PP
-With
-.BR conv=noerror ,
-a read error is not skipped over: a file that fails at the same place
-every time is read again forever.
-With
-.BR bs= ,
-a short write is counted as a partial record and the rest of the block
-is lost.
+On input that cannot seek (a pipe),
+.B conv=noerror
+cannot step over the failed block.

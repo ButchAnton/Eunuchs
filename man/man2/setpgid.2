@@ -31,8 +31,9 @@ of 0 means
 .I pid
 itself, making it the leader of a new group.
 .I pid
-must be the caller or one of its children, in the caller's session and not
-a session leader; and
+must be the caller or one of its children that has not yet called
+.BR execve (2),
+in the caller's session and not a session leader; and
 .I pgid
 must be
 .I pid
@@ -60,6 +61,17 @@ On failure they return \-1 with
 .I errno
 set.
 .SH ERRORS
+.TP
+.B EINVAL
+.I pid
+or
+.I pgid
+is negative.
+.TP
+.B EACCES
+.I pid
+is a child of the caller that has called
+.BR execve (2).
 .TP
 .B ESRCH
 For
@@ -90,12 +102,3 @@ is a library function.
 .BR getpid (2),
 .BR tty (4),
 .BR sh (1)
-.SH BUGS
-A parent may still move a child that has called
-.BR execve (2)
-(POSIX says
-.BR EACCES ).
-.PP
-A negative
-.I pgid
-is not refused.

@@ -144,7 +144,7 @@ Constants: `ARP_RETRY_MS` 1000, `ARP_TRIES` 3, `ARP_TTL_MS` 10 minutes.
 | `id` | Increasing number. It appears in the file path (`socket:[N] tcp`) and in `/proc/net/udp`. |
 | `laddr`, `lport`, `raddr`, `rport` | Local and remote addresses (host order) |
 | `bound`, `connected`, `listening` | Lifecycle flags. For stream sockets, `connected` is set only by a blocking `connect` that succeeds or by `accept`. Nothing reads it for stream sockets. |
-| `shut_rd`, `shut_wr` | Set by `shutdown`. `shut_rd` makes reads return 0 and drops new datagrams. |
+| `shut_rd`, `shut_wr` | Set by `shutdown`. `shut_rd`: reads return what is buffered, then 0 instead of waiting; new datagrams are dropped (TCP data keeps arriving, as on Linux). `shut_wr`: sends fail with `EPIPE`. |
 | `error` | Meant to hold a pending `SO_ERROR`. **Nothing ever writes it.** TCP errors live in `tcb->error`. |
 | `tcb` | Stream sockets: the TCP control block (a listener or a connection) |
 | `rxq`, `rxq_len` | Datagram and raw sockets: received netbufs, at most `UDP_QUEUE_MAX` (64) |
@@ -324,7 +324,7 @@ netd (net_lock) ─► tcp_input/tcp_timer ─► send_segment_win ────�
 
 `raw_input` gets its own clone of every valid ICMP packet from `ip_input`. It gives a further clone to each `SOCK_RAW` socket whose `proto` matches, filtered by `raddr` if the socket is connected, and then frees its copy. The queued buffer starts at the ICMP header, and `src_ip` is reported by `recvfrom`. Raw sends (`sock_send`) put the user's bytes (an ICMP header the user built, checksum included) after a kernel-built IP header, limited to 1480 bytes.
 
-`ping` (`user/bin/ping.c`) builds echo requests with `id = getpid()` and a send timestamp, and ignores received packets that are not type-0 replies with its id. It therefore also sees its own requests when pinging `localhost`, and skips them.
+`ping` (`user/bin/ping.c`) builds echo requests with `id = getpid()` and a send timestamp, and ignores received packets that are not type-0 replies with its id and a sequence number it has sent. It therefore also sees its own requests when pinging `localhost`, and skips them. A second reply to the same request is reported as `(DUP!)` and counted apart.
 
 ### UDP (`udp.c`)
 
@@ -342,7 +342,7 @@ netd (net_lock) ─► tcp_input/tcp_timer ─► send_segment_win ────�
 
 **Output** (`udp_output`):
 
-- A payload over 1472 (`ETH_MTU - 20 - 8`) fails with `-EMSGSIZE`.
+- A payload over `UDP_MAX_PAYLOAD` (1472, `ETH_MTU - 20 - 8`: there is no IP fragmentation) fails with `-EMSGSIZE`.
 - The source is `s->laddr`, or `ip_source_for(dst)`. If that is 0, the call fails with `-ENETUNREACH`.
 - The checksum is always computed, and a computed 0 is sent as `0xffff`.
 - Returns the payload length, or the error from `ip_output`.
@@ -359,7 +359,9 @@ netd (net_lock) ─► tcp_input/tcp_timer ─► send_segment_win ────�
 | `tcp_set_owner` | `do_accept4` | Gives the accepted child its socket |
 | `tcp_send` | `sock_send` | Copies into the send ring, then `output()` |
 | `tcp_recv` | `sock_recv` | Copies from the receive ring, may send a window update |
-| `tcp_shutdown` | `do_shutdown`, `tcp_close` | Queues the FIN |
+| `tcp_shutdown` | `do_shutdown`, `tcp_close` | Queues the FIN (in `SYN_SENT`: once the handshake completes, `shutdown_pending`) |
+| `tcp_take_error` | `do_getsockopt`, `do_connect` | The pending error, cleared |
+| `tcp_rx_avail` | `FIONREAD` | Bytes buffered for reading |
 | `tcp_close` | `sock_free` | Owner lets go (see "Ownership") |
 | `tcp_poll` | `compute_ready` | Readiness bits |
 | `tcp_input` | `ip_input` | Segment processing |
@@ -465,13 +467,13 @@ ACK helpers:
 `tcp_recv(t, buf, n, peek)`:
 
 - Returns up to `n` buffered bytes. Without `peek`, it consumes them. If the advertised window had dropped below 8 KiB and at least 16 KiB is now free, it sends a window-update ACK right away (in `ESTABLISHED`, `FIN_WAIT_1` and `FIN_WAIT_2`). This avoids a stall where the peer waits for a window it was never told about.
-- With nothing buffered it returns, in this order of priority: 0 if a FIN was received, `t->error` if set, 0 in `CLOSED`, otherwise `-EAGAIN`.
+- With nothing buffered it returns, in this order of priority: 0 if a FIN was received, `t->error` if set (and clears it: an error is reported once, by whichever of `tcp_recv`, `tcp_send` and `tcp_take_error` comes first, as Linux's `sk_err`), 0 in `CLOSED`, otherwise `-EAGAIN`.
 
 `tcp_send(t, buf, n)` fails in these cases:
 
 | Condition | Result |
 |---|---|
-| `t->error` set | `-ECONNREFUSED` if the error is `ECONNREFUSED`, else `-EPIPE` |
+| `t->error` set | the error (`-ECONNREFUSED`, `-ECONNRESET`, `-ETIMEDOUT`), now cleared |
 | `SYN_SENT`/`SYN_RCVD` | `-EAGAIN` |
 | FIN queued, or a state other than `ESTABLISHED`/`CLOSE_WAIT` | `-EPIPE` |
 | Send ring full | `-EAGAIN` |
@@ -629,7 +631,7 @@ All socket and protocol state is read and written with `net_lock` held. Blocking
 - A listener reports `IN` if any child is not in `SYN_RCVD`.
 - `IN` for buffered data, a FIN, an error, or `CLOSED`.
 - `OUT` in `ESTABLISHED`/`CLOSE_WAIT` with no FIN queued and `snd_len < 32 KiB`.
-- `ERR` if `error` is set.
+- `ERR` if `error` is set (until it is reported).
 - `HUP` in `CLOSED`, or once FINs have gone both ways.
 
 #### Ports
@@ -653,20 +655,22 @@ All socket and protocol state is read and written with `net_lock` held. Blocking
 - Allocates a 4 KiB bounce buffer (`CHUNK`) and takes `net_lock`.
 - **Stream:**
   - Fails with `ENOTCONN` without a tcb or on a listener.
+  - After `shutdown(SHUT_WR)` fails with the connection's pending error if it has one, else `EPIPE` (+`SIGPIPE`), even if the FIN could not go yet (shut down in `SYN_SENT`).
   - Loops over 4 KiB chunks: `copy_from_user` (while holding the lock), then `tcp_send`.
   - On `-EAGAIN` a blocking call waits for room and continues, so it returns only when all the data is queued, as on Linux; a signal ends the wait and returns what was queued so far (or restarts the call if nothing was). A non-blocking call returns what fit, or `EAGAIN`.
-  - On `-EPIPE` with nothing sent, it raises `SIGPIPE` unless `MSG_NOSIGNAL` (0x4000) is set.
+  - Any other error ends the call. `tcp_send` reports a pending connection error (`ECONNRESET`, `ETIMEDOUT`, `ECONNREFUSED`) once, clearing it (`tcp_take_error`); after that, or after a local shutdown, it gives `EPIPE`. On `-EPIPE` with nothing sent, it raises `SIGPIPE` unless `MSG_NOSIGNAL` (0x4000) is set; the connection errors raise nothing, as on Linux.
   - Ends with `net_kick()`.
   - A destination address passed to `sendto` is ignored.
 - **Datagram and raw:**
   - Use the connected peer when no destination is given (`EDESTADDRREQ` if there is none).
-  - At most 4096 bytes (`EMSGSIZE`).
+  - `shut_wr` gives `EPIPE` (+`SIGPIPE` unless `MSG_NOSIGNAL`).
+  - At most `UDP_MAX_PAYLOAD` (1472) bytes for UDP, `RAW_MAX_PAYLOAD` (1480) for raw ICMP: one IP packet on a 1500-byte link (`EMSGSIZE`).
   - Datagram sockets bind automatically on the first send, then call `udp_output`.
-  - Raw sockets build a netbuf (at most 1480 bytes) and call `ip_output(s->laddr, dst, proto)`.
+  - Raw sockets build a netbuf and call `ip_output(s->laddr, dst, proto)`.
 
 `sock_recv(s, f, buf, n, user, flags, uaddr, ulen)`:
 
-- **Stream:** `ENOTCONN` without a tcb or on a listener. `shut_rd` gives 0. Otherwise it loops on `tcp_recv`, up to 4 KiB per call (`MSG_PEEK` supported). If data was read, `net_kick()` (a window update may be due). The address reported is the peer's.
+- **Stream:** `ENOTCONN` without a tcb or on a listener. It loops on `tcp_recv` (which, with nothing buffered, reports a pending error once, then 0 at the end), and where it would wait, `shut_rd` gives 0 instead, up to 4 KiB per call (`MSG_PEEK` supported). If data was read, `net_kick()` (a window update may be due). The address reported is the peer's.
 - **Datagram and raw:** wait for a queued datagram; `shut_rd` with an empty queue gives 0. Copy `min(n, len, 4096)` bytes and silently drop the rest of the datagram (no `MSG_TRUNC`). Consume the datagram unless `MSG_PEEK`.
 - The copy to user space happens after `net_lock` is released. Errors from writing back the address are ignored.
 
@@ -682,15 +686,15 @@ Numbers are from the `SYSCALLS` table in `lib/include/uapi/syscall.h`. The imple
 | `bind` (200) | See "Ports" | `EINVAL` (address length below 16, or already bound), `EFAULT`, `EAFNOSUPPORT`, `EADDRNOTAVAIL`, `EACCES`, `EADDRINUSE` |
 | `listen` (201) | Stream only. Binds automatically if needed. Creates the listener tcb. A second `listen` returns 0 and does nothing. | `EOPNOTSUPP`, `EISCONN` (already has a tcb), bind errors, `ENOMEM` |
 | `accept` (202) / `accept4` (242) | Blocks for an established child. Creates a socket owning it. Flags apply to the new descriptor. Writes the peer address. | `EINVAL` (not listening), `EAGAIN`, `ERESTARTSYS`, `ENOMEM`, `fd_install` errors |
-| `connect` (203) | `0.0.0.0` means `127.0.0.1`. Datagram/raw: set the default peer (datagram binds automatically). Stream: may replace a tcb left `CLOSED` by a failed attempt; picks `laddr` with `ip_source_for`; binds automatically; `tcp_connect`; then `EINPROGRESS` (non-blocking) or waits while in `SYN_SENT`/`SYN_RCVD`. | `EINVAL` (listening), `EALREADY` (`SYN_SENT`), `EISCONN`, `ENETUNREACH`, `EINPROGRESS`, `ERESTARTSYS`, `ECONNREFUSED`, `ETIMEDOUT`, address errors |
-| `sendto` (206), `write` | See `sock_send` | `ENOTCONN`, `EFAULT`, `EAGAIN`, `EPIPE`(+`SIGPIPE`), `ECONNREFUSED`, `EDESTADDRREQ`, `EMSGSIZE`, `ENETUNREACH`, `ENOBUFS`, `ERESTARTSYS` |
-| `recvfrom` (207), `read` | See `sock_recv` | `ENOTCONN`, `EAGAIN`, `ERESTARTSYS`, `ECONNRESET`/`ETIMEDOUT`/`ECONNREFUSED` (from `tcb->error`), `EFAULT` |
-| `shutdown` (210) | `SHUT_RD` sets `shut_rd`. `SHUT_WR` sets `shut_wr` and calls `tcp_shutdown`. Always wakes and kicks. | `EINVAL` (how), `ENOTCONN` (stream without a tcb) |
+| `connect` (203) | `0.0.0.0` means `127.0.0.1`. Datagram/raw: set the default peer (datagram binds automatically). Stream, with a tcb from an earlier call: `EISCONN` if `connected`; in `SYN_SENT`/`SYN_RCVD`, `EALREADY` (non-blocking) or wait for it (a blocking connect restarted after a signal comes here); established meanwhile, set `connected` and return 0; `CLOSED` with an unreported error, report it (`tcp_take_error`); `CLOSED` otherwise, replace the tcb. A new attempt picks `laddr` with `ip_source_for`, binds automatically, calls `tcp_connect`, then returns `EINPROGRESS` (non-blocking) or waits while in `SYN_SENT`/`SYN_RCVD`; a failure reports (and clears) the tcb's error. | `EINVAL` (listening), `EALREADY`, `EISCONN`, `ENETUNREACH`, `EINPROGRESS`, `ERESTARTSYS`, `ECONNREFUSED`, `ETIMEDOUT`, `ECONNABORTED`, address errors |
+| `sendto` (206), `write` | See `sock_send` | `ENOTCONN`, `EFAULT`, `EAGAIN`, `EPIPE`(+`SIGPIPE`), `ECONNREFUSED`/`ECONNRESET`/`ETIMEDOUT` (once), `EDESTADDRREQ`, `EMSGSIZE`, `ENETUNREACH`, `ENOBUFS`, `ERESTARTSYS` |
+| `recvfrom` (207), `read` | See `sock_recv` | `ENOTCONN`, `EAGAIN`, `ERESTARTSYS`, `ECONNRESET`/`ETIMEDOUT`/`ECONNREFUSED` (from `tcb->error`, once), `EFAULT` |
+| `shutdown` (210) | `SHUT_RD` sets `shut_rd`. `SHUT_WR` sets `shut_wr` and calls `tcp_shutdown` (in `SYN_SENT` it sets `shutdown_pending`, and the FIN is queued once the handshake completes). Always wakes and kicks. | `EINVAL` (how), `ENOTCONN` (stream without a tcb) |
 | `getsockname` (204) | Local address (`0.0.0.0:0` if unbound) | `EFAULT` |
 | `getpeername` (205) | Stream: has a tcb, not listening, not `SYN_SENT`. Datagram: `connected`. | `ENOTCONN`, `EFAULT` |
 | `setsockopt` (208) | `SO_REUSEADDR`, `SO_RCVBUF`, `SO_SNDBUF` and `IPPROTO_TCP`/1 (`TCP_NODELAY`) accepted and ignored | `ENOPROTOOPT` for everything else (including `SO_RCVTIMEO`) |
-| `getsockopt` (209) | `SO_ERROR` returns a positive errno: `s->error` (always 0), else `tcb->error` (not cleared). `SO_TYPE`. | `ENOPROTOOPT`, `EFAULT` |
-| `ioctl` | `NET_IOC_GETIF` (by index) fills `struct netif_req`. `NET_IOC_SETIF` (by name, root) sets addr/netmask/gateway/up; it returns 0 and changes nothing for `lo`. | `ENODEV`, `EPERM`, `EFAULT`, `ENOTTY` |
+| `getsockopt` (209) | `SO_ERROR` returns a positive errno: `s->error` (always 0), else `tcb->error`, and clears it (`tcp_take_error`), so `recv`/`send` don't report it again. `SO_TYPE`. | `ENOPROTOOPT`, `EFAULT` |
+| `ioctl` | `FIONREAD`: bytes buffered (TCP, `tcp_rx_avail`) or the length of the next datagram (UDP/raw); `EINVAL` on a listener. `NET_IOC_GETIF` (by index) fills `struct netif_req`. `NET_IOC_SETIF` (by name, root) sets addr/netmask/gateway/up; it returns 0 and changes nothing for `lo`. | `EINVAL`, `ENODEV`, `EPERM`, `EFAULT`, `ENOTTY` |
 | `close` | `sock_close` → `sock_free`: free queued datagrams, `tcp_close` the tcb, `net_kick` | |
 | `ppoll` | `sock_poll` (cached mask) | |
 
@@ -766,7 +770,7 @@ Rules:
 
 **First steps for a network problem:**
 
-1. `ping gateway` and `ping localhost`, then `ifconfig` and `netstat -a` (ARP), `-t` and `-s`.
+1. `ping -c 4 gateway` and `ping -c 4 localhost` (without `-c`, ping runs until `^C`), then `ifconfig` and `netstat -N` (ARP), `-at` (every socket, listening ones included), `-r` and `-s`.
 2. Turn on the packet log: boot with `log=net:debug`, or run `log net debug` in the monitor.
 3. Open `build/net.pcap` in Wireshark. It is QEMU's view of eth0, so it does not include loopback traffic. The packet log does.
 4. Reproduce losses with `net.drop=N`.
@@ -840,7 +844,7 @@ TCP flags print in the order `S F R P .`.
   - finally, a check that `nb_live == 0`.
 
   Run `build/host/test_tcp -vv LOSS SEED DUP STALL` to replay one 60 KB transfer with every state change, retransmission and out-of-window drop logged.
-- User tests (`utests`): `tcp_loopback_echo` (200 KB through a forked echo server, driven by `poll` on a non-blocking client socket), `tcp_errors` (refused, `EADDRINUSE`, `ENOTCONN`, reset → `ECONNRESET` then `EPIPE`, raw UDP → `EPROTONOSUPPORT`, `ENOTSOCK`), `nonblocking_sockets` (`EAGAIN` accept, `EINPROGRESS` connect, `SO_ERROR`), `udp_loopback` (automatic bind, truncation, reply). The stress program makes one loopback TCP connection per iteration (`stress.c: tcp_round`).
+- User tests (`utests`): `tcp_loopback_echo` (200 KB through a forked echo server, driven by `poll` on a non-blocking client socket), `tcp_errors` (refused, `EADDRINUSE`, `ENOTCONN`, reset → `ECONNRESET` then `EPIPE`, raw UDP → `EPROTONOSUPPORT`, `ENOTSOCK`), `nonblocking_sockets` (`EAGAIN` accept, `EINPROGRESS` connect, `SO_ERROR`), `udp_loopback` (automatic bind, truncation, reply), `socket_fixes` (a second `connect` after a non-blocking one, `FIONREAD`, `SHUT_RD` with buffered data, a reset reported once by `send` or by `SO_ERROR`, the 1472-byte UDP limit, `SHUT_WR` on UDP). The stress program makes one loopback TCP connection per iteration (`stress.c: tcp_round`).
 - `tools/run_tests.py` has two network stages:
   - `network`: ping the gateway and localhost; HTTP from the host (including a live `/proc/net/tcp` that must show `ESTABLISHED`); UDP echo; 1 MiB host → guest; `/bin/sh` guest → host, CRC-checked.
   - `network, 5% loss` (`net.drop=5`): a multi-file transfer over loopback, then 128 KiB from the host.
@@ -866,16 +870,14 @@ TCP flags print in the order `S F R P .`.
 - Orphans in `FIN_WAIT_1`/`FIN_WAIT_2` keep accepting data nobody will read (Linux would reset).
 - `find_tcb` returns the first match in list order. A new connection with the same 4-tuple as a `TIME_WAIT` tcb (possible because `TIME_WAIT` ports can be rebound) is shadowed by the old one until it expires. Among several listeners on a port, the last one in the list wins, not the most specific.
 - Raw sockets are ICMP only, root only, and receive every ICMP packet (including our own outgoing echo requests on `lo`).
-- UDP: at most 1472 bytes per datagram, at most 64 queued per socket, a datagram larger than the read buffer is truncated without `MSG_TRUNC`, no `AF_UNSPEC` disconnect.
+- UDP: at most 1472 bytes per datagram (no IP fragmentation), at most 64 queued per socket, a datagram larger than the read buffer is truncated without `MSG_TRUNC`, no `AF_UNSPEC` disconnect.
 
 **Socket API deviations**
 
 - `read`/`recv` return at most 4096 bytes per call.
-- `SO_ERROR` for TCP is not cleared after it is read, and `s->error` is never set. `SO_RCVTIMEO` is in the ABI header but fails with `ENOPROTOOPT`. `MSG_WAITALL` is not supported.
-- `tcp_send` turns every error except `ECONNREFUSED` into `EPIPE`, so a `write` after a timeout or reset never sees `ETIMEDOUT`/`ECONNRESET` (`read` does).
-- A `connect` interrupted by a signal is restarted as a new `connect`, which then fails with `EALREADY` while the handshake is still in progress.
-- `shutdown(SHUT_WR)` while in `SYN_SENT` does nothing in TCP (`tcp_shutdown` ignores that state), and `sock_send` never checks `shut_wr`. Writes keep working and no FIN is ever sent for that shutdown. `shut_wr` is not checked for datagram sockets either.
-- A non-blocking `connect` never sets `s->connected`. Nothing currently reads that flag for stream sockets.
+- `s->error` is never set. `SO_RCVTIMEO` is in the ABI header but fails with `ENOPROTOOPT`. `MSG_WAITALL` is not supported.
+- `shutdown` on an unconnected UDP socket succeeds (Linux sets the flags but returns `ENOTCONN`).
+- A non-blocking `connect` sets `s->connected` only when a later `connect` reports the success.
 
 **Known bugs and suspicious code**
 
@@ -895,7 +897,7 @@ TCP flags print in the order `S F R P .`.
 5. **Process ACKs on unacceptable segments when the window is zero** — Follow RFC 793/9293: when `rcv_space == 0`, still handle the ACK, window and RST fields of an otherwise valid segment. This avoids relying on retransmissions to learn ACKs while our buffer is full. Impact: medium. Effort: medium.
 6. **Align `net_log` levels with `enum log_level`** — Use `LOG_DEBUG` for state changes and `LOG_TRACE` for drop messages in the kernel, and map them in the host test. Today one message needs `net:trace` and the others can never be printed. Impact: low. Effort: small.
 7. **Stop copying user data under `net_lock`** — In `sock_send`, copy each chunk from user space before taking `net_lock` (or into a larger staging buffer). Page faults then no longer block netd and every other socket. Impact: medium. Effort: small.
-8. **Fix socket-layer API gaps** — Honor `shut_wr` in `sock_send` (`EPIPE`) and queue the FIN when the handshake completes if `shutdown(SHUT_WR)` came during `SYN_SENT`. Clear the TCP error on `SO_ERROR`. Return `ETIMEDOUT`/`ECONNRESET` from the first failing write. Implement `FIONREAD` (the constant is already defined and unused in `socket.c`) and `SO_RCVTIMEO`. Remove the never-written `s->error`, or start using it. Impact: medium. Effort: medium.
+8. **Fix socket-layer API gaps** — Implement `SO_RCVTIMEO` and `MSG_WAITALL`. Remove the never-written `s->error`, or start using it. Impact: medium. Effort: medium.
 9. **Fast recovery (NewReno) and SACK-less partial-ACK handling** — After fast retransmit, inflate `cwnd` per duplicate ACK and retransmit on partial ACKs (RFC 6582) instead of waiting for an RTO when several segments are lost in one window. The randomized host test can measure the effect. Impact: medium. Effort: medium.
 10. **Delayed ACKs and Nagle** — ACK every second full segment or after about 40 ms, and coalesce small writes when data is unacknowledged. This roughly halves ACK traffic for bulk transfers and avoids tiny segments from interactive programs (`rshd`). It needs a second per-tcb timer. Impact: medium. Effort: medium.
 11. **Window scaling and configurable buffers** — Add the RFC 7323 window-scale option and let `SO_RCVBUF`/`SO_SNDBUF` size the rings. 32 KiB caps throughput at 32 KiB per RTT. Impact: medium. Effort: medium.

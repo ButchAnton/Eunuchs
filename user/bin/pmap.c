@@ -6,13 +6,39 @@
  * For each mapping: its address, size, what is resident and in swap, dirty
  * file pages, permissions, kind and what it maps (a file and offset, or the
  * program's text/data, the heap, the stack, anonymous memory); then totals,
- * and the totals by kind. -q: the mappings only. From /proc/PID/maps.
+ * and the totals by kind. -q: without the totals by kind. From /proc/PID/maps.
  */
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+/* All of a file, however long, in a malloc'd buffer (NUL-terminated); NULL if
+   it can't be read. */
+static char *slurp(const char *path, long *len)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return NULL;
+    size_t cap = 4096;
+    long total = 0, n;
+    char *buf = malloc(cap);
+    while (buf && (n = read(fd, buf + total, cap - 1 - total)) > 0) {
+        total += n;
+        if ((size_t)total == cap - 1) {
+            char *more = realloc(buf, cap *= 2);
+            if (!more)
+                free(buf);
+            buf = more;
+        }
+    }
+    close(fd);
+    if (buf)
+        buf[total] = 0;
+    *len = total;
+    return buf;
+}
 
 static long read_file(const char *path, char *buf, size_t size)
 {
@@ -34,7 +60,6 @@ struct kind {
 
 static int pmap(const char *pid, int quiet)
 {
-    static char buf[16384];
     char path[64], cmd[128] = "";
     snprintf(path, sizeof(path), "/proc/%s/cmdline", pid);
     long n = read_file(path, cmd, sizeof(cmd));
@@ -42,16 +67,19 @@ static int pmap(const char *pid, int quiet)
         if (!cmd[i])
             cmd[i] = ' ';
     snprintf(path, sizeof(path), "/proc/%s/maps", pid);
-    if (read_file(path, buf, sizeof(buf)) <= 0) {
+    long len = 0;
+    char *buf = slurp(path, &len);
+    if (!buf || len <= 0) {
         fprintf(stderr, "pmap: %s: no such process\n", pid);
+        free(buf);
         return 1;
     }
     printf("%s:   %s\n", pid, cmd);
     printf("%-16s %8s %8s %8s %7s %-5s %-6s %s\n", "Address", "Kbytes", "RSS", "Swap", "Dirty", "Mode",
            "Kind", "Mapping");
     unsigned long tk = 0, tr = 0, ts = 0, td = 0;
-    struct kind kinds[8];
-    int nk = 0;
+    struct kind *kinds = NULL;
+    int nk = 0, kcap = 0;
     for (char *l = buf; *l;) {
         char *e = strchr(l, '\n');
         if (e)
@@ -95,7 +123,14 @@ static int pmap(const char *pid, int quiet)
             int k = 0;
             while (k < nk && strcmp(kinds[k].name, kind))
                 k++;
-            if (k == nk && nk < 8) {
+            if (k == nk && nk == kcap) {
+                struct kind *more = realloc(kinds, (kcap = kcap ? kcap * 2 : 8) * sizeof(*kinds));
+                if (more)
+                    kinds = more;
+                else
+                    kcap = nk;          /* out of memory: this kind goes uncounted */
+            }
+            if (k == nk && nk < kcap) {
                 memset(&kinds[nk], 0, sizeof(kinds[nk]));
                 snprintf(kinds[nk].name, sizeof(kinds[nk].name), "%s", kind);
                 nk++;
@@ -122,6 +157,8 @@ static int pmap(const char *pid, int quiet)
         }
         printf("\n");
     }
+    free(kinds);
+    free(buf);
     return 0;
 }
 

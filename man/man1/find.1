@@ -171,7 +171,7 @@ is
 .B G
 (1024\(mu1024\(mu1024) or, if left out,
 .B b
-(blocks of 512 bytes).
+(blocks of 512 bytes); any other unit is an error.
 .TP
 .BI \-mtime " n"
 The file was modified
@@ -330,7 +330,10 @@ No newline is added.
 Print a line in the style of
 .BR "ls \-dils" :
 inode number, size in 1024-byte blocks, permissions, links, owner,
-group, size in bytes, modification time and name.
+group, size in bytes, modification time and name, and for a symbolic
+link
+.B \->
+and its target.
 .TP
 .BI \-exec " command " ;
 Run
@@ -459,12 +462,7 @@ takes only octal modes.
 .B \-printf
 directives have no widths or flags, and an unknown directive is printed
 as it is.
-.B \-ls
-does not show the target of a symbolic link.
 .PP
-A
-.B \-size
-unit other than those above is silently taken as 512-byte blocks.
 A failing
 .BI \-exec " ... " ;
 makes the test false but does not change the exit status.

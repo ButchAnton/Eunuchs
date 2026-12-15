@@ -5,6 +5,8 @@ db \- source-level debugger in the style of gdb
 .B db
 .RB [ \-ex
 .IR command ]...
+.RB [ \-x
+.IR file ]...
 .RB [ \-batch ]
 .I program
 .RI [ arg ...]
@@ -20,6 +22,8 @@ db \- source-level debugger in the style of gdb
 .B \-p
 .I pid
 .RI [ program ]
+.br
+.B db \-\-help
 .SH DESCRIPTION
 .B db
 runs a program under its control, or attaches to a running one, and lets
@@ -74,11 +78,21 @@ An empty line repeats the last
 .BR nexti ,
 .BR continue ,
 .BR until ,
+.BR advance ,
 .BR finish ,
 .B up
 or
 .B down
-(as typed, with its argument), and continues
+(as typed, with its argument, under any of their names:
+.BR s ,
+.BR n ,
+.BR si ,
+.BR ni ,
+.BR c ,
+.BR cont ,
+.BR u ,
+.BR fin ),
+and continues
 .B x
 and
 .B list
@@ -100,16 +114,34 @@ stops the program (it is reported as
 and returns to the prompt.
 .SH OPTIONS
 .TP
-.BI \-ex " command\fR, " \-x " command"
+.BI \-ex " command"
 Run
 .I command
 at start-up, after loading the program (and attaching), echoed as
 .BI "(db) " command\fR.
-Up to 16 may be given; they run in order.
+Up to 16
+.B \-ex
+and
+.B \-x
+options may be given; they run in order.
+.TP
+.BI \-x " file\fR | " command
+If
+.I file
+names a readable file, run the commands in it, one per line (empty lines
+and lines starting with
+.B #
+are skipped), each echoed like an
+.B \-ex
+command; as in gdb.
+Otherwise the argument is taken as a single command, as with
+.BR \-ex .
 .TP
 .BR \-batch ", " \-\-batch
 After the
 .B \-ex
+and
+.B \-x
 commands, kill the program (or detach from it) and exit with status 0,
 without reading commands.
 .TP
@@ -127,6 +159,10 @@ its name is taken from
 .BI /proc/ pid /cmdline
 .RB ( proc (5))
 and looked up as above.
+.TP
+.BR \-\-help ", " \-h
+Print a summary of the options and commands and exit with status 0.
+An unknown option prints a short usage message and exits with status 2.
 .SH COMMANDS
 Commands and their abbreviations are those of gdb.
 A
@@ -415,6 +451,10 @@ The symbol (and offset) an address is in.
 The function or data symbols of the ELF symbol table, with their
 addresses, whose names contain
 .IR string .
+They come from the symbol table, not from the debugging information as
+in gdb: names and addresses only, with no types or source files, and the
+same with or without
+.BR "tcc \-g" .
 .TP
 .B info display
 The display expressions.
@@ -684,8 +724,6 @@ or
 no convenience variables, no init file, and the
 .BI $ n
 history values cannot be used in expressions.
-.B \-x
-takes a command, not a file of commands.
 .B run
 does not use a shell.
 .BR delete ,
@@ -746,6 +784,3 @@ aggregate's name
 .RB ( "struct node" ),
 not the typedef's.
 Inlined functions are not shown.
-.PP
-.B "db \-\-help"
-prints the usage and exits with status 2, like any unknown option.

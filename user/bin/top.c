@@ -130,8 +130,10 @@ static int load_proc(const char *pid, struct proc *p)
     memset(p, 0, sizeof(*p));
     p->pid = (int)num(buf, "pid");
     p->ppid = (int)num(buf, "ppid");
+    /* "uid R euid E gid ...": the effective uid, as ps's USER column */
     const char *v = field(buf, "uid");
-    p->uid = v ? atoi(v) : 0;
+    const char *e = v ? strstr(v, " euid ") : NULL;
+    p->uid = e ? atoi(e + 6) : v ? atoi(v) : 0;
     v = field(buf, "ustate");
     p->state = v ? *v : '?';
     v = field(buf, "name");
@@ -660,8 +662,20 @@ int main(int argc, char **argv)
             frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-o") && i + 1 < argc) {
             const char *o = argv[++i];
-            sort_by = !strcmp(o, "mem") ? BY_MEM : !strcmp(o, "swap") ? BY_SWAP : !strcmp(o, "time") ? BY_TIME
-                    : !strcmp(o, "pid") ? BY_PID : BY_CPU;
+            if (!strcmp(o, "cpu"))
+                sort_by = BY_CPU;
+            else if (!strcmp(o, "mem"))
+                sort_by = BY_MEM;
+            else if (!strcmp(o, "swap"))
+                sort_by = BY_SWAP;
+            else if (!strcmp(o, "time"))
+                sort_by = BY_TIME;
+            else if (!strcmp(o, "pid"))
+                sort_by = BY_PID;
+            else {
+                fprintf(stderr, "top: unknown sort field '%s'\n", o);
+                usage();
+            }
         } else
             usage();
     }

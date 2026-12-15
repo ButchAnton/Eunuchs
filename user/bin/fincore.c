@@ -47,6 +47,8 @@ static int fincore(const char *path, int verbose)
         vec = malloc(pages);
         if (m == MAP_FAILED || !vec || mincore(m, st.st_size, vec) < 0) {
             fprintf(stderr, "fincore: %s: %s\n", path, strerror(errno));
+            if (m != MAP_FAILED)
+                munmap(m, st.st_size);
             close(fd);
             free(vec);
             return 1;

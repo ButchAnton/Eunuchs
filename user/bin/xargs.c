@@ -8,7 +8,8 @@
  * quoting (or by NUL with -0, by DELIM with -d, by lines with -I and -L).
  * The default command is echo. Exit status: 0, 123 if a command failed,
  * 124 if one exited with 255, 125 if one was killed, 126/127 if one could
- * not be run.
+ * not be run (xargs stops at once then).  -i[STR] is -I STR (default {}),
+ * -l[N] is -L N (default 1).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -117,8 +118,8 @@ static void reap(int block)
                 exit(124);
             }
             if (code == 126 || code == 127)
-                status = code;
-            else if (code && !status)
+                exit(code);             /* could not be run: stop at once, as GNU xargs */
+            if (code && !status)
                 status = 123;
         } else {
             eprintf("xargs: %s: terminated by signal %d\n", cmd[0], WTERMSIG(st));
@@ -215,33 +216,56 @@ out:
 
 int main(int argc, char **argv)
 {
-    int c;
-    while ((c = getopt(argc, argv, "0d:n:L:l:I:i:s:P:rtpxE:e:")) != -1) {
-        switch (c) {
-        case '0': nul = 1; break;
-        case 'd':
-            delim = optarg[0] == '\\' && optarg[1] == 'n' ? '\n' : optarg[0] == '\\' && optarg[1] == 't' ? '\t'
-                  : optarg[0] == '\\' && optarg[1] == '0' ? 0 : (unsigned char)optarg[0];
+    /* getopt has no optional arguments, which -i, -l and -e take (attached:
+       -i means -I {}, -l means -L 1, -e means no end-of-file string) */
+    int ai = 1;
+    for (; ai < argc && argv[ai][0] == '-' && argv[ai][1]; ai++) {
+        if (!strcmp(argv[ai], "--")) {
+            ai++;
             break;
-        case 'n': max_args = atoi(optarg); break;
-        case 'L':
-        case 'l': max_lines = atoi(optarg); break;
-        case 'I':
-        case 'i': replace = optarg; break;
-        case 's': max_chars = atol(optarg); break;
-        case 'P': max_procs = atoi(optarg) > 0 ? atoi(optarg) : 64; break;
-        case 'r': no_empty = 1; break;
-        case 't': trace = 1; break;
-        case 'p': prompt = 1; break;
-        case 'x': exact = 1; break;
-        case 'E':
-        case 'e': break;                /* end-of-file strings: not supported, ignored */
-        default: usage();
+        }
+        for (const char *f = argv[ai] + 1; *f; f++) {
+            char c = *f;
+            const char *val = 0;
+            if (strchr("dnLIsPE", c)) {
+                val = f[1] ? f + 1 : ai + 1 < argc ? argv[++ai] : 0;
+                if (!val) {
+                    eprintf("xargs: option requires an argument -- '%c'\n", c);
+                    usage();
+                }
+            } else if (strchr("ile", c)) {
+                val = f + 1;
+            }
+            switch (c) {
+            case '0': nul = 1; break;
+            case 'd':
+                delim = val[0] == '\\' && val[1] == 'n' ? '\n' : val[0] == '\\' && val[1] == 't' ? '\t'
+                      : val[0] == '\\' && val[1] == '0' ? 0 : (unsigned char)val[0];
+                break;
+            case 'n': max_args = atoi(val); break;
+            case 'L': max_lines = atoi(val); break;
+            case 'l': max_lines = *val ? atoi(val) : 1; break;
+            case 'I': replace = val; break;
+            case 'i': replace = *val ? val : "{}"; break;
+            case 's': max_chars = atol(val); break;
+            case 'P': max_procs = atoi(val) > 0 ? atoi(val) : 64; break;
+            case 'r': no_empty = 1; break;
+            case 't': trace = 1; break;
+            case 'p': prompt = 1; break;
+            case 'x': exact = 1; break;
+            case 'E':
+            case 'e': break;            /* end-of-file strings: not supported, ignored */
+            default:
+                eprintf("xargs: unknown option -- '%c'\n", c);
+                usage();
+            }
+            if (val)
+                break;                  /* the rest of the word was the argument */
         }
     }
     static char *echo[] = { "echo" };
-    cmd = optind < argc ? argv + optind : echo;
-    ncmd = optind < argc ? argc - optind : 1;
+    cmd = ai < argc ? argv + ai : echo;
+    ncmd = ai < argc ? argc - ai : 1;
     if (replace)
         max_args = 1, max_lines = 0;
     size_t base = 0;
@@ -255,6 +279,10 @@ int main(int argc, char **argv)
     int eol;
     while (next_item(&it, &eol)) {
         size_t len = strlen(it) + 1;
+        if (exact && base + len > (size_t)max_chars) {
+            eprintf("xargs: argument line too long\n");
+            exit(1);
+        }
         if (n && chars + len > (size_t)max_chars) {
             if (exact) {
                 eprintf("xargs: argument line too long\n");

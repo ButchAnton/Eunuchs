@@ -164,13 +164,19 @@ long do_utimensat(const u64 *a)
     return r;
 }
 
+/*
+ * chown: root may give a file to anyone. The owner may change only the group,
+ * to their effective group (there are no supplementary groups); uid -1, or
+ * the owner's own uid, leaves the owner as it is. A change by anyone but
+ * root clears the set-user-ID and set-group-ID bits.
+ */
 long do_fchownat(const u64 *a)
 {
     struct inode *ip;
     if ((long)a[0] != AT_FDCWD)
         return -EINVAL;
-    if (current_proc()->euid != 0)
-        return -EPERM;                  /* only root gives files away */
+    struct proc *p = current_proc();
+    long uid = (long)a[2], gid = (long)a[3];
     long r = get_inode(a[1], &ip);
     if (r)
         return r;
@@ -180,27 +186,42 @@ long do_fchownat(const u64 *a)
     }
     fs_begin_op(ip->sb);
     ilock(ip);
-    if ((long)a[2] != -1)
-        ip->uid = (u16)a[2];
-    if ((long)a[3] != -1)
-        ip->gid = (u16)a[3];
-    ip->sb->ops->write_inode(ip);
+    if (p->euid != 0 && (p->euid != ip->uid || (uid != -1 && (u16)uid != ip->uid) ||
+                         (gid != -1 && (u16)gid != p->egid && (u16)gid != ip->gid))) {
+        r = -EPERM;                     /* only root gives files away */
+    } else {
+        if (uid != -1)
+            ip->uid = (u16)uid;
+        if (gid != -1)
+            ip->gid = (u16)gid;
+        if (p->euid != 0 && ip->type == I_FILE)
+            ip->mode &= ~(S_ISUID | S_ISGID);
+        ip->sb->ops->write_inode(ip);
+    }
     iunlock(ip);
     fs_end_op(ip->sb);
     iput(ip);
     return r;
 }
 
+/*
+ * faccessat(dirfd, path, mode): as POSIX access(), with the real user and
+ * group ids, so a set-user-ID program can ask what its user may do. (This
+ * call has no flags argument, so no AT_EACCESS: that is faccessat2.)
+ */
 long do_faccessat(const u64 *a)
 {
     struct inode *ip;
     if ((long)a[0] != AT_FDCWD)
         return -EINVAL;
+    if (a[2] & ~7UL)
+        return -EINVAL;                 /* not a combination of R_OK, W_OK, X_OK */
     long r = get_inode(a[1], &ip);
     if (r)
         return r;
+    struct proc *p = current_proc();
     ilock(ip);
-    r = (a[2] & 7) ? vfs_permission(ip, (int)(a[2] & 7)) : 0;
+    r = a[2] ? vfs_access(ip, (int)a[2], p->uid, p->gid) : 0;
     iunlockput(ip);
     return r;
 }
@@ -243,8 +264,9 @@ long do_nanosleep(const u64 *a)
     u64 tb = platform.timebase;
     u64 now = rdtime();
     /*
-     * A restarted call (after a stop/continue) sleeps only until the original
-     * deadline, like Linux's restart_block.
+     * A restarted call (after a stop/continue, or after an SA_RESTART
+     * handler: rt_sigreturn passes the deadline on) sleeps only until the
+     * original deadline, like Linux's restart_block.
      */
     u64 deadline = p->nanosleep_restarting ? p->nanosleep_deadline
                  : now + (u64)req.tv_sec * tb + (u64)req.tv_nsec * tb / 1000000000;

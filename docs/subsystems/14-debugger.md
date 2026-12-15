@@ -76,7 +76,7 @@ The first half of this document covers the kernel side, the second `db`.
 | `PTRACE_GETSIGINFO` | 0x4202 | `struct ptrace_siginfo { i32 si_signo, si_code; u64 si_addr; }`: why it stopped. |
 | `PTRACE_READ`, `PTRACE_WRITE` | 0x4e00, 0x4e01 | Eunuchs: bulk copy, `data` points to `struct ptrace_io { addr; buf; len; }` (at most 1 MiB per call). A debugger reads a whole function or string in one call instead of one word at a time. |
 
-`si_code` values: `SI_USER` (0, sent with `kill`), `TRAP_BRKPT` (1, an `ebreak`; `si_addr` is its pc), `TRAP_EXEC` (5, Eunuchs: after `exec`; `si_addr` is the entry point), `SEGV_MAPERR` (1) and `SEGV_ACCERR` (2) with the faulting address, `ILL_ILLOPC` (1), `BUS_ADRALN` (1). For a stop whose signal is not the last fault the kernel recorded, `si_code` is `SI_USER` and `si_addr` 0.
+`si_code` values: `SI_USER` (0, sent with `kill`), `TRAP_BRKPT` (1, an `ebreak`; `si_addr` is its pc), `TRAP_EXEC` (5, Eunuchs: after `exec`; `si_addr` is the entry point), `SEGV_MAPERR` (1) and `SEGV_ACCERR` (2) with the faulting address, `ILL_ILLOPC` (1), `BUS_ADRALN` (1, a misaligned access), `BUS_ADRERR` (2, a page fault that could not be served: past the end of a mapped file, out of memory, an I/O error). For a stop whose signal is not the fault the kernel recorded, `si_code` is `SI_USER` and `si_addr` 0. The recorded details belong to one delivery: `signal_deliver` clears them after the tracing stop for that signal, so a later stop for the same signal sent with `kill` reports `SI_USER`.
 
 Every request except `TRACEME`, `ATTACH` and `KILL` needs a tracee that the caller traces and that is in a tracing stop; otherwise it fails with `ESRCH`, as on Linux. An unknown request is `EIO`.
 
@@ -88,7 +88,7 @@ Every request except `TRACEME`, `ATTACH` and `KILL` needs a tracee that the call
 | `ptrace_stopped` | In a tracing stop: only the tracer (or SIGKILL) ends it. Also sets the ordinary `stopped`/`stop_sig`. |
 | `ptrace_resume_sig` | The signal the tracer chose when resuming. |
 | `ptrace_exit_report` | Exited, and a tracer that is not the parent has not been told yet. |
-| `si_signo`, `si_code`, `si_addr` | The last fault or trap and its details, for `PTRACE_GETSIGINFO`. |
+| `si_signo`, `si_code`, `si_addr` | A pending fault or trap signal and its details, for `PTRACE_GETSIGINFO`; `si_signo` goes back to 0 once that signal has been delivered. |
 
 All change under `proc_lock`. `ps` and `/proc/<pid>/status` show the state letter `t` for a tracing stop.
 
@@ -147,15 +147,17 @@ Memory goes through `uvm_peek_locked` and `uvm_poke_locked` ([02](02-memory.md#u
 
 ```
 db PROG [ARGS...]          db --args PROG ARGS...          db -p PID [PROG]
-   [-ex CMD]... [-batch]
+   [-ex CMD]... [-x FILE|CMD]... [-batch]          db --help
 ```
 
 - The program is found as given if the name contains `/`, else in the current directory, else in `$PATH` (`/bin`). With `-p` and no program, the name is taken from `/proc/PID/cmdline` and searched the same way.
 - `Reading symbols from X...`; without DWARF it adds `(No debugging symbols found in X: compile with tcc -g for source-level debugging)` and works at the symbol and instruction level.
-- `-ex CMD` (up to 16, also spelled `-x`) runs commands at startup, each echoed as `(db) CMD`. `-batch` then kills (or detaches from) the program and exits 0. `make test` uses this.
+- `-ex CMD` (up to 16, with `-x`) runs commands at startup, each echoed as `(db) CMD`. `-batch` then kills (or detaches from) the program and exits 0. `make test` uses this.
+- `-x FILE` runs the commands in a file, one per line, as gdb's `-x` does; db's `-x` also takes a command: if the argument is not a readable file, it is run as one command, like `-ex`.
+- `--help` (or `-h`) prints the options and the command summary and exits 0; an unknown option prints a short usage message and exits 2.
 - `run` forks; the child calls `PTRACE_TRACEME` and `execv`s the program (arguments split on blanks, no shell, no redirection); db waits for the `exec` SIGTRAP and continues.
 - db ignores SIGINT itself; the child has the default action, so `^C` stops the program (a tracing stop, reported as SIGINT) and returns to the prompt.
-- An empty line repeats `step`, `next`, `stepi`, `nexti`, `continue`, `until`, `finish`, `up`, `down`, `x` and `list` (the last two continue where they stopped).
+- An empty line repeats `step`, `next`, `stepi`, `nexti`, `continue`, `until`, `advance`, `finish`, `up`, `down`, `x` and `list` (the last two continue where they stopped), under any of their names (`s`, `n`, `si`, `ni`, `c`, `cont`, `u`, `fin`, `l`).
 
 ### Commands
 
@@ -166,7 +168,7 @@ db PROG [ARGS...]          db --args PROG ARGS...          db -p PID [PROG]
 | Breakpoints | `break`/`b [LOC] [if COND]`, `tbreak LOC`, `delete`/`d [N...]`, `disable [N...]`, `enable [N...]`, `condition N [COND]`, `ignore N COUNT` |
 | Stack | `backtrace`/`bt`/`where [full] [N]` (`full` adds each frame's locals), `frame`/`f [N]`, `up [N]`, `down [N]` |
 | Data | `print`/`p[/FMT] EXPR`, `output EXPR`, `x[/NFU] [ADDR]`, `display[/FMT] EXPR` (shown at each stop where it can be evaluated), `undisplay [N]`, `set var X = E` (or `set X = E`), `ptype EXPR`, `whatis EXPR` |
-| info | `info breakpoints`, `locals`, `args`, `registers [R]`, `all-registers` (also `float`: f0–f31 as double and hex, and fcsr), `frame`, `line [LOC]`, `symbol ADDR`, `functions [S]`, `variables [S]`, `display`, `source`, `program` |
+| info | `info breakpoints`, `locals`, `args`, `registers [R]`, `all-registers` (also `float`: f0–f31 as double and hex, and fcsr), `frame`, `line [LOC]`, `symbol ADDR`, `functions [S]`, `variables [S]` (from the ELF symbol table, not DWARF as in gdb: names and addresses, no types or files), `display`, `source`, `program` |
 | Source | `list`/`l [LOC \| N,M \| -]`, `disassemble`/`disas [FUNC \| START,END \| START,+LEN]` |
 | Other | `shell CMD`/`!CMD`, `echo TEXT`, `help` |
 

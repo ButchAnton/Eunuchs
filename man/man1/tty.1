@@ -6,7 +6,12 @@ tty \- print the name of the terminal on standard input
 .RB [ \-s ]
 .SH DESCRIPTION
 .B tty
-prints the name of the terminal its standard input is connected to, or
+prints the name of the terminal its standard input is connected to (the
+device in
+.I /dev
+with its device number, found by
+.BR ttyname (3)),
+or
 .B not a tty
 if standard input is not a terminal.
 .SH OPTIONS
@@ -25,9 +30,10 @@ if tty \-s; then echo interactive; fi
 .BR tty (4),
 .BR console (4)
 .SH BUGS
-The name always comes out as
-.IR /dev/console ,
-whatever terminal it is, because the C library's
-.B ttyname
-knows no other.
+Standard input opened on
+.I /dev/tty
+comes out as
+.IR /dev/tty ,
+not the terminal it stands for (see
+.BR ttyname (3)).
 Other arguments are ignored.

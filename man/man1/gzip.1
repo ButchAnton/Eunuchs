@@ -38,7 +38,11 @@ and also accepts the suffixes
 and
 .B .tgz
 (which becomes
-.BR .tar ).
+.BR .tar ),
+giving the output the input's mode and time; with
+.B \-N
+it takes the name (its last component, in the input's directory) and
+time stored in the file instead.
 A file made of several gzip members one after another expands to all
 of them, joined; anything after the last member is ignored with a
 warning.
@@ -61,6 +65,12 @@ standard input is compressed or expanded to standard output.
 will not write compressed data to a terminal unless
 .B \-f
 is given.
+Without
+.B \-f
+(or
+.BR \-c ),
+a symbolic link or a file with several hard links is left alone with a
+warning, as replacing it would change more than the one name.
 .SH OPTIONS
 Options may be combined, as in
 .BR \-dc .
@@ -75,8 +85,8 @@ Expand instead of compressing.
 Keep the input files.
 .TP
 .BR \-f ", " \-\-force
-Overwrite an output file that exists, and write compressed data to a
-terminal.
+Overwrite an output file that exists, write compressed data to a
+terminal, and replace symbolic links and files with several links.
 .TP
 .B \-l
 List each compressed file: its compressed and uncompressed sizes, the
@@ -93,13 +103,15 @@ Report each file's compression ratio on standard error (with
 for each good file).
 .TP
 .B \-q
-Do not warn about trailing garbage.
+Print no warnings (they still give exit status 2).
 .TP
 .B \-n
-Do not store the original name and time when compressing.
+Do not store the original name and time when compressing; when
+expanding, do not use them (the default for expanding).
 .TP
 .B \-N
-Store them (the default).
+Store them when compressing (the default); when expanding, name the
+output and set its time from them.
 .TP
 .BR \-1 " ... " \-9
 How hard to look for repeated strings: from
@@ -110,8 +122,11 @@ How hard to look for repeated strings: from
 .BR \-6 .
 .SH EXIT STATUS
 0 on success; 1 if any file could not be read, written or expanded,
-was not in gzip format, had an unknown suffix, or would have
-overwritten a file; 1 also for a bad option.
+or was not in gzip format, and for a bad option; otherwise 2 if there
+was a warning: an unknown suffix, a file that already has a
+.B .gz
+suffix, an output file that exists, a directory, a symbolic link or a
+file with several links left alone, or trailing garbage.
 .SH EXAMPLES
 .EX
 gzip notes.txt                  # notes.txt.gz
@@ -126,10 +141,6 @@ gzip \-l src.tar.gz
 .BR cksum (1),
 .BR crc32 (1)
 .SH BUGS
-The original name and time stored in a compressed file are not used
-when expanding: the output is named from the input file's name and gets
-its mode and time.
-.PP
 There are no
 .BR \-r ,
 .BR \-S ,
@@ -140,9 +151,3 @@ or
 options, and
 .B "gunzip \-f"
 does not pass through data that is not compressed.
-A symbolic link is compressed as the file it points to (and the link
-removed), and files with several hard links are compressed like any
-other; GNU refuses both without
-.BR \-f .
-Errors give exit status 1, where GNU gives 1 for errors and 2 for
-warnings.

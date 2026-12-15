@@ -39,6 +39,7 @@ static int no_owner, no_group, numeric, human, kblocks = 1, show_blocks, show_in
 static int classify, slash_dirs, file_type, color, use_ctime, dirs_first, quoting = -1;
 static int ignore_backups, time_style = T_DEFAULT, width;
 static char *hide[16];
+static char hide_soft[16];              /* from --hide: -a and -A show them again */
 static int nhide;
 static int status;
 
@@ -202,14 +203,22 @@ static const char *color_for(struct ent *e)
     if (S_ISLNK(m))
         return crule("ln");
     if (S_ISDIR(m)) {
+        if ((m & S_ISVTX) && (m & 0002) && crule("tw"))
+            return crule("tw");
         if ((m & 0002) && crule("ow"))
             return crule("ow");
+        if ((m & S_ISVTX) && crule("st"))
+            return crule("st");
         return crule("di");
     }
     if (S_ISCHR(m))
         return crule("cd");
+    if (S_ISBLK(m))
+        return crule("bd");
     if (S_ISFIFO(m))
         return crule("pi");
+    if (S_ISSOCK(m))
+        return crule("so");
     if ((m & S_ISUID) && crule("su"))
         return crule("su");
     if ((m & S_ISGID) && crule("sg"))
@@ -314,6 +323,8 @@ static char type_char(struct ent *e)
         return '|';
     if (S_ISLNK(m))
         return '@';
+    if (S_ISSOCK(m))
+        return '=';
     if (classify && S_ISREG(m) && (m & 0111))
         return '*';
     return 0;
@@ -552,7 +563,7 @@ static void list_long(struct ent *v, int n)
         if (l > uw) uw = l;
         l = strlen(id_name(e->st.st_gid, 1));
         if (l > gw) gw = l;
-        if (S_ISCHR(e->st.st_mode)) {
+        if (S_ISCHR(e->st.st_mode) || S_ISBLK(e->st.st_mode)) {
             l = snprintf(b, sizeof(b), "%u", e->st.st_rdev >> 8);
             if (l > majw) majw = l;
             l = snprintf(b, sizeof(b), "%u", e->st.st_rdev & 0xff);
@@ -589,16 +600,19 @@ static void list_long(struct ent *v, int n)
         }
         unsigned m = e->st.st_mode;
         char mode[11];
-        mode[0] = S_ISDIR(m) ? 'd' : S_ISCHR(m) ? 'c' : S_ISFIFO(m) ? 'p' : S_ISLNK(m) ? 'l' : '-';
+        mode[0] = S_ISDIR(m) ? 'd' : S_ISCHR(m) ? 'c' : S_ISBLK(m) ? 'b' : S_ISFIFO(m) ? 'p' :
+                  S_ISLNK(m) ? 'l' : S_ISSOCK(m) ? 's' : '-';
         for (int k = 0; k < 9; k++)
             mode[1 + k] = m & (0400 >> k) ? "rwxrwxrwx"[k] : '-';
         if (m & S_ISUID)
             mode[3] = mode[3] == 'x' ? 's' : 'S';
         if (m & S_ISGID)
             mode[6] = mode[6] == 'x' ? 's' : 'S';
+        if (m & S_ISVTX)
+            mode[9] = mode[9] == 'x' ? 't' : 'T';
         mode[10] = 0;
         char size[48];
-        if (S_ISCHR(m))
+        if (S_ISCHR(m) || S_ISBLK(m))
             snprintf(size, sizeof(size), "%*u, %*u", majw, e->st.st_rdev >> 8, minw,
                      e->st.st_rdev & 0xff);
         else if (human)
@@ -748,6 +762,8 @@ static int hidden(const char *name)
     if (ignore_backups && n && name[n - 1] == '~')
         return 1;
     for (int i = 0; i < nhide; i++) {
+        if (hide_soft[i] && (show_all || almost_all))
+            continue;
         /* simple glob: * and ? */
         const char *p = hide[i], *s = name, *star = 0, *ss = 0;
         while (*s) {
@@ -935,8 +951,10 @@ static int long_opt(const char *a, int *i, int argc, char **argv)
     else if (!strcmp(key, "ignore-backups")) ignore_backups = 1;
     else if (!strcmp(key, "ignore") || !strcmp(key, "hide")) {
         NEEDVAL();
-        if (nhide < 16)
+        if (nhide < 16) {
+            hide_soft[nhide] = key[0] == 'h';
             hide[nhide++] = xstrdup(val);
+        }
     } else if (!strcmp(key, "group-directories-first")) dirs_first = 1;
     else if (!strcmp(key, "full-time")) { format = F_LONG; time_style = T_FULL; }
     else if (!strcmp(key, "time-style")) {

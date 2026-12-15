@@ -220,7 +220,22 @@ without a precision, just the digits needed.
 .B n
 Store the number of characters written so far in the
 .I int
-that the argument points to.
+that the argument points to, or, with a length modifier, in the
+.I "signed char"
+.RB ( hh ),
+.I short
+.RB ( h ),
+.I long
+.RB ( l ),
+.I "long long"
+.RB ( ll ),
+.I size_t
+.RB ( z ),
+.I intmax_t
+.RB ( j )
+or
+.I ptrdiff_t
+.RB ( t ).
 .TP
 .B %
 A
@@ -331,10 +346,6 @@ silently cut.
 An unknown conversion is printed as it was written (the
 .B %
 and the character), to make the mistake visible.
-.B %n
-always stores an
-.IR int ,
-whatever its length modifier.
 .PP
 .B vfprintf
 returns \-1 while an earlier error is still set on the stream, even if

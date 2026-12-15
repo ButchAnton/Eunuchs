@@ -590,10 +590,10 @@ void xtrace(char **argv, int argc, struct assign *as)
 
 static int exec_cond(struct cnode *c);
 
-static int exec_external_now(char **argv, char **env) __attribute__((noreturn));
-static int exec_external_now(char **argv, char **env)
+/* Run cmd (found in $PATH) with argv; argv[0] may differ from cmd (exec -a). */
+static int exec_external_now(const char *cmd, char **argv, char **env) __attribute__((noreturn));
+static int exec_external_now(const char *cmd, char **argv, char **env)
 {
-    const char *cmd = argv[0];
     char *path = path_lookup(cmd);
     if (!path) {
         if (strchr(cmd, '/')) {
@@ -612,7 +612,8 @@ static int exec_external_now(char **argv, char **env)
     execve(path, argv, env);
     int e = errno;
     if (e == ENOEXEC) {
-        /* a script without #!: run it with this shell */
+        /* the kernel runs #! scripts itself; a file it can't execute at
+           all (a text file without #!) is run as an esh script */
         int n = 0;
         while (argv[n])
             n++;
@@ -731,6 +732,61 @@ static int status_of_builtin(const struct builtin *b, int argc, char **argv)
 /* Precommand modifiers: command, builtin, exec, noglob, nocorrect, - */
 enum { PM_NONE = 0, PM_COMMAND = 1, PM_BUILTIN = 2, PM_EXEC = 4 };
 
+/* exec's options (zsh): -c clears the environment, -l prefixes argv[0]
+ * with '-' (a login shell), -a NAME sets argv[0]. Returns the index of
+ * the command in argv (argc if there is none), or -1 after an error. */
+static int exec_options(char **argv, int argc, const char **argv0, int *clear, int *login)
+{
+    int i = 1;
+    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
+        if (!strcmp(argv[i], "--")) {
+            i++;
+            break;
+        }
+        for (const char *c = argv[i] + 1; *c; c++) {
+            if (*c == 'c') {
+                *clear = 1;
+            } else if (*c == 'l') {
+                *login = 1;
+            } else if (*c == 'a') {
+                if (c[1]) {
+                    *argv0 = c + 1;
+                } else if (i + 1 < argc) {
+                    *argv0 = argv[++i];
+                } else {
+                    sh_error("exec: argument expected: -a");
+                    return -1;
+                }
+                break;
+            } else {
+                sh_error("exec: bad option: -%c", *c);
+                return -1;
+            }
+        }
+    }
+    return i;
+}
+
+/* The environment of exec -c: only the command's own assignments. */
+static char **assign_environ(struct assign *as)
+{
+    int n = 0;
+    for (struct assign *a = as; a; a = a->next)
+        n++;
+    char **env = amalloc((n + 1) * sizeof(char *));
+    n = 0;
+    for (struct assign *a = as; a; a = a->next) {
+        const char *v = var_get(a->name);
+        char *e = amalloc(strlen(a->name) + strlen(v ? v : "") + 2);
+        strcpy(e, a->name);
+        strcat(e, "=");
+        strcat(e, v ? v : "");
+        env[n++] = e;
+    }
+    env[n] = 0;
+    return env;
+}
+
 static int is_dir_path(const char *p)
 {
     struct stat st;
@@ -744,6 +800,8 @@ static int exec_simple(struct node *n, int flags)
     int nraw = n->nwords;
     int exflags = EX_FULL;
     int mods = 0;
+    const char *exec_argv0 = 0;
+    int exec_clear = 0, exec_login = 0;
 
     /* noglob / nocorrect / - act on the raw words */
     while (nraw > 0) {
@@ -757,14 +815,27 @@ static int exec_simple(struct node *n, int flags)
         nraw--;
     }
 
-    if (nraw > 0 && is_declare_builtin(raw[0]) && !n->assigns) {
-        struct fdsave save = { 0 };
-        if (apply_redirs(n->redirs, &save) < 0) {
-            restore_fds(&save);
+    /* declaration builtins see their words unexpanded (local a=$x keeps
+       spaces); builtin/command in front of one change nothing */
+    while (nraw > 1 && (!strcmp(raw[0], "builtin") || !strcmp(raw[0], "command")) &&
+           is_declare_builtin(raw[1])) {
+        raw++;
+        nraw--;
+    }
+    if (nraw > 0 && is_declare_builtin(raw[0])) {
+        /* prefix assignments (X=1 export Y) last for the builtin only */
+        struct tmpvar tv[16];
+        int nt = tmp_assign(n->assigns, tv, 16, 0);
+        if (nt < 0) {
+            tmp_restore(tv, -nt);
             return 1;
         }
-        int st = builtin_declare(raw, nraw);
+        struct fdsave save = { 0 };
+        int st = 1;
+        if (apply_redirs(n->redirs, &save) == 0)
+            st = builtin_declare(raw, nraw);
         restore_fds(&save);
+        tmp_restore(tv, nt);
         return st;
     }
 
@@ -779,8 +850,18 @@ static int exec_simple(struct node *n, int flags)
             mods |= PM_COMMAND;
         } else if (argc > 1 && !strcmp(argv[0], "builtin")) {
             mods |= PM_BUILTIN;
-        } else if (argc > 1 && !strcmp(argv[0], "exec") && argv[1][0] != '-') {
+        } else if (argc > 1 && !strcmp(argv[0], "exec")) {
+            int used = exec_options(argv, argc, &exec_argv0, &exec_clear, &exec_login);
+            if (used < 0)
+                return 1;
+            if (used == argc) {
+                /* options but no command: only the redirections act */
+                argc = 1;
+                break;
+            }
             mods |= PM_EXEC;
+            argv += used - 1;
+            argc -= used - 1;
         } else {
             break;
         }
@@ -881,7 +962,22 @@ static int exec_simple(struct node *n, int flags)
             child_reset_signals();
             term_take();
         }
-        exec_external_now(argv, var_environ());
+        char *cmdpath = argv[0];
+        if (exec_argv0 || exec_login) {
+            const char *a0 = exec_argv0 ? exec_argv0 : argv[0];
+            char **nv = amalloc((argc + 1) * sizeof(char *));
+            memcpy(nv, argv, (argc + 1) * sizeof(char *));
+            if (exec_login) {
+                char *l = amalloc(strlen(a0) + 2);
+                l[0] = '-';
+                strcpy(l + 1, a0);
+                nv[0] = l;
+            } else {
+                nv[0] = (char *)a0;
+            }
+            argv = nv;
+        }
+        exec_external_now(cmdpath, argv, exec_clear ? assign_environ(n->assigns) : var_environ());
     }
     struct node *x = amalloc(sizeof(*x));   /* the child execs the expanded words */
     *x = *n;
@@ -897,7 +993,7 @@ static int exec_ext_child(struct node *n, int flags)
         _exit(1);
     for (struct assign *a = n->assigns; a; a = a->next)
         assign_do(a, V_EXPORT);
-    exec_external_now(n->words, var_environ());
+    exec_external_now(n->words[0], n->words, var_environ());
 }
 
 /* zsh runs the last stage of a pipeline in the shell itself, so
@@ -1311,10 +1407,17 @@ static int file_test(const char *op, const char *path)
     case 'x': return access(path, X_OK) == 0;
     case 'u': return stat(path, &st) == 0 && (st.st_mode & S_ISUID);
     case 'g': return stat(path, &st) == 0 && (st.st_mode & S_ISGID);
-    case 'k': return 0;
+    case 'k': return stat(path, &st) == 0 && (st.st_mode & S_ISVTX);
     case 'O': return stat(path, &st) == 0 && st.st_uid == geteuid();
     case 'G': return stat(path, &st) == 0 && st.st_gid == getegid();
-    case 'N': return stat(path, &st) == 0;
+    case 'N': {
+        /* the access time is not newer than the modification time (efs keeps
+           no access time, st_atim is st_mtim, so this holds for every file) */
+        if (stat(path, &st) < 0)
+            return 0;
+        struct timespec a = st.st_atim, m = st.st_mtim;
+        return a.tv_sec < m.tv_sec || (a.tv_sec == m.tv_sec && a.tv_nsec <= m.tv_nsec);
+    }
     }
     return 0;
 }
@@ -1483,7 +1586,9 @@ int run_file(const char *path, int must_exist)
     const char *saved = sh.script_name;
     int saved_line = sh.lineno;
     sh.script_name = path;
+    sh.file_depth++;
     int st = run_string(text, path);
+    sh.file_depth--;
     if (sh.returning) {
         st = sh.exit_status;
         sh.returning = 0;

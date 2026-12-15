@@ -61,16 +61,20 @@ output).
 Print each number with the
 .BR printf (3)
 .IR format ,
-which must contain one floating-point conversion such as
+which must contain exactly one floating-point conversion
+.RB ( %e ,
+.BR %f ,
 .BR %g ,
-.B %f
-or
-.BR %e ,
-as in
-.BR "seq \-f img%03.0f.png 1 10" .
+.BR %a
+or their capitals, with flags, width and precision), as in
+.BR "seq \-f img%03.0f.png 1 10" ;
+the rest is copied, with
+.B %%
+for a percent sign.
+Any other format is refused.
 .SH EXIT STATUS
-0 on success; 1 for a bad number, an increment of zero, or wrong
-arguments.
+0 on success; 1 for a bad number, an increment of zero, a bad format,
+or wrong arguments.
 .SH EXAMPLES
 .EX
 seq 5
@@ -84,11 +88,6 @@ for i in $(seq 3); do echo $i; done
 .BR expr (1),
 .BR printf (3)
 .SH BUGS
-The
-.B \-f
-format is not checked: a conversion other than a floating-point one, or
-more than one, prints garbage or worse.
-.PP
 Numbers are held as C doubles, so integers past about 9e15 lose
 precision.
 There are no long options.

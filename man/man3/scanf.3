@@ -138,12 +138,31 @@ A pointer, in hexadecimal, into a
 .TP
 .B n
 Nothing is read; the number of characters read so far is stored in an
-.IR "int *" .
+.IR "int *" ,
+or with
+.BR hh ,
+.BR h ,
+.B l
+or
+.B ll
+in a
+.IR "signed char *" ,
+.IR "short *" ,
+.I "long *"
+or
+.IR "long long *"
+.RB ( j ,
+.B z
+and
+.B t
+are
+.IR long ).
 It does not count as a conversion.
 .TP
 .B %
 A literal
-.BR % .
+.BR % ,
+after any white space.
 .SH RETURN VALUE
 The number of fields stored, which may be fewer than asked for if the
 input ran out or did not match; or
@@ -180,14 +199,6 @@ without a width can overflow the buffer; always give one.
 .BR getline (3),
 .BR printf (3)
 .SH BUGS
-.B %%
-does not skip white space before the
-.BR % ,
-as C requires.
-.B %n
-always stores an
-.IR int ,
-whatever its length modifier.
 There are no wide-character conversions
 .RB ( %lc ,
 .BR %ls ),

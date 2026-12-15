@@ -40,8 +40,9 @@ What it does not do (see Limitations for the details):
 | Invocation | Meaning |
 |---|---|
 | `esh` | Interactive if stdin and stderr are terminals; otherwise read commands from stdin, line by line. |
-| `esh -c 'commands' [name [args...]]` | Run a string. `name` becomes `$0`, `args` the positional parameters. |
+| `esh -c 'commands' [name [args...]]` | Run a string. `name` becomes `$0`, `args` the positional parameters, whatever they look like: options are not looked for after the string (`esh -c 'echo $0' -x` prints `-x`). |
 | `esh file [args...]` | Run a script. |
+| `esh -s [args...]` | Read commands from stdin even with arguments; they become the positional parameters. |
 | `esh -i` | Interactive even without a terminal: prompts, but no job control or editor (`rshd` uses this). |
 | `esh -l`, or `argv[0]` starting with `-` | Login shell: also reads `/etc/esh_profile` and `~/.esh_profile`. |
 | `-x -e -u -v -f`, `-o option` | As with `set` (trace, errexit, nounset, verbose, no globbing; any option by name). |
@@ -50,6 +51,8 @@ What it does not do (see Limitations for the details):
 Invoked as `sh`, esh turns on `shwordsplit`, so POSIX scripts that rely on `$var` splitting behave as expected.
 
 Interactive shells read `/etc/eshrc` and then `~/.eshrc` (for root, `/.eshrc`). The shipped `/etc/eshrc` turns on `autocd autopushd pushdsilent pushdignoredups correct histignoredups histignorespace`, sets `PROMPT='%F{green}%n@%m%f:%F{blue}%~%f%# '`, sets `RPROMPT` to show a non-zero exit status in red, and defines a few aliases (`ls` with `--color=auto`, `ll`, `la`, `l`, `..`, `...`, `h`, `j`, `d`).
+
+An error in a start-up file, or in any file run with `source` or `.`, is reported with the file and line (`/etc/eshrc:12: command not found: foo`); errors in commands typed at the prompt say just `esh:`.
 
 ### Syntax
 
@@ -94,7 +97,8 @@ Redirections apply to builtins and functions too (they are undone afterwards). `
 #### Conditions: `[[ ... ]]`
 
 - **Unary.**
-  - file tests: `-e -f -d -c -p -s -r -w -x -u -g -O -G -N`, and `-h`/`-L` (a symbolic link, by `lstat`; the others follow links);
+  - file tests: `-e`/`-a` (exists), `-f -d -c -b -p -S` (regular file, directory, character device, block device, FIFO, socket), `-s` (not empty), `-r -w -x`, `-u -g -k` (set-user-ID, set-group-ID, sticky bit), `-O -G` (owned by the effective user, group), and `-h`/`-L` (a symbolic link, by `lstat`; the others follow links);
+  - `-N` is true if the file's access time is not newer than its modification time; efs keeps no access time (the access time reported is the modification time), so it is true for every file that exists;
   - `-n` and `-z` for strings;
   - `-t fd`;
   - `-o option` (true if the option is on);
@@ -131,7 +135,7 @@ Each word is expanded in this order:
    - Results are sorted.
    - A pattern that matches nothing is an error: `esh: no matches found: *.xyz`, and the command does not run. With `unsetopt nomatch` the pattern stays as it is.
    - Characters that came from a variable or a substitution are never treated as wildcards.
-6. **Quote removal.** `'...'` is literal. `"..."` allows `$`, `` ` `` and `\` escapes. `$'...'` understands `\n \t \e \xHH \uHHHH \0NNN \cX`.
+6. **Quote removal.** `'...'` is literal. `"..."` allows `$`, `` ` `` and `\` escapes. `$'...'` understands `\n \t \e \xHH \uHHHH \NNN \cX` (`\NNN` is up to three octal digits).
 
 An unquoted expansion that comes out empty is removed: `echo $unset x` passes one argument. `""` and `"$unset"` are kept as empty arguments.
 
@@ -177,10 +181,11 @@ Special parameters:
 
 ### Variables
 
-- **Assignment.** `name=value`, `name+=more` (append), `arr=(a b c)`, `arr+=(d)`, `arr[3]=x`. Assignments before a command (`LANG=C cmd`) apply to that command only.
+- **Assignment.** `name=value`, `name+=more` (append), `arr=(a b c)`, `arr+=(d)`, `arr[3]=x`. Assignments before a command (`LANG=C cmd`) apply to that command only; before a builtin, a declaration builtin included (`X=1 export Y`), they last while it runs.
 - **Declarations.** `typeset`/`declare`/`local` declare variables with attributes:
   - `-x` export, `-r` read-only, `-i` integer (values are evaluated arithmetically), `-a` array, `-l`/`-u` lower/upper case;
-  - `-g` makes a declaration global; `-p` prints.
+  - `-A` is the same as `-a` (there are no associative arrays);
+  - `-g` makes a declaration global; `-p` prints; `-f` lists functions (or prints the named ones); `export -n` un-exports.
 - **Scope.** Inside a function, `typeset` and `local` create function-local variables. Scoping is dynamic, as in zsh: functions called from there see the local.
 - **Exporting.** `export` and `readonly` act globally. `integer` is `typeset -i`.
 - **Unsetting.** `unset name` removes a variable; `unset -f name` removes a function.
@@ -197,7 +202,7 @@ Special parameters:
   - `alias name='text'` replaces `name` when it is the first word of a command; `alias` with no arguments lists them.
   - An alias whose value ends in a space also expands the next word.
   - Aliases are expanded when a line is parsed, so one defined on a line takes effect from the next line.
-- **Lookup order** for a command name: functions, then builtins, then `$PATH`. `command name` skips functions; `builtin name` runs only a builtin; `noglob cmd` turns off globbing for that command; `exec cmd` replaces the shell.
+- **Lookup order** for a command name: functions, then builtins, then `$PATH`. `command name` skips functions; `builtin name` runs only a builtin; `noglob cmd` turns off globbing for that command; `exec cmd` replaces the shell. `exec` takes zsh's options: `-a name` runs the command with `name` as its `argv[0]`, `-l` puts a `-` in front of `argv[0]` (a login shell), and `-c` runs it with an empty environment (only its own assignments); any other option is an error.
 - **Describing names.** `whence`/`type`/`which` say what a name is, in zsh's three styles: `type ll` prints `ll is an alias for ls -l`; `which cd` prints `cd: shell built-in command`; `whence ls` prints `/bin/ls`.
 - **Unknown commands.** If a name isn't found you get `esh: command not found: foo`. With `correct` on, esh also prints `esh: did you mean 'foo2'?` when another command is within one or two edits (`sl` → `ls`, `ehco` → `echo`).
 
@@ -207,14 +212,14 @@ Special parameters:
 
 | Group | Builtins |
 |---|---|
-| Directories | `cd [dir \| - \| +n \| -n \| old new]`, `pushd [dir \| +n]`, `popd [+n]`, `dirs [-v] [-c]`, `pwd` |
-| Output and input | `echo [-neE]` (interprets escapes, like zsh), `print [-nrlNPs] [-u fd]` (`-P`: prompt escapes, `-l`: one per line, `-s`: into history), `printf format args` (`%s %b %q %c %d %i %u %o %x %X`, widths, `*`; the format is reused for extra arguments), `read [-rs] [-p prompt] [-t secs] [-n n] [-A array] [-d delim] [name?prompt] [names]` |
-| Variables and options | `typeset`, `declare`, `local`, `export`, `readonly`, `integer`, `unset`, `set [-euxvfC] [-o opt] [-A arr] [-- args]`, `setopt`, `unsetopt`, `shift [n]`, `getopts` |
-| Control | `source`/`.` (searches `$PATH` if the file isn't in the current directory), `eval`, `exec`, `exit`/`logout`/`bye`, `return`, `break [n]`, `continue [n]`, `trap`, `true`, `false`, `:`, `let` |
-| Lookup | `alias`, `unalias`, `type`, `whence [-vcpa]`, `which`, `command [-vV]`, `builtin`, `functions`, `unfunction`, `rehash`/`hash` |
-| Jobs | `jobs [-lp]`, `fg [%job]`, `bg [%job]`, `wait [%job \| pid]`, `kill [-sig \| -s sig] %job \| pid...`, `kill -l`, `disown [%job]` |
+| Directories | `cd`/`chdir [dir \| - \| +n \| -n \| old new]`, `pushd [dir \| +n]`, `popd [+n]`, `dirs [-v] [-c]`, `pwd` |
+| Output and input | `echo [-neE]` (interprets escapes, like zsh), `print [-nrlNPs] [-u fd]` (`-P`: prompt escapes, `-l`: one per line, `-s`: into history), `printf format args` (`%s %b %q %c %d %i %u %o %x %X`, widths, `*`; the format is reused for extra arguments), `read [-rs] [-p prompt] [-t secs] [-n n \| -k n] [-A array] [-d delim] [name?prompt] [names]` (`-e -q -E` are accepted and ignored) |
+| Variables and options | `typeset`, `declare`, `local`, `export`, `readonly`, `integer`, `unset`, `set [-euxvfmC] [-o opt] [-A arr] [-- args]` (`-m`: job control), `setopt`, `unsetopt`, `shift [n]`, `getopts` |
+| Control | `source`/`.` (searches `$PATH` if the file isn't in the current directory), `eval`, `exec [-cl] [-a name]`, `exit`/`logout`/`bye`, `return`, `break [n]`, `continue [n]`, `trap` (`-l` lists signals, `-p` the traps), `true`, `false`, `:`, `let` |
+| Lookup | `alias`, `unalias`, `type`, `whence [-vcpwa]` (`-w`: `name: builtin`, ...), `which`, `command [-vV]`, `builtin`, `functions`, `unfunction`, `rehash`/`hash` |
+| Jobs | `jobs [-lp]` (on stdout, so `jobs -p \| xargs kill` works), `fg [%job]`, `bg [%job]`, `wait [%job \| pid]`, `kill [-sig \| -s sig \| -n sig] %job \| pid...`, `kill -l`, `disown [%job]` |
 | Conditions | `test`, `[` |
-| Other | `history [n \| -c \| -n]`, `umask [-S] [mode]`, `help` |
+| Other | `history [n \| -a \| -c \| -n]` (`-a`: all of it), `umask [-S] [mode]`, `help` |
 | zsh compatibility | `autoload`, `compinit`, `zstyle`, `emulate` (accepted and ignored, so zsh start-up files don't fail) |
 
 **Traps.**
@@ -328,7 +333,7 @@ How completion behaves:
 
 ### Prompts
 
-`PROMPT` (or `PS1`), `RPROMPT` (or `RPS1`, shown at the right edge of the first line), `PS2` and `PS4` (the `xtrace` prefix) use zsh's escapes:
+`PS1` is the main prompt; when it is not set, `PROMPT` is used (they are separate variables, and `PS1` wins when both are set). `RPROMPT` (or, when it is not set, `RPS1`) is shown at the right edge of the first line, `RPROMPT2` at the right of continuation lines. These, `PS2` and `PS4` (the `xtrace` prefix) use zsh's escapes:
 
 | Escape | Value |
 |---|---|
@@ -448,13 +453,14 @@ The expander builds each output word as a `struct field` with two buffers:
 - `stopped`, `notified`, `fg`, `disowned`, the command `text`;
 - the terminal modes saved when it stopped (`tmodes`), restored by `fg`.
 
-`cur_job`/`prev_job` are the `+` and `-` jobs. A job lives from launch until it is reaped and reported.
+`cur_job`/`prev_job` are the `+` and `-` jobs. A job lives from launch until it is reaped and reported. It is created with `fg` set, cleared when it goes to the background or stops, so `jobs` (which writes to stdout; `job_print` sends notifications to stderr) never lists the pipeline it is itself running in (`jobs -p | xargs kill`).
 
 ### The global state
 
 `struct sh sh` (in `main.c`) holds:
 
 - `last_status`, `interactive`, `in_child`;
+- `script_name` (`$0`), `lineno` and `file_depth` (how many scripts or sourced files are running): `err_prefix` gives `esh` for an interactive shell's own commands and `FILE:LINE` inside a file, start-up files included;
 - the terminal: `tty_fd`, `pgid`, `term_ok` (the terminal answers queries), `cols`/`rows`;
 - control-flow counters: `func_depth`, `loop_depth`, `breaking`, `continuing`, `returning`, `exit_status`, `errexit_ok`;
 - `script_name`, `lineno`.
@@ -485,7 +491,7 @@ For each command (`repl`):
 1. Mark the arena.
 2. Reap jobs and print notifications.
 3. Run pending traps and the `precmd` hook.
-4. Expand `PROMPT` and `RPROMPT`, and read a line (`zle_read`; or print the prompt and read plainly without the editor).
+4. Expand `PS1` (or `PROMPT`) and `RPROMPT`, and read a line (`zle_read`; or print the prompt and read plainly without the editor).
 5. While `parse_check` says the text is incomplete, read another line with `PS2`, replacing `%_` with the open construct.
 6. Apply history expansion (printing the result if it changed anything), add the line to the history, and run `preexec`.
 7. `run_string`, then release the arena.
@@ -570,7 +576,7 @@ Values go through `emit_values`. Inside quotes, arrays are joined, or kept apart
 6. **External commands.**
    - The parent looks the name up first (`path_lookup`, with a 64-entry cache), so an unknown command costs no fork. It prints `command not found` (plus a suggestion with `correct`), or `cd`s for `autocd`.
    - Otherwise it forks a one-process job (`run_in_child`). The child applies redirections and assignments and calls `exec_external_now`.
-   - That uses `execve` with `var_environ()`. A file that isn't a binary (`ENOEXEC`) is run as an esh script.
+   - That uses `execve` with `var_environ()` (`exec -c`: only the command's own assignments). The kernel runs `#!` scripts itself; a file it cannot run at all (`ENOEXEC`: a text file without `#!`) is run as an esh script.
    - Exit statuses: 127 for not found, 126 for not executable.
 7. **Already in a child** (`EF_FORKED`). A command in tail position of a subshell or pipeline stage execs directly, without another fork.
 

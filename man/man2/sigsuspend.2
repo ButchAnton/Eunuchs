@@ -38,8 +38,11 @@ set to
 .SH ERRORS
 .TP
 .B EINTR
-A signal arrived (it may have been one that stopped the process, which
-was then continued).
+A signal arrived and its handler ran.
+A signal without a handler that stops the process does not end the
+wait: when the process is continued,
+.B sigsuspend
+waits on.
 .TP
 .B EFAULT
 .I mask
@@ -49,7 +52,7 @@ The system call is
 .BR rt_sigsuspend ,
 number 133, as on Linux for RISC-V, but with a 32-bit mask and no size
 argument.
-It is never restarted, whatever
+After a handler it is never restarted, whatever
 .BR SA_RESTART .
 .B pause
 is a library function.

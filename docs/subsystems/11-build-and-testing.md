@@ -23,7 +23,7 @@ Out of scope: the efs on-disk format and the fsck rules (see the filesystem docu
 | `user/user.ld` | User linker script: static binaries at `0x10000`, three `PT_LOAD` segments (r-x, r--, rw-) |
 | `tools/gen_ksyms.py` | Turns `nm -n` output into `ksyms.S` (the `.ksyms` section); with empty input, an empty table for pass 1 |
 | `tools/mkfs/mkfs.c` | Host tool: `mkfs IMAGE SIZE_MB SPEC...` builds `build/fs.img`; `mkfs --check IMAGE` is fsck |
-| `tools/run_tests.py` | `make test`: the multi-boot scenario (22 stages), console "expect", network harness, logs and pcaps |
+| `tools/run_tests.py` | `make test`: the multi-boot scenario (38 stages), console "expect", network harness, logs and pcaps |
 | `tools/ci.py` | `make ci`: clean build, host tests, `make test` on 4 and 1 CPUs, soak, replay check; summary |
 | `tools/timeout.py` | Runs a command and kills it after N seconds (exit 124); used because QEMU ignores `SIGALRM` |
 | `kernel/include/ktest.h` | `KTEST()` registration macro and the `KT_EXPECT*`/`KT_ASSERT` macros |
@@ -380,7 +380,7 @@ KTEST RESULT: PASS|FAIL
 
 ### The user test run (`utest`)
 
-With `utest` (no value) `kinit` spawns `/bin/init -1 /bin/utests`, which runs `utests` once and exits with its status. `utests` runs all 49 entries of its `tests[]` table in order. Each prints `[ RUN      ]`, calls `dbg_mark(name)` (a trace marker), and prints `[       OK ]` or `[  FAILED  ]`. `CHECK(cond)` prints the file and line and marks the test failed. At the end it writes `/persist.txt` ("survives reboots") for the next stage and prints `UTEST RESULT:`.
+With `utest` (no value) `kinit` spawns `/bin/init -1 /bin/utests`, which runs `utests` once and exits with its status. `utests` runs all 56 entries of its `tests[]` table in order. Each prints `[ RUN      ]`, calls `dbg_mark(name)` (a trace marker), and prints `[       OK ]` or `[  FAILED  ]`. `CHECK(cond)` prints the file and line and marks the test failed. At the end it writes `/persist.txt` ("survives reboots") for the next stage and prints `UTEST RESULT:`.
 
 With `utest=<mode>`, `kinit` passes the mode as `argv[1]` and `utests` runs `scenario(mode)` instead of the suite. After `ktest` and/or `utest`, if `tracedump=<path>` is set, `kinit` writes the trace buffer to that host path through semihosting, then calls `platform_exit(failed ? 1 : 0)`.
 
@@ -393,7 +393,7 @@ python3 tools/run_tests.py --qemu "$(QEMU) $(QEMUBASE)" --image build/fs.img \
     --mkfs build/tools/mkfs --timeout $(TEST_TIMEOUT) --append "$(APPEND)"
 ```
 
-The 22 stages, in order:
+The 38 stages, in order:
 
 | # | Stage | Kind | Options / action | Pass criteria |
 |---|---|---|---|---|
@@ -413,12 +413,28 @@ The 22 stages, in order:
 | 14 | `swap` | interactive | boots with `-m 64M`; see below | every expected string within its timeout |
 | 15 | `vm tools` | interactive | default memory; see below | every expected string within its timeout |
 | 16 | `interactive shell` | interactive | see below | every expected string within its timeout |
-| 17 | `toolchain and editors` | interactive | see below | every expected string within its timeout |
-| 18 | `boot loader, reboot` | interactive | on its own copy of the disk; see below | every expected string within its timeout |
-| 19 | `host share (9p)` | interactive | boots with `build/test-share` shared as `host`; see below | every expected string within its timeout |
-| 20 | `host share, Mac side` | host | checks `build/test-share` on the Mac | see below |
-| 21 | `network` | network | `net_basics` | script completes without exception |
-| 22 | `network, 5% loss` | network | `net.drop=5`, `net_lossy` | script completes |
+| 17 | `text tools` | interactive | see below | every expected string within its timeout |
+| 18 | `sed, find, xargs` | interactive | see below | every expected string within its timeout |
+| 19 | `file and system tools` | interactive | see below | every expected string within its timeout |
+| 20 | `gzip, tar, diff, bc, awk` | interactive | see below | every expected string within its timeout |
+| 21 | `time, mounts, links` | interactive | see below | every expected string within its timeout |
+| 22 | `manual` | interactive | see below | every expected string within its timeout |
+| 23 | `text tool fixes` | interactive | see below | every expected string within its timeout |
+| 24 | `command fixes` | interactive | see below | every expected string within its timeout |
+| 25 | `admin and daemon fixes` | interactive | on its own copy of the disk, with a NIC; see below | every expected string within its timeout |
+| 26 | `shell and tool fixes` | interactive | see below | every expected string within its timeout |
+| 27 | `libc fixes` | interactive | see below | every expected string within its timeout |
+| 28 | `file and system tool fixes` | interactive | see below | every expected string within its timeout |
+| 29 | `boot options` | boot | `noswap noasid init=/bin/init -- -1 /bin/poweroff` | the noswap and noasid lines, init running `/bin/poweroff`; no `unknown boot option` |
+| 30 | `kernel fs fixes` | interactive | boots with `build/test-fsfix` shared as `host`; see below | every expected string within its timeout |
+| 31 | `kernel signal and net fixes` | interactive | see below | every expected string within its timeout |
+| 32 | `toolchain and editors` | interactive | see below | every expected string within its timeout |
+| 33 | `boot loader, reboot` | interactive | on its own copy of the disk; see below | every expected string within its timeout |
+| 34 | `shutdown` | interactive | on its own copy of the disk; see below | every expected string within its timeout |
+| 35 | `host share (9p)` | interactive | boots with `build/test-share` shared as `host`; see below | every expected string within its timeout |
+| 36 | `host share, Mac side` | host | checks `build/test-share` on the Mac | see below |
+| 37 | `network` | network | `net_basics` | script completes without exception |
+| 38 | `network, 5% loss` | network | `net.drop=5`, `net_lossy` | script completes |
 
 Every boot gets `panic=shutdown lockdep=panic` first and `--append` last. Stage 1 does not forbid `LOCKDEP` or `HUNG THREAD`, because the kernel self-tests for lockdep and the hung-thread detector trigger those reports on purpose.
 
@@ -430,15 +446,19 @@ The crash stages use `dbg_fscrash()` from `utests` (`scenario`): write `part1`, 
 
 **Interactive shell steps** (stage 16): `echo hello | cat`; `ls / | grep bin > /tmp/x; cat /tmp/x`; `echo abc > /tmp/f; wc -c /tmp/f`; `cat` then `^C` and `echo status=$?` → `status=130`; `sleep 30` then `^Z` → `esh: suspended  sleep 30`; `jobs` → `[1]  + suspended  sleep 30`; `kill %1` → `[1]  + terminated  sleep 30` (reported as soon as it happens); `sleep 1 &` and `wait`; `V=hi sh -c 'echo inner=$V'`; `false; s=$?; x=$(false); echo st=$s,$?` → `st=1,1` (an assignment-only command keeps the previous `$?` for its values and takes its status from its last command substitution); `mkdir -p /tmp/p/q/r` (and again on an existing path) with a file inside; `rm -rf /tmp/p` and `rm -f` of a missing file, after which `ls /tmp/p` fails; `cp -r` of a small tree and `cat` of the copied file; `cp /bin/true /tmp/t && /tmp/t` (a copied program keeps its execute bit); `cp` of a file onto itself ("same file", and the content survives); `cp -r /tmp/c /tmp/c/sub` terminates, with `sub/d/f`; a 3000-iteration loop appending to a file in the background, then `sync; sync; echo synced` (sync must not starve); `false || echo or-ok && echo and-ok`; `nosuch` → `esh: command not found: nosuch`; `segv null` → `esh: segmentation fault (core dumped)  segv null`; arrays (`x=(a b c); echo ${#x} $x[2] ${(U)x[3]}` → `3 b C`); a function with `return 3`; `for` over `{1..3}`; arithmetic, `${HOME:-none}` and `~`; `[[ abc == a* ]]`; a here-document typed over three lines (`PS2` prompts); `su guest` → prompt `guest@eunuchs:~% `, `id` → `uid=1000(guest)`, `touch /etc/nope` → `Permission denied`, `exit`; `cat /proc/self/status | grep pgid`. A step waits for its expected text, then for the next `@eunuchs:` prompt.
 
-**Toolchain and editors steps** (stage 17): writes a small C program to `/tmp/h.c` with `echo`; `tcc -o /tmp/h /tmp/h.c && /tmp/h` and `tcc -run /tmp/h.c | cat` must both print `tcc says 42`; `cd /usr/src && make bin/cat && bin/cat /etc/passwd` must show `guest:x:1000`; then `vi /tmp/v.txt` with keys `ihello from vi`, Esc, `yyp:s/vi/ex/`, `:wq`, and `cat` must show both lines; then `emacs /tmp/e.txt`, typing `hello from emacs`, `C-x C-s`, `C-x C-c`, and `cat` must show it; finally `tcc -g` compiles a two-function program and `db -batch -ex 'break add' -ex run -ex bt -ex finish -ex continue` must print `Breakpoint 1, add (a=2, b=3) at /tmp/d.c:3`, a `#1` backtrace frame, `Value returned is $1 = 5` and `exited normally`.
+**Tool stages** (17 to 28): each runs the commands of one group of programs and checks their output; the steps, with comments on what they cover, are in `tools/run_tests.py`. Stages 17 to 21 exercise the commands (`sort`, `sed`, `find`, `xargs`, `dd`, `gzip`, `tar`, `diff`, `bc`, `awk`, `time`, `df`, `mount`, symbolic links, and `link`/`rename` refused in `/dev` and `/proc`); stage 22 the manual (`man`, `whatis`, `apropos`, folding at `MANWIDTH`, the 78-column default); stages 23 to 28 the fixes to the text tools, `eutils`, the daemons and admin tools (on its own disk copy with a NIC: `kinstall`, `ifconfig`, `ping`, `netstat`, `vmstat`, `httpd`, `echod`), esh, `edit`, `db` and `tcc`, libc (a `-Wall -Werror` program and `tty`), and the file and system tools (`mktemp`, `dd`, `ls`, `xargs`, `tar`, `gzip`, `nc`, `mount`, `make`).
 
-**Boot loader steps** (stage 18, on a separate copy of the image: `interactive()` takes an `image=` argument): as `guest`, `reboot` gives `Operation not permitted` and `kinstall --rollback` `Permission denied`; as root, `kinstall` lists `/boot.old/kernel.elf`, `kinstall /bin/hello` is refused (`not a Eunuchs kernel`), `kinstall /boot.old/kernel.elf` says it is `in /boot/kernel.elf already`, `kinstall --rollback` swaps (`(was in /boot.old/kernel.elf)`); then `rm /boot/kernel.elf && reboot` must show `eboot: boot:/kernel.elf: not found`, `eboot: loaded boot.old:/kernel.elf`, the kernel's banner and a root prompt, and `rm /boot.old/kernel.elf && reboot` must give `eboot: no kernel to boot` and `eboot: powering off`.
+**Kernel fixes** (stages 29 to 31): stage 29 boots with `noswap noasid` and arguments for init after `--`. Stage 30 compiles `tests/guest/fsfix.c` from a 9p share with tcc and expects `FSFIX ALL PASSED` (non-blocking pipes and ttys, 59-byte names, `getdents64`, `getcwd`, ctime, `S_IFSOCK`, mounts, trailing slashes, `#!`), then checks `#!` scripts from esh and `xargs`, `access` with real ids and `cd` permission as guest. Stage 31 checks that guest may not signal root's processes, use the profiler or stop the machine, and may `chgrp` only to its own group.
 
-**Host share steps** (stage 19): `run_tests.py` first recreates `build/test-share` with `from-mac.txt`, `gone.txt` and an empty `sub/`, and boots with that directory shared (`interactive()` now takes extra QEMU arguments). In the guest: `cat /mnt/host/from-mac.txt`; write `from-guest.txt`, `mkdir d`, `mv` the file into it and `ls` it; `cp /bin/cat` into the share, `rm gone.txt`, `chmod 600 from-mac.txt`; `cd /mnt/host/sub && pwd`; `tcc -o /mnt/host/hello /usr/src/echod.c`; a directory listed, then changed (`rm` of one of its files), must list without the removed name (a second listing never reuses the first one's buffered `Treaddir` batch), and `rm -rf` of the tree works; finally `tcc -o /tmp/asmtest /mnt/host/asmtest.S /mnt/host/asmtest.c && /tmp/asmtest` (the two files are copied from `tests/guest/` into the share) must print `sum=55 shifts=f000000006064245 big=123456789abcdef0 table=4321 inc=42 call=20`: tcc's assembler running on Eunuchs, exercising a macro with a default argument, `.irp`, numeric local labels in both directions, shifts, a 64-bit `li`, `la` of `.data`, an `lr`/`sc` loop, a call back into C, and the `fp` register name. **Mac side** (stage 20, no boot): `d/g.txt` holds `made in eunuchs`, `cat.bin` is byte-identical to `build/user/stripped/cat`, `gone.txt` is gone, `from-mac.txt` has mode 0600, and `hello` exists and starts with `\x7fELF`.
+**Toolchain and editors steps** (stage 32): writes a small C program to `/tmp/h.c` with `echo`; `tcc -o /tmp/h /tmp/h.c && /tmp/h` and `tcc -run /tmp/h.c | cat` must both print `tcc says 42`; `cd /usr/src && make bin/cat && bin/cat /etc/passwd` must show `guest:x:1000`; then `vi /tmp/v.txt` with keys `ihello from vi`, Esc, `yyp:s/vi/ex/`, `:wq`, and `cat` must show both lines; then `emacs /tmp/e.txt`, typing `hello from emacs`, `C-x C-s`, `C-x C-c`, and `cat` must show it; finally `tcc -g` compiles a two-function program and `db -batch -ex 'break add' -ex run -ex bt -ex finish -ex continue` must print `Breakpoint 1, add (a=2, b=3) at /tmp/d.c:3`, a `#1` backtrace frame, `Value returned is $1 = 5` and `exited normally`.
 
-**`net_basics`** (stage 21): `ping -c 2 gateway` and `ping -c 2 localhost` with `0% packet loss`; starts `httpd &` and `echod &`; fetches `/` from the host-forwarded HTTP port and requires `Hello from Eunuchs`; fetches `/proc/net/tcp` and requires `ESTABLISHED`; UDP echo of `udp echo test`; 1 MiB from the Mac to `nc -l 5000 | crc32` with a CRC check (`bulk_to_guest`); the guest sends `/bin/sh` to a listener on the Mac (`nc host PORT < /bin/sh`) and the CRC printed by the guest must match; `netstat -s` must mention `retransmits`.
+**Boot loader steps** (stage 33, on a separate copy of the image: `interactive()` takes an `image=` argument): as `guest`, `reboot` gives `Operation not permitted` and `kinstall --rollback` `Permission denied`; as root, `kinstall` lists `/boot.old/kernel.elf`, `kinstall /bin/hello` is refused (`not a Eunuchs kernel`), `kinstall /boot.old/kernel.elf` says it is `in /boot/kernel.elf already`, `kinstall --rollback` swaps (`(was in /boot.old/kernel.elf)`); then `rm /boot/kernel.elf && reboot` must show `eboot: boot:/kernel.elf: not found`, `eboot: loaded boot.old:/kernel.elf`, the kernel's banner and a root prompt, and `rm /boot.old/kernel.elf && reboot` must give `eboot: no kernel to boot` and `eboot: powering off`.
 
-**`net_lossy`** (stage 22, booted with `net.drop=5`, which drops 5% of received packets on every interface including loopback): concatenates several binaries into `/tmp/big`, sends it over loopback with `nc` (our TCP at both ends) and compares CRCs; sends 128 KiB from the Mac (kept short because QEMU's slirp TCP is the sender); `netstat -s` must mention `dropped on purpose`.
+**Host share steps** (stage 35): `run_tests.py` first recreates `build/test-share` with `from-mac.txt`, `gone.txt` and an empty `sub/`, and boots with that directory shared (`interactive()` now takes extra QEMU arguments). In the guest: `cat /mnt/host/from-mac.txt`; write `from-guest.txt`, `mkdir d`, `mv` the file into it and `ls` it; `cp /bin/cat` into the share, `rm gone.txt`, `chmod 600 from-mac.txt`; `cd /mnt/host/sub && pwd`; `tcc -o /mnt/host/hello /usr/src/echod.c`; a directory listed, then changed (`rm` of one of its files), must list without the removed name (a second listing never reuses the first one's buffered `Treaddir` batch), and `rm -rf` of the tree works; finally `tcc -o /tmp/asmtest /mnt/host/asmtest.S /mnt/host/asmtest.c && /tmp/asmtest` (the two files are copied from `tests/guest/` into the share) must print `sum=55 shifts=f000000006064245 big=123456789abcdef0 table=4321 inc=42 call=20`: tcc's assembler running on Eunuchs, exercising a macro with a default argument, `.irp`, numeric local labels in both directions, shifts, a 64-bit `li`, `la` of `.data`, an `lr`/`sc` loop, a call back into C, and the `fp` register name. **Mac side** (stage 36, no boot): `d/g.txt` holds `made in eunuchs`, `cat.bin` is byte-identical to `build/user/stripped/cat`, `gone.txt` is gone, `from-mac.txt` has mode 0600, and `hello` exists and starts with `\x7fELF`.
+
+**`net_basics`** (stage 37): `ping -c 2 gateway` and `ping -c 2 localhost` with `0% packet loss`; starts `httpd &` and `echod &`; fetches `/` from the host-forwarded HTTP port and requires `Hello from Eunuchs`; fetches `/proc/net/tcp` and requires `ESTABLISHED`; UDP echo of `udp echo test`; 1 MiB from the Mac to `nc -l 5000 | crc32` with a CRC check (`bulk_to_guest`); the guest sends `/bin/sh` to a listener on the Mac (`nc host PORT < /bin/sh`) and the CRC printed by the guest must match; `netstat -s` must mention `retransmits`.
+
+**`net_lossy`** (stage 38, booted with `net.drop=5`, which drops 5% of received packets on every interface including loopback): concatenates several binaries into `/tmp/big`, sends it over loopback with `nc` (our TCP at both ends) and compares CRCs; sends 128 KiB from the Mac (kept short because QEMU's slirp TCP is the sender); `netstat -s` must mention `dropped on purpose`.
 
 After the stages, if `build/ktest-trace.bin` exists the runner converts it with `tools/trace/eutrace.py perfetto` to `build/ktest-trace.json`. It prints `N stages, P passed, F failed: ...` and exits 1 if any stage failed. A failing stage does not stop the run.
 

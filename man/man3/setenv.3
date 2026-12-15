@@ -33,11 +33,13 @@ from the environment; it is not an error if it was not set.
 .B putenv
 takes a string
 .IB name = value
-and sets the variable as
-.B setenv
-does, overwriting it; a string without
+and puts the string itself into the environment, replacing any variable
+.IR name :
+changing the string later changes the variable, so it must not be an
+automatic variable that goes out of scope.
+A string without
 .B =
-removes the variable.
+removes the variable (as glibc does).
 .PP
 The first change copies the environment the program started with into a
 table of the library's own, which
@@ -55,31 +57,35 @@ functions that do not take an environment.
 set.
 .SH ERRORS
 .TP
-.B ENOMEM
-The table of 63 variables is full.
-.SH NOTES
-POSIX's
+.B EINVAL
+The
+.I name
+given to
+.B setenv
+or
+.B unsetenv
+is NULL, empty or contains
+.BR = ,
+or the string given to
 .B putenv
-puts the caller's string itself into the environment, so that changing
-the string later changes the variable; this one copies it.
+starts with
+.BR = .
+.TP
+.B ENOMEM
+The table of 63 variables is full, or
+.B setenv
+could not allocate the string.
 .SH SEE ALSO
 .BR getenv (3),
 .BR environ (7),
 .BR exec (3)
 .SH BUGS
-.B setenv
-does not check that
-.BR malloc (3)
-succeeded, does not reject a
-.I name
-that is empty or contains
-.BR = ,
-and the strings removed by
+The strings removed by
 .B unsetenv
 (or replaced by
-.BR setenv )
+.B setenv
+or
+.BR putenv )
 are never freed.
 If the starting environment has more than 63 variables, the extra ones
 are lost at the first change.
-.B putenv
-handles names of at most 127 bytes.

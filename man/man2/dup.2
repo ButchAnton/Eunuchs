@@ -45,7 +45,8 @@ if the two are equal, and sets close-on-exec on
 if
 .I flags
 has
-.BR O_CLOEXEC .
+.BR O_CLOEXEC ,
+its only flag.
 .PP
 A shell redirects a command's input or output by opening a file and
 moving it onto descriptor 0 or 1 with
@@ -73,7 +74,10 @@ is not between 0 and 31.
 .I oldfd
 and
 .I newfd
-are equal.
+are equal, or
+.I flags
+has a bit other than
+.BR O_CLOEXEC .
 .TP
 .B EMFILE
 .RB ( dup )
@@ -97,9 +101,3 @@ with
 .BR fcntl (2),
 .BR pipe (2),
 .BR sh (1)
-.SH BUGS
-.B dup3
-ignores flags other than
-.B O_CLOEXEC
-instead of failing with
-.BR EINVAL .

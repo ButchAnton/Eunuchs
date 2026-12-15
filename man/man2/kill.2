@@ -23,7 +23,7 @@ the process
 every process in the caller's process group;
 .TP
 .B \-1
-every process except init (process 1) and the caller (root only; this is
+every process except init (process 1) and the caller (for root, this is
 how
 .BR shutdown (8)
 ends everything);
@@ -32,10 +32,19 @@ ends everything);
 every process in process group
 .RI \- pid .
 .PP
+The caller may signal a process if it is root (effective user ID 0), or if
+its real or effective user ID is the target's real or saved user ID (see
+.BR setuid (2)).
+.B SIGCONT
+may also be sent to any process in the caller's session (so a shell can
+continue the jobs it started, whoever they run as).
+For a group or \-1, the signal goes to the processes the caller may
+signal; the call fails only if there is none.
+.PP
 If
 .I sig
 is 0, nothing is sent, but the checks are made: a way to ask whether a
-process exists.
+process exists and may be signalled.
 .PP
 A signal that is ignored when it arrives (its action is
 .BR SIG_IGN ,
@@ -66,11 +75,10 @@ set.
 is not 0 to 31.
 .TP
 .B EPERM
+The caller may not signal the process, or any of the processes, that
 .I pid
-is 1 and the caller is neither root nor init itself (init takes its
-signals as requests to shut down), or
-.I pid
-is \-1 and the caller is not root.
+names.
+(init, process 1, runs as root: only root can ask it to shut down.)
 .TP
 .B ESRCH
 No process (or process group) matches
@@ -87,8 +95,6 @@ is
 .BR sigprocmask (2),
 .BR getpid (2),
 .BR setpgid (2),
+.BR setuid (2),
 .BR kill (1),
 .BR signal (7)
-.SH BUGS
-There is no permission check (other than for init): any process may
-signal any other, whatever their user IDs.

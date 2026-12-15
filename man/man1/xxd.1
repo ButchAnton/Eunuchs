@@ -3,7 +3,7 @@
 xxd \- make a hex dump, or turn one back into bytes
 .SH SYNOPSIS
 .B xxd
-.RB [ \-p " | " \-i ]
+.RB [ \-b " | " \-p " | " \-i ]
 .RB [ \-u ]
 .RB [ \-c
 .IR cols ]
@@ -28,12 +28,14 @@ writes a hex dump of
 .BR \- )
 to
 .I outfile
-(standard output if it is left out; it is created or truncated).
+(standard output if it is left out; it is created or truncated, except
+with
+.BR \-r ).
 Each line holds the offset in 8 hexadecimal digits and a colon, the bytes
 in hexadecimal in groups, two spaces, and the bytes as text, with
 anything outside printable ASCII shown as
 .BR . :
-.IP
+.PP
 .EX
 00000000: 4865 6c6c 6f2c 2077 6f72 6c64 210a       Hello, world!.
 .EE
@@ -43,18 +45,36 @@ With
 it does the reverse and writes the bytes that a dump describes.
 .SH OPTIONS
 .TP
+.B \-b
+Bits dump: each byte as 8 binary digits instead of 2 hexadecimal ones,
+6 bytes to a line, each its own group.
+With two bytes a line,
+.B printf Hi | xxd \-b \-c 2
+writes:
+.RS
+.IP
+.EX
+00000000: 01001000 01101001  Hi
+.EE
+.RE
+.TP
 .BI \-c " cols"
 Put
 .I cols
 bytes on a line, from 1 to 256 (16 by default, 30 with
 .BR \-p ,
 12 with
-.BR \-i ).
+.BR \-i ,
+6 with
+.BR \-b ).
 .TP
 .BI \-g " bytes"
 Put
 .I bytes
-bytes in each group (2 by default); 0 means one group for the whole line.
+bytes in each group (2 by default, 1 with
+.BR \-b );
+0 means one group for the whole line, after one space following the
+colon.
 .TP
 .BI \-l " len"
 Stop after
@@ -90,6 +110,10 @@ Reverse: read a dump and write the bytes it describes.
 Each line is an offset, a colon, and hexadecimal digit pairs, read up to
 the two spaces before the text column; the output is positioned at each
 line's offset when it is a file that can seek.
+An
+.I outfile
+is not truncated: as in xxd, the bytes are written over it in place, so
+a dump of a few changed lines patches a file.
 With
 .BR \-p ,
 the input is just hexadecimal digits, and anything else in it is ignored.
@@ -112,9 +136,7 @@ echo 48690a | xxd \-r \-p
 .BR od (1),
 .BR strings (1)
 .SH BUGS
-There is no bits dump
-.RB ( \-b
-is rejected with a usage message), no little-endian groups
+There are no little-endian groups
 .RB ( \-e ),
 no
 .BR \-a ,
@@ -125,9 +147,4 @@ and
 .B \-s
 takes no negative or relative offsets.
 .B \-r
-truncates
-.I outfile
-rather than patching it, and cannot seek on standard output.
-With
-.BR "\-g 0" ,
-no space is left after the colon.
+cannot seek on standard output, and does not read a bits dump.

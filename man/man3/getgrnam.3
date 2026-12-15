@@ -38,7 +38,9 @@ and
 .B getgrgid
 the first whose group id is
 .IR gid ;
-each reads the file from the start and closes it.
+each reads the file from the start through a stream of its own, so a
+.B getgrent
+loop in progress is not disturbed.
 .PP
 .B getgrent
 returns the next entry of the file, opening it on the first call;
@@ -48,12 +50,22 @@ goes back to the first entry, and
 closes the file.
 Lines with fewer than three fields are skipped; the member list may be
 missing or empty.
+Lines and member lists may be of any length.
 .SH RETURN VALUE
 A pointer to the entry, or NULL if there is no such entry, the end of
-the file was reached, or the file cannot be opened.
+the file was reached, the file cannot be opened, or there was no memory
+for the member array.
 .PP
-The structure, its strings and the member array are static, and
-overwritten by the next call to any of these functions.
+The structure, its strings and the member array are static: the entry
+from
+.B getgrent
+is overwritten by the next
+.BR getgrent ,
+and the one from
+.B getgrnam
+or
+.B getgrgid
+by the next call to either of them.
 .SH FILES
 .TP
 .I /etc/group
@@ -63,8 +75,6 @@ the group database.
 .BR group (5),
 .BR getuid (2)
 .SH BUGS
-At most 64 members are returned, and lines are read into a 1024-byte
-buffer.
 There is no
 .B getgrouplist
 or

@@ -28,6 +28,14 @@ the kernel whether it was loaded by the boot loader or directly
 .RB ( BOOT=direct ).
 At most 32 words and 255 characters are used.
 .PP
+The words after a lone
+.B \-\-
+are not options but arguments for process 1, as on Linux:
+.B init=/bin/init \-\- \-1 /bin/hello
+runs
+.B /bin/init \-1 /bin/hello
+(up to 30 of them).
+.PP
 The boot log shows the command line
 .RB ( "command line: \(dq...\(dq" ).
 A word that is not a known option, or a value that is not one of an
@@ -94,7 +102,14 @@ On a panic, stop QEMU (exit status 2) instead of entering the monitor.
 .TP
 .BI init= path
 The program to run as process 1 instead of
-.BR /bin/init .
+.BR /bin/init ,
+with the words after
+.B \-\-
+on the command line as its arguments (none without it).
+It may be a
+.B #!
+script
+.RB ( execve (2)).
 It gets the console as its standard input, output and error and as its
 controlling terminal.
 .TP
@@ -149,6 +164,15 @@ samples a second (default 500), to profile the boot itself or a test run.
 Do not fill freed pages with a poison pattern: a little faster, but uses of
 freed pages go unnoticed.
 .TP
+.B noswap
+Do not turn on the swap partition at boot
+.RB ( swapon (8)
+can later).
+.TP
+.B noasid
+Do not use address-space identifiers: every switch between processes
+flushes the TLB.
+.TP
 .BI smp= n
 Use at most
 .I n
@@ -190,25 +214,12 @@ QEMU's user network).
 Throw away that share of received packets at random, on
 .B lo
 too, to exercise TCP's recovery from loss.
-.PP
-Two more options are read but missing from the list that
-.B help
-prints and the boot checks, so they work but draw an "unknown boot option"
-warning:
-.TP
-.B noswap
-Do not turn on the swap partition at boot
-.RB ( swapon (8)
-can later).
-.TP
-.B noasid
-Do not use address-space identifiers: every switch between processes
-flushes the TLB.
 .SH EXAMPLES
 .EX
 command make run APPEND="quiet"
 command make run APPEND="smp=1 log=sched:debug"
 command make run APPEND="init=/bin/esh"
+command make run APPEND="init=/bin/init \-\- \-1 /bin/hello"
 command make run APPEND="fs.crash=after\-commit"
 command make run APPEND="help"
 .EE
@@ -219,9 +230,3 @@ command make run APPEND="help"
 .BR dmesg (1),
 .BR init (8),
 .BR efs (5)
-.SH BUGS
-.B noswap
-and
-.B noasid
-are missing from the option table, so the kernel warns about them even
-though it obeys them.

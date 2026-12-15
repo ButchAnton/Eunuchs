@@ -2,7 +2,9 @@
  * Pipes: a 4 KiB ring between a read end and a write end (two struct files
  * sharing a struct pipe). Readers block while empty (EOF once every writer
  * is gone); writers block while full and get EPIPE + SIGPIPE when every
- * reader is gone. Waits are interruptible by signals (EINTR).
+ * reader is gone. Waits are interruptible by signals (EINTR). With
+ * O_NONBLOCK (pipe2, fcntl F_SETFL) an end never waits: EAGAIN instead. A
+ * write of at most PIPE_BUF (PIPE_SIZE) bytes is then all or nothing.
  *
  * Debugging: every pipe is on a list shown by `pipes` in the monitor and in
  * /proc/pipes (buffered bytes, open ends, totals, who waits).
@@ -42,6 +44,8 @@ static long pipe_read(struct file *f, void *dst, size_t n, bool user)
     mutex_lock(&pp->lock);
     while (pp->wpos == pp->rpos && pp->writers > 0) {
         mutex_unlock(&pp->lock);
+        if (f->flags & O_NONBLOCK)
+            return -EAGAIN;
         current->wait_what = "pipe read";
         if (wait_event_interruptible(&pp->rwait, pp->wpos != pp->rpos || pp->writers == 0))
             return -ERESTARTSYS;
@@ -79,9 +83,12 @@ static long pipe_write(struct file *f, const void *src, size_t n, bool user)
             return done ? (long)done : -EPIPE;
         }
         size_t space = PIPE_SIZE - (pp->wpos - pp->rpos);
-        if (!space) {
+        bool nonblock = f->flags & O_NONBLOCK;
+        if (!space || (nonblock && !done && n <= PIPE_SIZE && space < n)) {
             mutex_unlock(&pp->lock);
             wake_up(&pp->rwait);
+            if (nonblock)
+                return done ? (long)done : -EAGAIN;
             current->wait_what = "pipe write";
             if (wait_event_interruptible(&pp->wwait, pp->wpos - pp->rpos < PIPE_SIZE ||
                                                      pp->readers == 0))
@@ -165,6 +172,7 @@ static struct file *end(struct pipe *pp, bool read)
     f->refcnt = 1;
     f->readable = read;
     f->writable = !read;
+    f->flags = read ? O_RDONLY : O_WRONLY;      /* pipe2 may add O_NONBLOCK */
     f->cops = &pipe_ops;
     f->priv = pp;
     ksnprintf(f->path, sizeof(f->path), "pipe:[%lu] %s", (unsigned long)pp->id,

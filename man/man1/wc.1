@@ -1,25 +1,31 @@
 .TH WC 1 2026-12-14 "Eunuchs 0.1"
 .SH NAME
-wc \- count lines, words and bytes
+wc \- count lines, words, characters and bytes
 .SH SYNOPSIS
 .B wc
-.RB [ \-lwc ]
+.RB [ \-clmw ]
 .RI [ file ...]
 .SH DESCRIPTION
 .B wc
-counts the newlines, words and bytes in each
+counts the newlines, words, characters and bytes in each
 .IR file ,
-or in standard input if there is none, and prints one line per file with
-the counts in that order, each right-aligned in seven columns.
-A word is a run of characters other than space, tab and newline.
+or in standard input if there is none
+.RB ( \-
+is standard input too), and prints one line per file with the counts,
+each right-aligned in seven columns, followed by the file's name.
+With more than one file a last line,
+.BR total ,
+adds them up.
+Standard input read without a file argument has no name.
 .PP
-The output has only the numbers: no file name follows them, and there is
-no total line for several files.
+A word is a run of characters other than space, tab, newline, carriage
+return, form feed and vertical tab.
+Characters are UTF-8: every byte except a continuation byte (10xxxxxx)
+starts one.
 .SH OPTIONS
-The options select which counts are printed (in the fixed order lines,
-words, bytes, whatever the order of the letters).
-They must all be in the first argument, as in
-.BR \-lw .
+The options select which counts are printed, always in the order lines,
+words, characters, bytes, whatever the order of the letters; without
+any, lines, words and bytes.
 .TP
 .B \-l
 Lines (newline characters).
@@ -27,28 +33,30 @@ Lines (newline characters).
 .B \-w
 Words.
 .TP
+.B \-m
+Characters.
+.TP
 .B \-c
 Bytes.
 .SH EXIT STATUS
-0, or 1 if a file could not be opened.
+0, 1 if a file could not be read, or 2 for an unknown option.
 .SH EXAMPLES
 .EX
 $ wc /etc/passwd
-      2       2      72
+      2       2      72 /etc/passwd
 $ echo one two | wc \-w
-       2
+      2
+$ wc \-l /etc/passwd /etc/group
+      2 /etc/passwd
+      2 /etc/group
+      4 total
 .EE
 .SH SEE ALSO
 .BR cat (1),
 .BR grep (1)
 .SH BUGS
-No file names and no total, unlike every other
-.BR wc .
 There is no
-.B \-m
-or
-.BR \-L ;
-unknown letters in the option argument are ignored, so
-.B "wc \-m"
-prints an empty line.
-Carriage returns, form feeds and vertical tabs do not separate words.
+.BR \-L .
+The columns are always seven wide, where GNU
+.B wc
+sizes them to fit the numbers.

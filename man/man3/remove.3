@@ -13,28 +13,28 @@ removes the name
 .I path
 with
 .BR unlink (2);
-if that fails, it tries to remove
+if that fails because
 .I path
-as an empty directory instead.
+is a directory
+.RB ( EISDIR ,
+or
+.B EPERM
+as POSIX allows), it removes it as an empty directory with
+.BR rmdir (2)
+instead.
 .SH RETURN VALUE
 0, or \-1 with
 .I errno
 set.
 .SH ERRORS
-If both attempts fail,
-.I errno
-is the error from removing the directory, for example
+The error from
+.BR unlink (2),
+or for a directory the error from
+.BR rmdir (2),
+for example
 .B ENOTEMPTY
 for a directory that is not empty.
-See
-.BR unlink (2).
 .SH SEE ALSO
 .BR unlink (2),
 .BR rename (2),
 .BR stdio (3)
-.SH BUGS
-Because the error reported is the one from the second attempt, a file
-that cannot be unlinked (for example for lack of permission) may be
-reported as
-.B ENOTDIR
-instead of the real reason.

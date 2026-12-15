@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 enum { NORMAL, INSERT, REPLACE, VISUAL, VLINE };
@@ -80,9 +81,17 @@ static void queue_keys(const int *k, int n)
     qlen += n;
 }
 
+/* insert text repeated by a count (3ihello<Esc>): read again, not recorded */
+static const int *ins_replay;
+static int ins_nreplay;
+
 static int vk(void)
 {
     int k;
+    if (ins_nreplay) {
+        ins_nreplay--;
+        return *ins_replay++;
+    }
     if (qlen) {
         k = queue[qhead++];
         qlen--;
@@ -945,124 +954,155 @@ static void insert_newline(void)
     }
 }
 
-static void insert_mode(int replace)
+/* One key typed in insert (or R: replace) mode. replaced/nreplaced: what R
+ * overwrote, for backspace. */
+static void insert_key(int k, int replace, char **replaced, int *nreplaced)
+{
+    struct buffer *b = cur;
+    if (k == '\r' || k == '\n') {
+        insert_newline();
+    } else if (k == 127 || k == CTRL('H')) {
+        if (replace && *nreplaced) {
+            /* put back what R overwrote */
+            b->cx = utf8_prev(L(b->cy)->s, b->cx);
+            free(buf_delete(b, b->cy, b->cx, b->cy, b->cx + 1));
+            char c = (*replaced)[--*nreplaced];
+            if (c)
+                buf_insert(b, b->cy, b->cx, &c, 1, 0, 0);
+        } else if (b->cx > 0) {
+            int p = utf8_prev(L(b->cy)->s, b->cx);
+            free(buf_delete(b, b->cy, p, b->cy, b->cx));
+            b->cx = p;
+        } else if (b->cy > 0) {
+            int px = L(b->cy - 1)->len;
+            free(buf_delete(b, b->cy - 1, px, b->cy, 0));
+            b->cy--;
+            b->cx = px;
+        }
+    } else if (k == K_DEL) {
+        if (b->cx < L(b->cy)->len)
+            free(buf_delete(b, b->cy, b->cx, b->cy, utf8_next(L(b->cy)->s, L(b->cy)->len, b->cx)));
+    } else if (k == CTRL('W')) {
+        int p = b->cx;
+        while (p > 0 && (L(b->cy)->s[p - 1] == ' ' || L(b->cy)->s[p - 1] == '\t'))
+            p--;
+        if (p > 0 && is_word_char((unsigned char)L(b->cy)->s[p - 1]))
+            while (p > 0 && is_word_char((unsigned char)L(b->cy)->s[p - 1]))
+                p--;
+        else if (p > 0)
+            p--;
+        free(buf_delete(b, b->cy, p, b->cy, b->cx));
+        b->cx = p;
+    } else if (k == CTRL('U')) {
+        int ind;
+        line_indent_end(L(b->cy), &ind);
+        int p = b->cx > ind ? ind : 0;
+        free(buf_delete(b, b->cy, p, b->cy, b->cx));
+        b->cx = p;
+    } else if (k == CTRL('R')) {
+        int r = vk();
+        int idx = r == '"' ? 26 : r >= 'a' && r <= 'z' ? r - 'a' : r == '0' ? 27 : -2;
+        if (idx >= 0 && regs[idx].text) {
+            int ey, ex;
+            buf_insert(b, b->cy, b->cx, regs[idx].text, regs[idx].len, &ey, &ex);
+            b->cy = ey, b->cx = ex;
+        }
+    } else if (k == '\t') {
+        if (opt_et) {
+            int col = screen_col(b, b->cy, b->cx);
+            int n = opt_sw - col % opt_sw;
+            char sp[32];
+            memset(sp, ' ', n);
+            buf_insert(b, b->cy, b->cx, sp, n, 0, 0);
+            b->cx += n;
+        } else {
+            buf_insert(b, b->cy, b->cx, "\t", 1, 0, 0);
+            b->cx++;
+        }
+    } else if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN || k == K_HOME || k == K_END) {
+        undo_begin(b);                      /* moving starts a new undo step */
+        if (k == K_LEFT && b->cx > 0) b->cx = utf8_prev(L(b->cy)->s, b->cx);
+        if (k == K_RIGHT && b->cx < L(b->cy)->len) b->cx = utf8_next(L(b->cy)->s, L(b->cy)->len, b->cx);
+        if (k == K_UP && b->cy > 0) b->cy--;
+        if (k == K_DOWN && b->cy < b->nlines - 1) b->cy++;
+        if (k == K_HOME) b->cx = 0;
+        if (k == K_END) b->cx = L(b->cy)->len;
+    } else if (k == CTRL('V')) {
+        int c = vk();
+        if (c < 256) {
+            char ch = (char)c;
+            buf_insert(b, b->cy, b->cx, &ch, 1, 0, 0);
+            b->cx++;
+        }
+    } else if (k >= 32 && k < 256) {
+        /* collect a UTF-8 sequence */
+        char ch[4] = { (char)k };
+        int n = 1;
+        if (k >= 0xc0) {
+            int need = k >= 0xf0 ? 3 : k >= 0xe0 ? 2 : 1;
+            for (int i = 0; i < need; i++)
+                ch[n++] = (char)vk();
+        }
+        if (replace && b->cx < L(b->cy)->len) {
+            int e = utf8_next(L(b->cy)->s, L(b->cy)->len, b->cx);
+            char *old = buf_delete(b, b->cy, b->cx, b->cy, e);
+            *replaced = xrealloc(*replaced, *nreplaced + 1);
+            (*replaced)[(*nreplaced)++] = old[0];
+            free(old);
+        } else if (replace) {
+            *replaced = xrealloc(*replaced, *nreplaced + 1);
+            (*replaced)[(*nreplaced)++] = 0;
+        }
+        buf_insert(b, b->cy, b->cx, ch, n, 0, 0);
+        b->cx += n;
+    }
+}
+
+/* Insert mode; count > 1 repeats what was typed when Esc ends it (newline:
+ * on a line of its own each time, for o and O). */
+static void insert_count(int replace, int count, int newline)
 {
     struct buffer *b = cur;
     mode = replace ? REPLACE : INSERT;
     changed = 1;
     char *replaced = 0;             /* R: what was overwritten, for backspace */
     int nreplaced = 0;
+    int start = ncmd;               /* the keys typed from here on */
     for (;;) {
         clamp();
         draw();
         int k = vk();
         if (k == K_ESC || k == CTRL('C') || k == CTRL('[')) {
+            int nk = ncmd - start - 1;  /* without the Esc */
+            if (count > 1 && nk > 0 && ncmd < 1024 && k != CTRL('C')) {
+                int keys[1024];
+                memcpy(keys, cmd_keys + start, nk * sizeof(int));
+                for (int r = 1; r < count; r++) {
+                    if (newline) {
+                        b->cx = L(b->cy)->len;
+                        insert_newline();
+                    }
+                    ins_replay = keys;
+                    ins_nreplay = nk;
+                    while (ins_nreplay)
+                        insert_key(vk(), replace, &replaced, &nreplaced);
+                }
+            }
             if (b->cx > 0)
                 b->cx = utf8_prev(L(b->cy)->s, b->cx);
             break;
         }
         if (k == K_RESIZE)
             continue;
-        if (k == '\r' || k == '\n') {
-            insert_newline();
-        } else if (k == 127 || k == CTRL('H')) {
-            if (replace && nreplaced) {
-                /* put back what R overwrote */
-                b->cx = utf8_prev(L(b->cy)->s, b->cx);
-                free(buf_delete(b, b->cy, b->cx, b->cy, b->cx + 1));
-                char c = replaced[--nreplaced];
-                if (c)
-                    buf_insert(b, b->cy, b->cx, &c, 1, 0, 0);
-            } else if (b->cx > 0) {
-                int p = utf8_prev(L(b->cy)->s, b->cx);
-                free(buf_delete(b, b->cy, p, b->cy, b->cx));
-                b->cx = p;
-            } else if (b->cy > 0) {
-                int px = L(b->cy - 1)->len;
-                free(buf_delete(b, b->cy - 1, px, b->cy, 0));
-                b->cy--;
-                b->cx = px;
-            }
-        } else if (k == K_DEL) {
-            if (b->cx < L(b->cy)->len)
-                free(buf_delete(b, b->cy, b->cx, b->cy, utf8_next(L(b->cy)->s, L(b->cy)->len, b->cx)));
-        } else if (k == CTRL('W')) {
-            int p = b->cx;
-            while (p > 0 && (L(b->cy)->s[p - 1] == ' ' || L(b->cy)->s[p - 1] == '\t'))
-                p--;
-            if (p > 0 && is_word_char((unsigned char)L(b->cy)->s[p - 1]))
-                while (p > 0 && is_word_char((unsigned char)L(b->cy)->s[p - 1]))
-                    p--;
-            else if (p > 0)
-                p--;
-            free(buf_delete(b, b->cy, p, b->cy, b->cx));
-            b->cx = p;
-        } else if (k == CTRL('U')) {
-            int ind;
-            line_indent_end(L(b->cy), &ind);
-            int p = b->cx > ind ? ind : 0;
-            free(buf_delete(b, b->cy, p, b->cy, b->cx));
-            b->cx = p;
-        } else if (k == CTRL('R')) {
-            int r = vk();
-            int idx = r == '"' ? 26 : r >= 'a' && r <= 'z' ? r - 'a' : r == '0' ? 27 : -2;
-            if (idx >= 0 && regs[idx].text) {
-                int ey, ex;
-                buf_insert(b, b->cy, b->cx, regs[idx].text, regs[idx].len, &ey, &ex);
-                b->cy = ey, b->cx = ex;
-            }
-        } else if (k == '\t') {
-            if (opt_et) {
-                int col = screen_col(b, b->cy, b->cx);
-                int n = opt_sw - col % opt_sw;
-                char sp[32];
-                memset(sp, ' ', n);
-                buf_insert(b, b->cy, b->cx, sp, n, 0, 0);
-                b->cx += n;
-            } else {
-                buf_insert(b, b->cy, b->cx, "\t", 1, 0, 0);
-                b->cx++;
-            }
-        } else if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN || k == K_HOME || k == K_END) {
-            undo_begin(b);                      /* moving starts a new undo step */
-            if (k == K_LEFT && b->cx > 0) b->cx = utf8_prev(L(b->cy)->s, b->cx);
-            if (k == K_RIGHT && b->cx < L(b->cy)->len) b->cx = utf8_next(L(b->cy)->s, L(b->cy)->len, b->cx);
-            if (k == K_UP && b->cy > 0) b->cy--;
-            if (k == K_DOWN && b->cy < b->nlines - 1) b->cy++;
-            if (k == K_HOME) b->cx = 0;
-            if (k == K_END) b->cx = L(b->cy)->len;
-        } else if (k == CTRL('V')) {
-            int c = vk();
-            if (c < 256) {
-                char ch = (char)c;
-                buf_insert(b, b->cy, b->cx, &ch, 1, 0, 0);
-                b->cx++;
-            }
-        } else if (k >= 32 && k < 256) {
-            /* collect a UTF-8 sequence */
-            char ch[4] = { (char)k };
-            int n = 1;
-            if (k >= 0xc0) {
-                int need = k >= 0xf0 ? 3 : k >= 0xe0 ? 2 : 1;
-                for (int i = 0; i < need; i++)
-                    ch[n++] = (char)vk();
-            }
-            if (replace && b->cx < L(b->cy)->len) {
-                int e = utf8_next(L(b->cy)->s, L(b->cy)->len, b->cx);
-                char *old = buf_delete(b, b->cy, b->cx, b->cy, e);
-                replaced = xrealloc(replaced, nreplaced + 1);
-                replaced[nreplaced++] = old[0];
-                free(old);
-            } else if (replace) {
-                replaced = xrealloc(replaced, nreplaced + 1);
-                replaced[nreplaced++] = 0;
-            }
-            buf_insert(b, b->cy, b->cx, ch, n, 0, 0);
-            b->cx += n;
-        }
+        insert_key(k, replace, &replaced, &nreplaced);
     }
     free(replaced);
     mode = NORMAL;
+}
+
+static void insert_mode(int replace)
+{
+    insert_count(replace, 1, 0);
 }
 
 /* ---- ex commands ---- */
@@ -1304,7 +1344,13 @@ static void ex_command(char *line)
                 return;
             }
             if (*arg && !all) {
-                if (buf_save(t, arg) < 0)
+                /* :w FILE writes a copy; the buffer keeps its name (Vim) */
+                struct stat st;
+                if (!bang && (!t->path || strcmp(t->path, arg)) && stat(arg, &st) == 0) {
+                    err("E13: File exists (add ! to override)");
+                    return;
+                }
+                if (buf_write(t, arg, 0) < 0)
                     return;
             } else if (t->dirty || !all) {
                 if (buf_save(t, 0) < 0)
@@ -1951,8 +1997,8 @@ static void normal_command(void)
                 b->cx = ind;
             }
         }
-        insert_mode(0);
-        /* a count repeats the inserted text (simplified: for i a only) */
+        /* a count repeats the inserted text (3ihello<Esc>, 2o) */
+        insert_count(0, n, k == 'o' || k == 'O');
         break;
     }
     case 'R':

@@ -20,6 +20,12 @@ static unsigned long long to_ull(const char *s, char **end, int base, int *neg, 
     const char *p = s;
     *neg = 0;
     *overflow = 0;
+    if (base < 0 || base == 1 || base > 36) {
+        errno = EINVAL;
+        if (end)
+            *end = (char *)s;
+        return 0;
+    }
     while (isspace((unsigned char)*p))
         p++;
     if (*p == '-' || *p == '+')
@@ -397,16 +403,6 @@ int system(const char *cmd)
     signal(SIGINT, oi);
     signal(SIGQUIT, oq);
     return st;
-}
-
-int putenv(char *s)
-{
-    char *eq = strchr(s, '=');
-    if (!eq)
-        return unsetenv(s);
-    char name[128];
-    snprintf(name, sizeof(name), "%.*s", (int)(eq - s), s);
-    return setenv(name, eq + 1, 1);
 }
 
 /* ---- paths and temporary files ---- */

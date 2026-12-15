@@ -26,8 +26,12 @@ If the signal runs a handler installed without
 .BR SA_RESTART ,
 the call fails with
 .BR EINTR .
-If the signal only stopped and continued the process, the sleep goes on
-until the original deadline.
+After an
+.B SA_RESTART
+handler, or if the signal only stopped and continued the process, the
+sleep goes on until the original deadline (Linux fails with
+.B EINTR
+whenever a handler runs).
 .PP
 The sleep is measured on the monotonic clock
 .RB ( clock_gettime (2)).
@@ -70,14 +74,6 @@ is Eunuchs's simpler call.
 .BR sigaction (2),
 .BR sleep (3)
 .SH BUGS
-After a handler installed with
-.BR SA_RESTART ,
-.B nanosleep
-starts again with its whole time, not the time that was left (Linux fails
-with
-.B EINTR
-whenever a handler runs).
-.PP
 An unwritable
 .I rem
 is not reported.

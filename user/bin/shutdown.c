@@ -1,18 +1,19 @@
 /*
  * shutdown: bring the system down in an orderly way, now or later.
  *
- *   shutdown [-r | -h | -p] [-k] [TIME] [MESSAGE...]
+ *   shutdown [-r | -h | -p | -P] [-k] [TIME] [MESSAGE...]
  *   shutdown -c [MESSAGE...]
  *
  *   -r          reboot (through the boot loader)
- *   -h, -p      power off (the default; Eunuchs has no halted state)
+ *   -h, -p, -P  power off (the default; Eunuchs has no halted state)
  *   -k          only send the warnings; do not shut down
  *   -c          cancel a pending shutdown
  *   TIME        now (the default), +MINUTES, or HH:MM (today, or tomorrow
  *               if that time has passed)
  *
- * A delayed shutdown goes to the background (its pid is in
- * /tmp/shutdown.pid) and warns on the console as the time comes closer. When
+ * A delayed shutdown (or shutdown -k) goes to the background (its pid is in
+ * /tmp/shutdown.pid, so shutdown -c can cancel it; only one at a time) and
+ * warns on the console as the time comes closer. When
  * the time comes it asks init to shut down (SIGUSR1: reboot, SIGUSR2: power
  * off); init terminates every process, syncs and calls reboot(2). Root only.
  */
@@ -31,7 +32,7 @@ static char message[512];
 
 static void usage(void)
 {
-    eprintf("usage: shutdown [-r | -h | -p] [-k] [TIME] [MESSAGE...]\n"
+    eprintf("usage: shutdown [-r | -h | -p | -P] [-k] [TIME] [MESSAGE...]\n"
             "       shutdown -c [MESSAGE...]\n"
             "TIME is now, +MINUTES or HH:MM\n");
     exit(2);
@@ -181,7 +182,7 @@ int main(int argc, char **argv)
                   message, *message ? "\n" : "");
         return 0;
     }
-    if (other && !warn_only) {
+    if (other && (!warn_only || secs > 0)) {
         eprintf("shutdown: a shutdown is already pending (pid %d); 'shutdown -c' cancels it\n",
                 other);
         return 1;
@@ -189,30 +190,43 @@ int main(int argc, char **argv)
 
     const char *what = reboot ? "reboot" : "power off";
     if (secs > 0) {
+        int go[2];                          /* the child waits for the parent's EOF */
+        if (pipe(go) < 0) {
+            eprintf("shutdown: pipe: %s\n", strerror(errno));
+            return 1;
+        }
         pid_t pid = fork();
         if (pid < 0) {
             eprintf("shutdown: fork: %s\n", strerror(errno));
             return 1;
         }
         if (pid > 0) {
+            /* written here, not in the child, so that a shutdown -c right
+               after this returns finds it; the child's first warning comes
+               after this message */
+            close(go[0]);
+            int fd = open(PIDFILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd >= 0) {
+                char buf[16];
+                write(fd, buf, snprintf(buf, sizeof(buf), "%d\n", pid));
+                close(fd);
+            }
             time_t at = time(0) + secs;
             char hm[16];
             strftime(hm, sizeof(hm), "%H:%M", localtime(&at));
             printf("shutdown: %s %s at %s (pid %d); 'shutdown -c' cancels it\n",
                    warn_only ? "warning of a" : "scheduled", what, hm, pid);
+            fflush(stdout);
+            close(go[1]);
             return 0;
         }
+        char ch;
+        close(go[1]);
+        read(go[0], &ch, 1);
+        close(go[0]);
         setsid();                           /* out of the shell's jobs */
         signal(SIGHUP, SIG_IGN);
         signal(SIGINT, SIG_IGN);
-        if (!warn_only) {
-            int fd = open(PIDFILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd >= 0) {
-                char buf[16];
-                write(fd, buf, snprintf(buf, sizeof(buf), "%d\n", getpid()));
-                close(fd);
-            }
-        }
         unsigned long end = uptime_ms() + secs * 1000;
         warn_users(what, secs);
         for (size_t m = 0; m < sizeof(marks) / sizeof(marks[0]); m++) {
@@ -224,8 +238,7 @@ int main(int argc, char **argv)
             if (marks[m])
                 warn_users(what, marks[m]);
         }
-        if (!warn_only)
-            unlink(PIDFILE);
+        unlink(PIDFILE);
     }
     warn_users(what, 0);
     if (warn_only)

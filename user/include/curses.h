@@ -9,7 +9,8 @@
  * in a chtype. The terminal's size comes from TIOCGWINSZ (the shell measures
  * the serial console), else $LINES/$COLUMNS, else 24x80; getch() checks it
  * again when called and every half second while it waits, and returns
- * KEY_RESIZE when it changed.
+ * KEY_RESIZE when it changed. getch() refreshes the window first; a
+ * refresh after endwin() goes back to full-screen mode.
  */
 
 #include <stdarg.h>
@@ -71,7 +72,7 @@ extern chtype acs_map[];
 #define KEY_IC        0513
 #define KEY_NPAGE     0522
 #define KEY_PPAGE     0523
-#define KEY_ENTER     0527
+#define KEY_ENTER     0527              /* (never returned: Return gives '\n', as in ncurses) */
 #define KEY_END       0550
 #define KEY_RESIZE    0632
 #define ERR (-1)
@@ -114,7 +115,7 @@ bool has_colors(void);
 int use_default_colors(void);
 int init_pair(short pair, short fg, short bg);     /* -1: the terminal's default */
 
-int wrefresh(WINDOW *w);
+int wrefresh(WINDOW *w);                /* every change; the cursor goes to w's */
 int refresh(void);
 int doupdate(void);
 int werase(WINDOW *w);

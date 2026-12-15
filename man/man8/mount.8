@@ -123,14 +123,19 @@ or
 .BR 9p .
 .TP
 .BI \-o " options"
-Accepted and ignored: every filesystem is mounted read-write.
+A comma-separated list; only
+.B rw
+and
+.B defaults
+are accepted, as every filesystem is mounted read-write.
+Any other option is refused with a message.
 .SH FILES
 .TP
 .I /proc/mounts
 The mounted filesystems: source, directory, type, options.
 .SH EXIT STATUS
-0 on success; 1 if the filesystem cannot be mounted or for a usage
-error.
+0 on success; 1 if the filesystem cannot be mounted, for an
+unsupported option, or for a usage error.
 .SH EXAMPLES
 .EX
 mount

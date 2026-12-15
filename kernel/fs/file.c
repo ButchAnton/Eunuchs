@@ -8,6 +8,7 @@
 #include <kstring.h>
 #include <riscv.h>
 #include <mm.h>
+#include <net.h>
 #include <printk.h>
 #include <proc.h>
 #include <uapi/errno.h>
@@ -346,9 +347,7 @@ long do_symlinkat(const u64 *a)
     char target[PATH_MAX], path[PATH_MAX];
     long r = strncpy_from_user(target, a[0], PATH_MAX);
     if (r < 0)
-        return r;
-    if (r >= PATH_MAX)
-        return -ENAMETOOLONG;
+        return r;                       /* -ENAMETOOLONG: PATH_MAX bytes or more */
     r = get_path(path, a[2], (long)a[1]);
     return r ? r : vfs_symlink(target, path);
 }
@@ -425,9 +424,9 @@ long do_fstat(const u64 *a)
     struct stat st;
     if (!f)
         return -EBADF;
-    if (!f->ip) {                       /* pipe */
+    if (!f->ip) {                       /* pipe or socket */
         memset(&st, 0, sizeof(st));
-        st.st_mode = S_IFIFO | 0600;
+        st.st_mode = (f->cops == &sock_ops ? S_IFSOCK : S_IFIFO) | 0600;
         return copy_to_user(a[1], &st, sizeof(st));
     }
     ilock(f->ip);
@@ -455,6 +454,9 @@ long do_fstatat(const u64 *a)
     return copy_to_user(a[2], &st, sizeof(st));
 }
 
+/* every name fits a record, with its NUL */
+_Static_assert(sizeof(((struct dirent *)0)->d_name) > EFS_NAMELEN, "struct dirent: d_name too short");
+
 long do_getdents64(const u64 *a)
 {
     struct file *f = fd_get((long)a[0]);
@@ -465,7 +467,7 @@ long do_getdents64(const u64 *a)
         return -ENOTDIR;
     uintptr_t ubuf = a[1];
     size_t max = a[2] / sizeof(struct dirent), n = 0;
-    while (n < max) {
+    for (;;) {
         struct kdirent kd;
         u64 off = f->off;
         ilock(dp);
@@ -473,6 +475,11 @@ long do_getdents64(const u64 *a)
         iunlock(dp);
         if (!more)
             break;
+        if (n == max) {
+            if (!n)
+                return -EINVAL;         /* no room for even one record (0 would mean the end) */
+            break;
+        }
         if (kd.type == DT_UNKNOWN) {
             struct inode *ip = iget(dp->sb, kd.ino);
             ilock(ip);
@@ -533,11 +540,11 @@ long do_chdir(const u64 *a)
     if (!ip)
         return err;
     ilock(ip);
-    bool dir = ip->type == I_DIR;
+    int e = ip->type != I_DIR ? -ENOTDIR : vfs_permission(ip, X_OK);    /* search permission */
     iunlock(ip);
-    if (!dir) {
+    if (e) {
         iput(ip);
-        return -ENOTDIR;
+        return e;
     }
     struct proc *p = current_proc();
     unsigned long flags = spin_lock_irqsave(&proc_lock);   /* procfs reads p->cwd */
@@ -574,10 +581,16 @@ long do_pipe2(const u64 *a)
 {
     struct file *rf, *wf;
     struct proc *p = current_proc();
+    if (a[1] & ~(u64)(O_CLOEXEC | O_NONBLOCK))
+        return -EINVAL;
     u8 fl = (a[1] & O_CLOEXEC) ? FD_CLOEXEC : 0;
     int r = pipe_create(&rf, &wf);
     if (r)
         return r;
+    if (a[1] & O_NONBLOCK) {
+        rf->flags |= O_NONBLOCK;
+        wf->flags |= O_NONBLOCK;
+    }
     int fds[2] = { fd_install_from(p, rf, 0, fl), -1 };
     if (fds[0] >= 0)
         fds[1] = fd_install_from(p, wf, 0, fl);
@@ -631,8 +644,8 @@ long do_dup3(const u64 *a)
     long nfd = (long)a[1];
     if (!f || nfd < 0 || nfd >= NOFILE)
         return -EBADF;
-    if (nfd == (long)a[0])
-        return -EINVAL;
+    if (nfd == (long)a[0] || (a[2] & ~(u64)O_CLOEXEC))
+        return -EINVAL;                 /* O_CLOEXEC is the only flag */
     struct proc *p = current_proc();
     struct file *old = p->files[nfd];
     p->files[nfd] = file_dup(f);

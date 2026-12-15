@@ -175,7 +175,12 @@ an unmatched
 an unmatched
 .B (
 or
-.B \e(
+.BR \e( ,
+or in a BRE an unmatched
+.B \e)
+(in an ERE an unmatched
+.B )
+is an ordinary character, as POSIX says)
 .TP
 .B REG_EBRACE
 an unmatched
@@ -235,11 +240,6 @@ position (catastrophic backtracking) silently fails to match there,
 instead of returning an error; and matching recurses a few C frames per
 character of the subject, so a very long subject uses a deep stack.
 .PP
-An unmatched
-.B )
-(or
-.B \e)
-in BRE) is taken as a literal character rather than an error.
 There are no collating elements
 .RB ( [. .] )
 or equivalence classes

@@ -18,6 +18,10 @@ descriptor's offset back over that data with
 and empties the buffer, so another process (or a descriptor shared after
 .BR fork (2))
 reads on from where the program stopped.
+A pipe or a terminal cannot seek: there the data stays in the buffer and
+is read next, so nothing is lost.
+(If such a stream is then written to, the output goes straight to the
+descriptor, leaving the buffered input in place.)
 .PP
 With a NULL
 .IR f ,
@@ -59,8 +63,3 @@ does this itself.
 .BR fclose (3),
 .BR stdio (3),
 .BR write (2)
-.SH BUGS
-The read-ahead of an input stream is given back only if some of it is
-unread; the
-.BR lseek (2)
-fails silently for a pipe or a terminal, where the data is then lost.

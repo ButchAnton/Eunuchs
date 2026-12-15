@@ -50,6 +50,7 @@ struct job *job_create(const char *text)
             j->id = i + 1;
             j->text = xstrdup(text ? text : "");
             j->started = now_ms();
+            j->fg = 1;          /* until it is put in the background */
             jobtab[i] = j;
             return j;
         }
@@ -190,7 +191,8 @@ const char *job_state_text(struct job *j)
     return "done";
 }
 
-void job_print(struct job *j, int longfmt, int pids)
+/* jobs lists to stdout (to); notifications go to stderr */
+void job_print(struct job *j, int longfmt, int pids, int to)
 {
     int i = job_index(j);
     char mark = i == cur_job ? '+' : i == prev_job ? '-' : ' ';
@@ -198,15 +200,18 @@ void job_print(struct job *j, int longfmt, int pids)
     int pad = 11 - (int)strlen(state);
     if (pad < 2)
         pad = 2;
-    if (pids) {
-        eprintf("%d\n", j->pgid);
-        return;
-    }
-    if (longfmt) {
-        eprintf("[%d]  %c %d %s%*s%s\n", j->id, mark, j->pids[0], state, pad, "", j->text);
-        return;
-    }
-    eprintf("[%d]  %c %s%*s%s\n", j->id, mark, state, pad, "", j->text);
+    char line[400];
+    if (pids)
+        snprintf(line, sizeof(line), "%d\n", j->pgid);
+    else if (longfmt)
+        snprintf(line, sizeof(line), "[%d]  %c %d %s%*s%s\n", j->id, mark, j->pids[0], state, pad,
+                 "", j->text);
+    else
+        snprintf(line, sizeof(line), "[%d]  %c %s%*s%s\n", j->id, mark, state, pad, "", j->text);
+    if (to == 1)
+        printf("%s", line);
+    else
+        eprintf("%s", line);
 }
 
 static int reap_one(int flags)
@@ -233,12 +238,12 @@ int jobs_reap(int report)
             continue;
         if (!job_live(j)) {
             if (sh.interactive && !j->disowned)
-                job_print(j, 0, 0), n++;
+                job_print(j, 0, 0, 2), n++;
             job_free(j);
         } else if (j->stopped && !j->notified) {
             j->notified = 1;
             if (sh.interactive)
-                job_print(j, 0, 0), n++;
+                job_print(j, 0, 0, 2), n++;
         }
     }
     return n;
@@ -350,6 +355,7 @@ void job_launch_done(struct job *j, int bg)
 {
     if (!bg)
         return;
+    j->fg = 0;
     make_current(job_index(j));
     sh.last_bg = j->pids[j->nprocs - 1];
     if (sh.interactive) {

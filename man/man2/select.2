@@ -69,6 +69,12 @@ once per set it is in (0 if the time ran out), or \-1 with
 set (the sets are then unchanged).
 .SH ERRORS
 .TP
+.B EBADF
+A descriptor in one of the sets is not open (the C library sees
+.B POLLNVAL
+from
+.BR ppoll (2)).
+.TP
 .B EINTR
 A signal arrived before any descriptor was ready.
 .SH NOTES
@@ -84,9 +90,3 @@ greater than 64 is taken as 64.
 .BR read (2),
 .BR write (2),
 .BR socket (2)
-.SH BUGS
-A descriptor that is not open is not reported as an error
-.RB ( EBADF ):
-it makes
-.B select
-return at once with nothing ready, so a loop around it spins.

@@ -86,7 +86,19 @@ at
 .SS Sockets
 Any socket
 .RB ( socket (2))
-takes these, used by
+takes these:
+.TP
+.B FIONREAD
+Store at
+.I arg
+(an
+.BR int )
+what a read would get now: for a TCP connection the bytes buffered, for a
+UDP or raw socket the length of the next datagram (0 if none).
+A listening socket gives
+.BR EINVAL .
+.PP
+and these, used by
 .BR ifconfig (8):
 .TP
 .B NET_IOC_GETIF
@@ -115,6 +127,10 @@ set.
 .B EBADF
 .I fd
 is not an open descriptor.
+.TP
+.B EINVAL
+.RB ( FIONREAD )
+The socket is listening.
 .TP
 .B ENOTTY
 .I fd
@@ -152,9 +168,5 @@ and
 .BR setsid (2),
 .BR ifconfig (8)
 .SH BUGS
-.B FIONREAD
-on a socket fails with
-.BR ENOTTY .
-.PP
 .B TIOCSPGRP
 does not check that the process group exists.

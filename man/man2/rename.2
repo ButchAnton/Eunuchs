@@ -82,7 +82,9 @@ is an existing directory.
 .I oldpath
 is a directory and
 .I newpath
-an existing file; or a component used as a directory is not one.
+an existing file; or a component used as a directory is not one; or
+.I oldpath
+is not a directory and one of the paths ends in a slash.
 .TP
 .B EACCES
 Write or search permission is denied on a directory involved.
@@ -93,7 +95,7 @@ or a directory of
 .I newpath
 does not exist.
 .TP
-.B EEXIST
+.B EBUSY
 A path is
 .IR / .
 .TP

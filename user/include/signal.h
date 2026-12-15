@@ -5,6 +5,7 @@
 #include <uapi/signal.h>
 
 typedef uint32_t sigset_t;
+typedef int sig_atomic_t;               /* read and written in one access, even by a handler */
 
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old);
 sighandler_t signal(int sig, sighandler_t handler);

@@ -1124,52 +1124,62 @@ uintptr_t uvm_find_gap(struct mm *mm, size_t len)
     return cand + len <= limit ? cand : 0;
 }
 
+/*
+ * msync: write back the shared file mappings in [start, end), a batch of up
+ * to MAXF of them at a time (the writeback sleeps, so not under mm->lock).
+ * A hole in the range gives ENOMEM, after the mappings around it are done.
+ */
 int uvm_msync(struct mm *mm, uintptr_t start, uintptr_t end)
 {
     enum { MAXF = 8 };
     struct { struct file *f; u64 first, last; } todo[MAXF];
-    int n = 0;
-    mutex_lock(&mm->lock);
-    for (uintptr_t a = start; a < end;) {
-        struct vma *v = vma_find(mm, a);
-        if (!v) {
-            mutex_unlock(&mm->lock);
-            for (int i = 0; i < n; i++)
-                file_close(todo[i].f);
-            return -ENOMEM;
-        }
-        uintptr_t s = a, e = MIN(end, v->end);
-        a = e;
-        if (!v->shared)
-            continue;
-        /* write-protect: the next write marks the page dirty again */
-        pte_t *pte;
-        for_each_used(mm->pt, va, s, e, pte) {
-            if ((*pte & (PTE_V | PTE_W)) != (PTE_V | PTE_W))
+    int err = 0;
+    uintptr_t a = start;
+    while (a < end) {
+        int n = 0;
+        mutex_lock(&mm->lock);
+        while (a < end && n < MAXF) {
+            struct vma *v = vma_find(mm, a);
+            if (!v) {
+                err = -ENOMEM;              /* skip to the next mapping, if any */
+                uintptr_t next = end;
+                struct vma *it;
+                list_for_each_entry(it, &mm->vmas, node)
+                    if (it->start > a && it->start < next)
+                        next = it->start;
+                a = next;
                 continue;
-            struct page *pg = pa_to_page(PTE_PA(*pte));
-            *pte &= ~PTE_W;
-            if (pg) {
-                page_set_flag(pg, PG_DIRTY);
-                __atomic_sub_fetch(&pg->cache.wmap, 1, __ATOMIC_RELAXED);
             }
-        }
-        if (n < MAXF) {
+            uintptr_t s = a, e = MIN(end, v->end);
+            a = e;
+            if (!v->shared)
+                continue;
+            /* write-protect: the next write marks the page dirty again */
+            pte_t *pte;
+            for_each_used(mm->pt, va, s, e, pte) {
+                if ((*pte & (PTE_V | PTE_W)) != (PTE_V | PTE_W))
+                    continue;
+                struct page *pg = pa_to_page(PTE_PA(*pte));
+                *pte &= ~PTE_W;
+                if (pg) {
+                    page_set_flag(pg, PG_DIRTY);
+                    __atomic_sub_fetch(&pg->cache.wmap, 1, __ATOMIC_RELAXED);
+                }
+            }
             todo[n].f = file_dup(v->file);
             todo[n].first = v->pgoff + (s - v->start) / PAGE_SIZE;
             todo[n].last = v->pgoff + (e - v->start) / PAGE_SIZE - 1;
             n++;
         }
-    }
-    tlb_changed(mm, 0);
-    mutex_unlock(&mm->lock);
-    int err = 0;
-    for (int i = 0; i < n; i++) {
-        struct inode *ip = todo[i].f->ip;
-        int r = pc_writeback(ip->sb, ip->ino, todo[i].first, todo[i].last, true);
-        if (r && !err)
-            err = r;
-        file_close(todo[i].f);
+        tlb_changed(mm, 0);
+        mutex_unlock(&mm->lock);
+        for (int i = 0; i < n; i++) {
+            struct inode *ip = todo[i].f->ip;
+            int r = pc_writeback(ip->sb, ip->ino, todo[i].first, todo[i].last, true);
+            if (r && !err)
+                err = r;
+            file_close(todo[i].f);
+        }
     }
     return err;
 }

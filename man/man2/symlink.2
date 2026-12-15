@@ -61,7 +61,9 @@ exists already.
 .I target
 is empty, or a directory of
 .I path
-does not exist.
+does not exist, or
+.I path
+ends in a slash (only a directory could be named so).
 .TP
 .B EACCES
 Write or search permission is denied on the directory of

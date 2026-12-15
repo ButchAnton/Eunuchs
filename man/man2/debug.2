@@ -25,6 +25,14 @@ debug \- Eunuchs kernel debugging hooks (the dbg_* functions)
 gives user programs a way into the kernel's debugging tools.
 .I op
 is one of the following; the library functions above wrap them.
+The operations that reach beyond the caller \(em
+.B DBG_BREAK
+and
+.B DBG_FSCRASH
+stop the whole machine, and
+.B DBG_PROFILE
+samples every process and writes host files \(em are for root (effective
+user ID 0) only; the others concern the caller or print on the console.
 .TP
 .BR DBG_MARK " (0), " dbg_mark
 Write
@@ -40,6 +48,9 @@ Stop the whole machine in the kernel debug monitor
 .RB ( monitor (7)),
 with the caller's user registers as the frame to look at.
 When the monitor is left the caller carries on.
+Root only:
+.B dbg_break
+returns nothing, so for anyone else it does nothing.
 .TP
 .BR DBG_STRACE " (2), " dbg_strace
 Set the caller's strace mode to
@@ -86,7 +97,9 @@ and its argument
 .IR arg2 ):
 0 stops the profiler; 1 starts it at
 .I arg
-samples a second (0: 500; kept between 100 and 5000); 2 clears the
+samples a second (0: 500; kept between 100 and 5000 and rounded down to
+a multiple of 100), or, if it is running, switches it to that rate (0:
+keeps the rate), keeping the samples taken so far; 2 clears the
 samples; 3 stops it and writes the samples, through QEMU semihosting, to
 the file named by the string
 .I arg
@@ -105,6 +118,12 @@ set on failure; the other wrappers return nothing.
 .B __syscall
 returns 0 or the negated error number.
 .SH ERRORS
+.TP
+.B EPERM
+.RB ( DBG_BREAK ,
+.BR DBG_FSCRASH ,
+.BR DBG_PROFILE )
+The caller's effective user ID is not 0.
 .TP
 .B EINVAL
 .I op
@@ -156,10 +175,6 @@ for the library functions.
 .BR monitor (7),
 .BR eunuchs (7)
 .SH BUGS
-There are no permission checks: any process can stop the machine, arm a
-filesystem crash, and have the profiler write a file of its choice on the
-host.
-.PP
 A
 .B DBG_MARK
 message longer than 24 bytes is cut short without an error.

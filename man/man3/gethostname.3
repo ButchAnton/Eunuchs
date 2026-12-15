@@ -20,9 +20,23 @@ if that file cannot be read or is empty, it is
 .BR eunuchs .
 A name longer than
 .IR len " \- 1"
-bytes is cut short.
+bytes is cut short (and still NUL-terminated), and the call fails with
+.BR ENAMETOOLONG ,
+as glibc's does.
+Only the first 255 bytes of the file are read.
 .SH RETURN VALUE
-0.
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I len
+is 0.
+.TP
+.B ENAMETOOLONG
+The name did not fit; the part that did is in
+.IR name .
 .SH FILES
 .TP
 .I /etc/hostname
@@ -35,9 +49,3 @@ or
 and changing the file changes the name at once.
 .SH SEE ALSO
 .BR hostname (5)
-.SH BUGS
-A
-.I len
-of 0 makes it read an unlimited number of bytes into
-.IR name .
-It never fails.

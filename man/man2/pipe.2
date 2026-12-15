@@ -31,6 +31,14 @@ every descriptor for the read end is closed, the writer is sent
 and the write fails with
 .BR EPIPE .
 Both waits can be interrupted by a signal.
+With
+.B O_NONBLOCK
+on an end, neither waits: a read of an empty pipe that still has writers,
+and a write to a full pipe, fail with
+.BR EAGAIN .
+A write of up to 4096 bytes
+.RB ( PIPE_BUF )
+is then all or nothing; a longer one writes what fits.
 .BR ppoll (2)
 reports the read end with
 .B POLLIN
@@ -51,8 +59,12 @@ which is how a shell connects two commands.
 takes
 .IR flags :
 .B O_CLOEXEC
-sets close-on-exec on both descriptors.
-Other flags are ignored.
+sets close-on-exec on both descriptors, and
+.B O_NONBLOCK
+puts both ends in non-blocking mode (as
+.BR fcntl (2)
+.B F_SETFL
+can later).
 .B pipe
 is
 .B pipe2
@@ -71,6 +83,13 @@ is not writable memory of the process.
 .TP
 .B EMFILE
 The process does not have two free descriptors.
+.TP
+.B EINVAL
+.I flags
+has a bit other than
+.B O_CLOEXEC
+and
+.BR O_NONBLOCK .
 .TP
 .B ENOMEM
 The kernel could not allocate the pipe.
@@ -96,11 +115,4 @@ The pipes in use are listed in
 .BR ppoll (2),
 .BR sh (1)
 .SH BUGS
-.B O_NONBLOCK
-is ignored, in
-.I flags
-and when set later with
-.BR fcntl (2):
-reads and writes always wait.
-.PP
 There are no named pipes (FIFOs in the filesystem).

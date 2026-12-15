@@ -19,11 +19,13 @@ or repeated slashes, as
 makes it.
 .PP
 By default every component but the last must exist: the last may be
-missing, so that a file about to be created can be named, and the name
-is then made by removing
+missing, so that a file about to be created can be named.
+For a path that does not exist, the longest part of it that does is
+resolved, symbolic links and all (a dangling link where it stops is
+followed to its target), and the rest is added with
 .BR . ,
 .B ..
-and repeated slashes from the path (relative paths are taken from the
+and repeated slashes taken out (relative paths are taken from the
 working directory).
 .SH OPTIONS
 .TP
@@ -52,11 +54,6 @@ $ realpath \-m /no/such/../file
 .BR realpath (3),
 .BR path_resolution (7)
 .SH BUGS
-When a path does not exist, symbolic links in the part that does exist
-are not resolved: the name is only tidied up, and
-.B ..
-after a symbolic link goes back up the link's name, not its target.
-.PP
 There are no
 .BR \-s ,
 .BR \-z ,

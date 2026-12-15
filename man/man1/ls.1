@@ -59,16 +59,24 @@ giving the type
 directory,
 .B c
 character device,
+.B b
+block device,
 .B p
 fifo,
 .B l
 symbolic link,
+.B s
+socket,
 .B \-
 anything else), the permissions (with
 .B s
 or
 .B S
-for set-user-ID and set-group-ID), the number of links, the owner and
+for set-user-ID and set-group-ID, and
+.B t
+or
+.B T
+for the sticky bit), the number of links, the owner and
 group, the size in bytes (a device's major and minor numbers instead),
 the modification time, and the name.
 A symbolic link is followed by
@@ -108,7 +116,7 @@ themselves.
 Leave out names ending in
 .BR ~ .
 .TP
-.BI \-I " pattern\fR, " \-\-ignore= pattern\fR, " \-\-hide= pattern
+.BI \-I " pattern\fR, " \-\-ignore= pattern
 Leave out names matching the shell
 .IR pattern ,
 in which
@@ -120,6 +128,13 @@ The pattern applies even with
 .B \-a
 and
 .BR \-A .
+.TP
+.BI \-\-hide= pattern
+The same, but
+.B \-a
+and
+.B \-A
+show the names again.
 .TP
 .BR \-d ", " \-\-directory
 List directories themselves, not their contents.
@@ -206,7 +221,9 @@ to directories,
 .B *
 to executable regular files,
 .B |
-to fifos and
+to fifos,
+.B =
+to sockets and
 .B @
 to symbolic links.
 .TP
@@ -364,12 +381,20 @@ The keys used are
 (directory),
 .B ow
 (directory writable by others),
+.B tw
+(such a directory with the sticky bit),
+.B st
+(a sticky directory not writable by others; none by default),
 .B ln
 (symbolic link),
 .B cd
 (character device),
+.B bd
+(block device),
 .B pi
 (fifo),
+.B so
+(socket),
 .B su
 and
 .B sg
@@ -417,18 +442,13 @@ ls \-1S
 .BR getdents64 (2),
 .BR glob (7)
 .SH BUGS
-The long format has no letters for block devices or sockets (they show
-as
-.BR \- ),
-does not show the sticky bit, and shows times only in UTC.
+The long format shows times only in UTC.
 .PP
-The
+At most 16
+.B \-I
+and
 .B \-\-hide
-patterns are not cancelled by
-.B \-a
-or
-.B \-A
-as in GNU; at most 16 patterns are kept, and they do not understand
+patterns are kept, and they do not understand
 .BR [ ... ] .
 \fB\-\-time\-style=+\fIformat\fR is not supported, and
 .B \-w 0

@@ -67,13 +67,20 @@ Use at most
 .I max
 items per command.
 .TP
-.BI \-L " lines\fR, " \-l " lines"
+.BI \-L " lines\fR, " \-l\fR[\fIlines\fR]
 Use the items of at most
 .I lines
-input lines per command.
+input lines per command
+.RB ( \-l
+alone means 1; its value must be attached, as in
+.BR \-l2 ).
 A line that ends in a blank goes on into the next.
 .TP
-.BI \-I " str\fR, " \-i " str"
+.BI \-I " str\fR, " \-i\fR[\fIstr\fR]
+.RB ( \-i
+alone means
+.BR "\-I {}" ;
+its value must be attached.)
 Run the command once for each input line, with every occurrence of
 .I str
 in the
@@ -113,9 +120,9 @@ Exit if a command line would be longer than
 .I size
 (see
 .BR \-s ),
-instead of splitting it.
+instead of splitting it, or if a single item does not fit at all.
 .TP
-.BI \-E " str\fR, " \-e " str"
+.BI \-E " str\fR, " \-e\fR[\fIstr\fR]
 Accepted and ignored: there is no end-of-input string.
 .SH EXIT STATUS
 .TP
@@ -141,10 +148,14 @@ A command was killed by a signal;
 stops at once.
 .TP
 .B 126
-A command could not be run.
+A command could not be run;
+.B xargs
+stops at once.
 .TP
 .B 127
-A command was not found.
+A command was not found;
+.B xargs
+stops at once.
 .SH EXAMPLES
 .EX
 find . \-name \(aq*.o\(aq | xargs rm
@@ -158,10 +169,6 @@ seq 8 | xargs \-P 4 \-n 1 ./work
 .BR sh (1),
 .BR echo (1)
 .SH BUGS
-.B \-i
-and
-.B \-l
-need their value, unlike GNU's, where it is optional.
 There is no
 .BR \-a ,
 .BR \-o ,
@@ -170,11 +177,9 @@ or other long options, and
 .B \-E
 does nothing.
 .PP
-A single item longer than
-.I size
-is passed anyway, even with
+Without
 .BR \-x ,
-and the size is not checked against the kernel's limit on arguments.
-After a command fails with status 126 or 127,
-.B xargs
-goes on running the others.
+a single item longer than
+.I size
+is passed anyway, and the size is not checked against the kernel's
+limit on arguments.

@@ -184,9 +184,9 @@ static int timeout_main(int argc, char **argv)
 
 static int nohup_main(int argc, char **argv)
 {
-    if (argc < 2)
+    int first = argc > 1 && !strcmp(argv[1], "--") ? 2 : 1;
+    if (first >= argc)
         die_usage("COMMAND [ARG...]");
-    int first = argc > 2 && !strcmp(argv[1], "--") ? 2 : 1;
     if (isatty(0)) {
         int fd = open("/dev/null", O_RDONLY);
         if (fd >= 0) {
@@ -718,11 +718,18 @@ static int pgrep_main(int argc, char **argv)
             case 'o': oldest = 1; break;
             case 'v': invert = 1; break;
             case 'c': count = 1; break;
-            case 'e': echo = 1; break;
+            case 'e':
+                if (!is_kill)
+                    goto bad_option;    /* pkill only */
+                echo = 1;
+                break;
+            case 's':
+                if (!is_kill)
+                    goto bad_option;    /* pkill only (pgrep's -s, a session, is not supported) */
+                /* fall through */
             case 'd':
             case 'u':
-            case 'P':
-            case 's': {
+            case 'P': {
                 const char *v = f[1] ? f + 1 : i + 1 < argc ? argv[++i] : 0;
                 if (!v)
                     die_usage("[-flaxinovc] [-d DELIM] [-u USER] [-P PPID] PATTERN");
@@ -743,13 +750,14 @@ static int pgrep_main(int argc, char **argv)
                 break;
             }
             default:
-                die_usage(is_kill ? "[-SIGNAL] [-flxinoe] [-u USER] [-P PPID] PATTERN"
+            bad_option:
+                die_usage(is_kill ? "[-SIGNAL | -s SIGNAL] [-flxinovce] [-u USER] [-P PPID] PATTERN"
                                   : "[-flaxinovc] [-d DELIM] [-u USER] [-P PPID] PATTERN");
             }
         }
     }
     if (i + 1 != argc && !(i == argc && (uid >= 0 || ppid >= 0)))
-        die_usage(is_kill ? "[-SIGNAL] [-flxinoe] [-u USER] [-P PPID] PATTERN"
+        die_usage(is_kill ? "[-SIGNAL | -s SIGNAL] [-flxinovce] [-u USER] [-P PPID] PATTERN"
                           : "[-flaxinovc] [-d DELIM] [-u USER] [-P PPID] PATTERN");
     regex_t re;
     int have_re = i < argc;
@@ -788,6 +796,24 @@ static int pgrep_main(int argc, char **argv)
         hits[0] = best;
         nhits = 1;
     }
+    if (is_kill) {
+        /* signal them all; -c then prints how many were signalled, and the
+           status says whether any was */
+        int killed = 0;
+        for (int k = 0; k < nhits; k++) {
+            struct proc *p = &procs[hits[k]];
+            if (kill(p->pid, sig) < 0) {
+                eprintf("pkill: killing pid %d failed: %s\n", p->pid, strerror(errno));
+                continue;
+            }
+            killed++;
+            if (echo)
+                printf("%s killed (pid %d)\n", p->name, p->pid);
+        }
+        if (count)
+            printf("%d\n", killed);
+        return killed ? 0 : 1;
+    }
     if (count) {
         printf("%d\n", nhits);
         return nhits ? 0 : 1;
@@ -795,15 +821,6 @@ static int pgrep_main(int argc, char **argv)
     int rc = nhits ? 0 : 1;
     for (int k = 0; k < nhits; k++) {
         struct proc *p = &procs[hits[k]];
-        if (is_kill) {
-            if (kill(p->pid, sig) < 0) {
-                eprintf("pkill: killing pid %d failed: %s\n", p->pid, strerror(errno));
-                continue;
-            }
-            if (echo)
-                printf("%s killed (pid %d)\n", p->name, p->pid);
-            continue;
-        }
         if (k)
             fputs(delim, stdout);
         if (list == 2)
@@ -813,7 +830,7 @@ static int pgrep_main(int argc, char **argv)
         else
             printf("%d", p->pid);
     }
-    if (!is_kill && nhits)
+    if (nhits)
         putchar('\n');
     return rc;
 }
@@ -871,8 +888,13 @@ static int killall_main(int argc, char **argv)
                 return 1;
             }
         } else if ((sig = sig_number(a + 1)) < 0) {
-            eprintf("killall: unknown signal %s\n", a + 1);
-            return 1;
+            /* -9, -KILL, -SIGKILL look like signals; -x is an option */
+            if (isdigit((unsigned char)a[1]) || isupper((unsigned char)a[1])) {
+                eprintf("killall: unknown signal %s\n", a + 1);
+                return 1;
+            }
+            eprintf("killall: unknown option %s\n", a);
+            die_usage("[-q] [-v] [-SIGNAL | -s SIGNAL] NAME...  |  -l");
         }
     }
     if (i >= argc)

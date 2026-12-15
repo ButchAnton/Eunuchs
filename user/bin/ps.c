@@ -633,7 +633,12 @@ static void add_ids(struct idlist *l, const char *arg, const char *file)
         char c = *e;
         *e = 0;
         if (*t && l->n < 64) {
-            int id = file ? name_id(file, t) : atoi(t);
+            char *end;
+            long id = file ? name_id(file, t) : strtol(t, &end, 10);
+            if (!file && (*end || id < 0 || id > 0x7fffffff)) {
+                eprintf("ps: %s: not a process or session id\n", t);
+                exit(1);
+            }
             if (id < 0) {
                 eprintf("ps: %s: no such %s\n", t, !strcmp(file, "/etc/group") ? "group" : "user");
                 exit(1);

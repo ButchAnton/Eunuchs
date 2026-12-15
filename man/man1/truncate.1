@@ -91,8 +91,8 @@ Make each file as long as
 .B \-c
 Do not create files that do not exist (and say nothing about them).
 .SH EXIT STATUS
-0 on success; 1 if a size is bad or a file could not be created or
-truncated; 2 for wrong arguments.
+0 on success; 1 for wrong arguments, a bad size (an empty one
+included), or a file that could not be examined, created or truncated.
 .SH EXAMPLES
 .EX
 truncate \-s 0 log.txt
@@ -110,9 +110,4 @@ cannot be combined with
 .B \-s
 to size files relative to the reference file, and there is no
 .BR \-o .
-.PP
-A file that cannot be examined for a reason other than not existing
-(such as a directory in its path that may not be searched) is skipped
-silently, and does not change the exit status.
-.PP
-Wrong arguments give exit status 2, where GNU gives 1.
+

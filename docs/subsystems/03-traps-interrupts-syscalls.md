@@ -418,38 +418,38 @@ ABI: `ecall` with `a7` = number, `a0`–`a5` = arguments; result in `a0`, `-errn
 
 | Nr | Name | Handler | Notes |
 |---:|---|---|---|
-| 17 | `getcwd` | `kernel/fs/file.c: do_getcwd` | Returns the length including NUL. |
+| 17 | `getcwd` | `kernel/fs/file.c: do_getcwd` | Returns the length including NUL; any depth (`ERANGE` past `PATH_MAX`). |
 | 23 | `dup` | `kernel/fs/file.c: do_dup` | Lowest free descriptor. |
-| 24 | `dup3` | `kernel/fs/file.c: do_dup3` | Only `O_CLOEXEC` honored; `EINVAL` if old == new. |
-| 25 | `fcntl` | `kernel/fs/file.c: do_fcntl` | `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_GETFD/SETFD`, `F_GETFL/SETFL` (`O_APPEND`, `O_NONBLOCK`). |
+| 24 | `dup3` | `kernel/fs/file.c: do_dup3` | `O_CLOEXEC` is the only flag (`EINVAL` for others); `EINVAL` if old == new. |
+| 25 | `fcntl` | `kernel/fs/file.c: do_fcntl` | `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_GETFD/SETFD`, `F_GETFL/SETFL` (`O_APPEND`, `O_NONBLOCK`: honoured by pipes, the TTY and sockets). |
 | 29 | `ioctl` | `kernel/fs/file.c: do_ioctl` | Forwarded to the file's `cops->ioctl` (TTY); else `ENOTTY`. |
 | 34 | `mkdirat` | `kernel/fs/file.c: do_mkdirat` | Directory fd must be `AT_FDCWD` unless the path is absolute (all `*at` path calls). |
-| 35 | `unlinkat` | `kernel/fs/file.c: do_unlinkat` | `AT_REMOVEDIR` for directories. |
-| 36 | `symlinkat` | `kernel/fs/file.c: do_symlinkat` → `vfs.c: vfs_symlink` | efs only. See [06](06-filesystems.md#path-lookup-walk). |
+| 35 | `unlinkat` | `kernel/fs/file.c: do_unlinkat` | `AT_REMOVEDIR` for directories; `rmdir("/")` is `EBUSY`. |
+| 36 | `symlinkat` | `kernel/fs/file.c: do_symlinkat` → `vfs.c: vfs_symlink` | efs only; a target of `PATH_MAX` bytes or more is `ENAMETOOLONG`. See [06](06-filesystems.md#path-lookup-walk). |
 | 37 | `linkat` | `kernel/fs/file.c: do_linkat` | Hard link. |
 | 38 | `renameat` | `kernel/fs/file.c: do_renameat` | |
 | 39 | `umount2` | `kernel/fs/file.c: do_umount2` → `vfs.c: vfs_umount` | Root only; `EBUSY` while anything uses the filesystem; flags ignored. |
-| 40 | `mount` | `kernel/fs/file.c: do_mount` → `vfs.c: vfs_mount_named` | Root only; `efs`, `devfs`, `proc`, `9p`; flags and data ignored. |
+| 40 | `mount` | `kernel/fs/file.c: do_mount` → `vfs.c: vfs_mount_named` | Root only; `efs`, `devfs`, `proc`, `9p`; flags and data ignored; targets up to `PATH_MAX`; `/` is `EBUSY`. |
 | 43 | `statfs` | `kernel/fs/file.c: do_statfs` → `vfs.c: vfs_statfs` | Linux's `struct statfs` (`uapi/statfs.h`). |
 | 44 | `fstatfs` | `kernel/fs/file.c: do_fstatfs` | `EINVAL` for a pipe or socket. |
 | 45 | `truncate` | `kernel/fs/file.c: do_truncate` → `vfs.c: vfs_truncate` | Needs write permission. |
 | 46 | `ftruncate` | `kernel/fs/file.c: do_ftruncate` | `EINVAL` unless open for writing. |
-| 48 | `faccessat` | `kernel/proc/cred.c: do_faccessat` | `AT_FDCWD` only; checks with effective credentials via `vfs_permission`. |
-| 49 | `chdir` | `kernel/fs/file.c: do_chdir` | |
+| 48 | `faccessat` | `kernel/proc/cred.c: do_faccessat` | `AT_FDCWD` only; checks with the real uid and gid (POSIX `access`) via `vfs_access`; no flags, so no `AT_EACCESS`. |
+| 49 | `chdir` | `kernel/fs/file.c: do_chdir` | Needs search permission on the directory itself. |
 | 52 | `fchmod` | `kernel/proc/cred.c: do_fchmod` | |
 | 53 | `fchmodat` | `kernel/proc/cred.c: do_fchmodat` | `AT_FDCWD` only. |
 | 54 | `fchownat` | `kernel/proc/cred.c: do_fchownat` | `AT_FDCWD` only. |
 | 56 | `openat` | `kernel/fs/file.c: do_openat` | `O_CLOEXEC` sets `FD_CLOEXEC`. |
 | 57 | `close` | `kernel/fs/file.c: do_close` | |
-| 59 | `pipe2` | `kernel/fs/file.c: do_pipe2` | `O_CLOEXEC` only. |
-| 61 | `getdents64` | `kernel/fs/file.c: do_getdents64` | Fixed-size `struct dirent` records. |
+| 59 | `pipe2` | `kernel/fs/file.c: do_pipe2` | `O_CLOEXEC`, `O_NONBLOCK`; other flags `EINVAL`. |
+| 61 | `getdents64` | `kernel/fs/file.c: do_getdents64` | Fixed-size (68-byte) `struct dirent` records; a count below one record is `EINVAL`. |
 | 62 | `lseek` | `kernel/fs/file.c: do_lseek` | `ESPIPE` on pipes and devices; procfs snapshots are seekable. |
-| 63 | `read` | `kernel/fs/file.c: do_read` | May return `-ERESTARTSYS` internally (pipes, TTY, sockets). |
+| 63 | `read` | `kernel/fs/file.c: do_read` | May return `-ERESTARTSYS` internally (pipes, TTY, sockets); `-EAGAIN` with `O_NONBLOCK`. |
 | 64 | `write` | `kernel/fs/file.c: do_write` | |
 | 73 | `ppoll` | `kernel/fs/poll.c: do_ppoll` | Up to 64 fds (`POLL_MAX_FDS`); the signal-mask argument is not used; interrupted → `EINTR`. |
 | 78 | `readlinkat` | `kernel/fs/file.c: do_readlinkat` → `vfs.c: vfs_readlink` | No NUL; cut to the buffer. |
 | 79 | `fstatat` | `kernel/fs/file.c: do_fstatat` | `AT_SYMLINK_NOFOLLOW` (lstat); other flags ignored. |
-| 80 | `fstat` | `kernel/fs/file.c: do_fstat` | Pipes report `S_IFIFO`. |
+| 80 | `fstat` | `kernel/fs/file.c: do_fstat` | Pipes report `S_IFIFO`, sockets `S_IFSOCK`. |
 | 81 | `sync` | `kernel/fs/file.c: do_sync` | `vfs_sync_all`: waits for every filesystem's next log commit (efs `log_sync`). |
 | 82 | `fsync` | `kernel/fs/file.c: do_fsync` | `vfs_sync` of the file's filesystem (`EBADF` for a bad fd). |
 | 88 | `utimensat` | `kernel/proc/cred.c: do_utimensat` | Sets the modification time; a NULL path means the fd (`futimens`); `AT_FDCWD` only otherwise; `UTIME_NOW`/`UTIME_OMIT`; flags ignored. |
@@ -492,7 +492,7 @@ ABI: `ecall` with `a7` = number, `a0`–`a5` = arguments; result in `a0`, `-errn
 | 214 | `brk` | `kernel/proc/syscall.c: do_brk` | Returns the new break, or the old one on failure (Linux style). Grows/shrinks the heap VMA, or starts a new one if `mprotect` changed the top of the heap. |
 | 215 | `munmap` | `kernel/proc/syscall.c: do_munmap` | |
 | 220 | `fork` | `kernel/proc/syscall.c: do_fork` → `proc.c: sys_fork` | No arguments (Linux 220 is `clone`). Child gets `a0 = 0`. |
-| 221 | `execve` | `kernel/proc/syscall.c: do_execve` → `proc.c: sys_execve` | On success returns `argc` into the new image's `a0`. |
+| 221 | `execve` | `kernel/proc/syscall.c: do_execve` → `proc.c: sys_execve` | On success returns `argc` into the new image's `a0`. Runs ELF executables and `#!interp [arg]` scripts (`do_exec`: argv becomes interp, [arg], path, argv[1..]; one level, else `ENOEXEC`). |
 | 222 | `mmap` | `kernel/proc/syscall.c: do_mmap` | Anonymous (`MAP_PRIVATE`) or file (`MAP_SHARED`/`MAP_PRIVATE`) mappings; `MAP_FIXED`, or the address as a hint, else the lowest free range; `PROT_WRITE\|PROT_EXEC` → `EACCES`; non-regular file → `ENODEV`; shared writable on a read-only fd → `EACCES`; unaligned offset or shared anonymous → `EINVAL`. See [02](02-memory.md). |
 | 224 | `swapon` | `kernel/proc/syscall.c: do_swapon` → `swap.c: swap_find_volume`, `swap_on` | Linux's number; the argument names a volume, not a swap file (`sys/swap.h`). Root only (`EPERM`). The volume is `/dev/NAME`, a volume name or a GPT name; unknown → `ENODEV`, swap already on → `EBUSY`, no valid header → `EINVAL`. See [02](02-memory.md). |
 | 225 | `swapoff` | `kernel/proc/syscall.c: do_swapoff` → `reclaim.c: swap_off` | Root only. Not the volume in use → `EINVAL`. Brings every swapped page back first: `ENOMEM` or `EIO` if they cannot be (swap stays on), `EBUSY` if slots stay in use after 4 rounds. |

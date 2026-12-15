@@ -43,6 +43,12 @@ Print a line for each process signalled.
 .TP
 .B \-l
 List the signal names and exit.
+.PP
+Any other word starting with
+.B \-
+is a signal if it names one; otherwise, if it starts with a digit or a
+capital it is reported as an unknown signal, and else as an unknown
+option.
 .SH EXIT STATUS
 0 if every
 .I name
@@ -61,8 +67,6 @@ killall \-HUP httpd
 .BR ps (1),
 .BR signal (7)
 .SH BUGS
-An unknown option is taken for a signal name and reported as an unknown
-signal.
 There are no
 .BR \-e ,
 .BR \-i ,

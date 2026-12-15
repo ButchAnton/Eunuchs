@@ -1,4 +1,5 @@
 /* unistd odds and ends. */
+#include <dirent.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <fcntl.h>
@@ -57,27 +58,61 @@ long sysconf(int name)
     return -1;
 }
 
+/* The first line of /etc/hostname, else "eunuchs". A name that doesn't fit
+   in LEN bytes (with its null) is truncated and ENAMETOOLONG returned, as
+   glibc does. */
 int gethostname(char *name, size_t len)
 {
+    char host[256];
+    if (!len) {
+        errno = EINVAL;
+        return -1;
+    }
     int fd = open("/etc/hostname", O_RDONLY);
-    long n = fd >= 0 ? read(fd, name, len - 1) : -1;
+    long n = fd >= 0 ? read(fd, host, sizeof(host) - 1) : -1;
     if (fd >= 0)
         close(fd);
-    if (n <= 0) {
-        strlcpy(name, "eunuchs", len);
-        return 0;
+    if (n < 0)
+        n = 0;
+    host[n] = 0;
+    host[strcspn(host, "\n")] = 0;
+    if (!host[0])
+        strcpy(host, "eunuchs");
+    if (strlcpy(name, host, len) >= len) {
+        errno = ENAMETOOLONG;
+        return -1;
     }
-    name[n] = 0;
-    char *nl = strchr(name, '\n');
-    if (nl)
-        *nl = 0;
     return 0;
 }
 
+/* The /dev name of the terminal FD is open on: the character device in
+   /dev with its device number (/dev/console and /dev/tty0 are the same
+   terminal, but different devices). */
 char *ttyname(int fd)
 {
-    static char name[] = "/dev/console";
-    return isatty(fd) ? name : 0;
+    static char name[sizeof(((struct dirent *)0)->d_name) + 8];
+    struct stat st, dst;
+    if (!isatty(fd)) {
+        if (errno != EBADF)
+            errno = ENOTTY;
+        return 0;
+    }
+    if (fstat(fd, &st) < 0)
+        return 0;
+    DIR *d = opendir("/dev");
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        snprintf(name, sizeof(name), "/dev/%s", e->d_name);
+        if (stat(name, &dst) == 0 && S_ISCHR(dst.st_mode) && S_ISCHR(st.st_mode) &&
+            dst.st_rdev == st.st_rdev) {
+            closedir(d);
+            return name;
+        }
+    }
+    if (d)
+        closedir(d);
+    errno = ENOTTY;
+    return 0;
 }
 
 int symlink(const char *target, const char *path)

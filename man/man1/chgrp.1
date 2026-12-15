@@ -24,6 +24,11 @@ A symbolic link is followed: the file it points to changes.
 .TP
 .B \-R
 Change directories and everything in them, recursively.
+Symbolic links are never followed into directories, and a link found
+inside a tree is left alone (there is no
+.BR lchown ,
+so a link's own group cannot be changed); a link named on the command
+line still has its target changed.
 .SH FILES
 .TP
 .I /etc/group
@@ -45,10 +50,7 @@ chgrp \-R 1000 /home/guest/project
 .BR chown (2),
 .BR group (5)
 .SH BUGS
-With
-.BR \-R ,
-symbolic links to directories are followed too, so a link that points
-back up the tree makes it go round until the names grow too long.
+The group of a symbolic link itself cannot be changed.
 .PP
 There are no
 .BR \-h ,

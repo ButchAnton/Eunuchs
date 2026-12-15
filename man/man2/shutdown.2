@@ -16,13 +16,20 @@ from receiving, sending, or both, without closing the descriptor:
 .B SHUT_RD
 Receiving: from now on
 .BR recv (2)
-returns 0 (end of stream) at once, even if data is buffered, and datagrams
-that arrive are dropped.
+returns what is already buffered, then 0 (end of stream) instead of
+waiting.
+On a TCP connection, data that arrives later can still be read (the peer
+is not told, as on Linux); on a UDP or raw socket, datagrams that arrive
+later are dropped.
 .TP
 .B SHUT_WR
 Sending: a TCP connection sends a FIN after the data already queued, so the
-peer sees the end of the stream; later sends fail with
-.BR EPIPE .
+peer sees the end of the stream; on any socket, later sends fail with
+.B EPIPE
+(and
+.B SIGPIPE
+unless
+.BR MSG_NOSIGNAL ).
 .TP
 .B SHUT_RDWR
 Both.
@@ -56,6 +63,3 @@ This is system call 210, as on Linux for RISC-V.
 .BR socket (2),
 .BR send (2),
 .BR close (2)
-.SH BUGS
-.B SHUT_WR
-does not stop a UDP or raw socket from sending.

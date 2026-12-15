@@ -48,7 +48,13 @@ is set to 4:
 .B SO_ERROR
 The socket's pending error as a positive error number, or 0: for instance
 the result of a non-blocking
-.BR connect (2).
+.BR connect (2),
+or a TCP connection's reset or timeout.
+Reading it clears it, so a later
+.BR recv (2)
+or
+.BR send (2)
+does not report it again.
 .TP
 .B SO_TYPE
 The socket's type:
@@ -91,7 +97,3 @@ but not supported: there are no receive or send timeouts (use
 .BR socket (2),
 .BR connect (2),
 .BR ppoll (2)
-.SH BUGS
-For a TCP socket, reading
-.B SO_ERROR
-does not clear the connection's error: it is returned again every time.

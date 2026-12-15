@@ -470,7 +470,7 @@ Only kernel mappings need shootdowns. A user page table is live on at most one C
 - It unmaps and frees every VMA (dropping pages, swap slots and file references) and warns "mm_destroy: N pages still counted resident (accounting bug)" if `rss` is not 0.
 - `free_tables` recursively frees the lower-half tables (root entries 0 to 255) and the root.
 
-**`uvm_msync(mm, start, end)`** (behind `msync`): for shared file pages in the range, it write-protects the PTEs (so the next write marks the page dirty again), then writes dirty pages back to the file (`pc_writeback`).
+**`uvm_msync(mm, start, end)`** (behind `msync`): for shared file pages in the range, it write-protects the PTEs (so the next write marks the page dirty again), then writes dirty pages back to the file (`pc_writeback`). It works in batches of up to 8 mappings: it collects them under `mm->lock` (taking a file reference each), drops the lock for the writeback, which sleeps, and goes on from where it stopped until the end of the range. A hole in the range gives `ENOMEM`, after the mappings beyond it are written too (as on Linux).
 
 **Cross-address-space access:**
 
@@ -666,7 +666,7 @@ Use the `*_site` variants in wrapper functions and pass `__builtin_return_addres
 | `/proc/<pid>/maps` | `mm_print`: VMAs with prot, kind, resident and swapped pages, shared COW pages, `(N dirty)`, and `shared+0xOFF /path` or `private+0xOFF /path` for file mappings; a footer with rss, swapped and major faults, plus faults, COW copies and brk |
 | `/proc/vmstat` | `vm_counters_print` (also `total` and `reserved` pages): `faults`, `major_faults`, `cache_hits`, `cache_misses`, `swap_outs`, `swap_ins`, `swap_out_skipped`, `writebacks`, `scanned`, `unmapped`, `freed`, `kswapd_runs`, `direct_reclaims`, `alloc_stalls`, `oom`, and the free-memory marks |
 | `/proc/swaps` | the swap volume, size, used and peak |
-| `/proc/stat` | `uptime_ms`, `cpus`, `cpuN idle_ms X switches Y` per CPU, `procs`, `procs_running`, `procs_blocked` (what `top` and `vmstat` use) |
+| `/proc/stat` | `uptime_ms`, `cpus`, `cpuN idle_ms W user_ms X system_ms Y switches Z` per CPU, `procs`, `procs_running`, `procs_blocked` (what `top` and `vmstat` use) |
 | `/proc/drop_caches` | Writable by root: drop the clean, unmapped page cache (see above) |
 | `/proc/pagecache` | cached pages by file (and the swap cache), dirty and mapped counts |
 | `/proc/asids` | per CPU: ASID switches with and without a flush |

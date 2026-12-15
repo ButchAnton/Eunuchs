@@ -36,6 +36,8 @@ struct sigframe {
     u64 sepc;
     u32 blocked;                /* mask to restore */
     u32 sig;
+    u64 nanosleep_restart;      /* SA_RESTART after nanosleep: sleep only until ... */
+    u64 nanosleep_deadline;     /* ... its old deadline (rdtime) when it runs again */
     u64 fp_valid;               /* the interrupted code's FP registers follow */
     struct fpstate fp;
 };
@@ -159,14 +161,19 @@ int signal_send_pgrp(int pgid, int sig, int from_pid)
     return n ? 0 : -ESRCH;
 }
 
-/* proc_lock held */
+/*
+ * A job-control stop (proc_lock held): wake the parent's wait4(WUNTRACED)
+ * and send it SIGCHLD, unless its SIGCHLD action has SA_NOCLDSTOP.
+ */
 void signal_notify_parent(struct proc *p, int code)
 {
     (void)code;
-    if (!p->parent)
+    struct proc *pp = p->parent;
+    if (!pp)
         return;
-    signal_send_locked(p->parent, SIGCHLD, p->pid);
-    wake_up(&p->parent->child_wq);
+    if (!(pp->sigactions[SIGCHLD].flags & SA_NOCLDSTOP))
+        signal_send_locked(pp, SIGCHLD, p->pid);
+    wake_up(&pp->child_wq);
 }
 
 void signal_fork(struct proc *child, struct proc *parent)
@@ -179,9 +186,13 @@ void signal_fork(struct proc *child, struct proc *parent)
     child->ctty = parent->ctty;
 }
 
-/* exec: handlers point into the old image; reset them (ignored stays ignored). */
+/*
+ * exec: handlers point into the old image; reset them (ignored stays ignored).
+ * Also remember that the process has exec'd (setpgid refuses it then).
+ */
 void signal_exec(struct proc *p)
 {
+    p->did_exec = true;
     for (int s = 1; s < NSIG; s++)
         if (p->sigactions[s].handler != (uintptr_t)SIG_IGN)
             memset(&p->sigactions[s], 0, sizeof(p->sigactions[s]));
@@ -205,10 +216,14 @@ static void do_stop(struct proc *p, int sig, u32 cont_seq)
     wait_event(&p->stop_wq, !p->stopped || (p->sig_pending & SIGBIT(SIGKILL)));
 }
 
-static bool setup_frame(struct trap_frame *tf, int sig, struct ksigaction *act, u32 old_blocked)
+static bool setup_frame(struct trap_frame *tf, int sig, struct ksigaction *act, u32 old_blocked,
+                        bool nanosleep_restart)
 {
     struct sigframe f;
+    memset(&f, 0, sizeof(f));           /* no stale kernel stack in the user's frame */
     f.magic = FRAME_MAGIC;
+    f.nanosleep_restart = nanosleep_restart;
+    f.nanosleep_deadline = current_proc()->nanosleep_deadline;
     memcpy(f.regs, tf->regs, sizeof(f.regs));
     f.sepc = tf->sepc;
     f.blocked = old_blocked;
@@ -232,6 +247,22 @@ static bool setup_frame(struct trap_frame *tf, int sig, struct ksigaction *act, 
     return true;
 }
 
+/*
+ * Calls that wait for a signal or a time return EINTR after any handler,
+ * even an SA_RESTART one (as on Linux): sigsuspend, ppoll. They are still
+ * restarted when no handler runs (a stop and continue, say).
+ */
+static bool restart_after_handler(long nr)
+{
+    return nr != SYS_rt_sigsuspend && nr != SYS_ppoll;
+}
+
+/* Calls that sleep until a deadline, which a restart keeps (not the full time again). */
+static bool keeps_deadline(long nr)
+{
+    return nr == SYS_nanosleep || nr == SYS_ppoll;
+}
+
 /* An interrupted system call nobody handled: run it again. */
 void syscall_restart_check(struct trap_frame *tf)
 {
@@ -240,7 +271,7 @@ void syscall_restart_check(struct trap_frame *tf)
         p->syscall_restart = false;
         tf->regs[10] = p->restart_a0;
         tf->sepc -= 4;                  /* the ecall */
-        if (tf->regs[17] == SYS_nanosleep)
+        if (keeps_deadline((long)tf->regs[17]))
             p->nanosleep_restarting = true;
     }
 }
@@ -262,10 +293,16 @@ void signal_deliver(struct trap_frame *tf)
         spin_unlock_irqrestore(&proc_lock, flags);
         if (traced && sig != SIGKILL) {
             /* the debugger decides what (if anything) gets delivered */
+            int stop_sig = sig;
             sig = ptrace_stop(p, sig);
-            if (!sig)
-                continue;
+            /* the fault details (PTRACE_GETSIGINFO) were this signal's: used up */
             flags = spin_lock_irqsave(&proc_lock);
+            if (p->si_signo == stop_sig)
+                p->si_signo = 0;
+            if (!sig) {
+                spin_unlock_irqrestore(&proc_lock, flags);
+                continue;
+            }
             cont_seq = p->cont_seq;
             if ((p->sig_blocked & SIGBIT(sig)) && !(UNBLOCKABLE & SIGBIT(sig))) {
                 p->sig_pending |= SIGBIT(sig);      /* passed on but blocked: stays pending */
@@ -273,6 +310,8 @@ void signal_deliver(struct trap_frame *tf)
                 continue;
             }
             spin_unlock_irqrestore(&proc_lock, flags);
+        } else if (p->si_signo == sig) {
+            p->si_signo = 0;            /* fault details: only for this delivery */
         }
         struct ksigaction *act = &p->sigactions[sig];
 
@@ -293,11 +332,15 @@ void signal_deliver(struct trap_frame *tf)
             }
         }
 
+        bool nanosleep_restart = false;
         if (p->syscall_restart) {
             p->syscall_restart = false;
-            if (act->flags & SA_RESTART) {
+            long nr = (long)tf->regs[17];
+            if ((act->flags & SA_RESTART) && restart_after_handler(nr)) {
                 tf->regs[10] = p->restart_a0;   /* re-run the call after the handler */
                 tf->sepc -= 4;
+                /* rt_sigreturn tells the re-run nanosleep its deadline */
+                nanosleep_restart = nr == SYS_nanosleep;
             } else {
                 tf->regs[10] = (u64)-EINTR;
             }
@@ -305,7 +348,7 @@ void signal_deliver(struct trap_frame *tf)
         u32 old = p->restore_blocked ? p->saved_blocked : p->sig_blocked;
         p->restore_blocked = false;
         trace(signal_deliver, sig, act->handler, 0);
-        if (!setup_frame(tf, sig, act, old)) {
+        if (!setup_frame(tf, sig, act, old, nanosleep_restart)) {
             klog(LOG_ERR, SUBSYS_PROC, "pid %d (%s): cannot deliver %s: %s; killing it\n",
                  p->pid, p->name, signal_name(sig),
                  act->restorer ? "user stack not writable (stack overflow?)" : "no restorer");
@@ -325,6 +368,44 @@ void signal_deliver(struct trap_frame *tf)
 
 /* ---- system calls ---- */
 
+/*
+ * May self signal p? (POSIX) Root may signal anyone; others a process whose
+ * real or saved uid is their real or effective uid; SIGCONT also goes to any
+ * process in the same session (job control). proc_lock held.
+ */
+static bool may_signal(struct proc *self, struct proc *p, int sig)
+{
+    if (self->euid == 0)
+        return true;
+    if (self->uid == p->uid || self->uid == p->suid || self->euid == p->uid ||
+        self->euid == p->suid)
+        return true;
+    return sig == SIGCONT && p->sid == self->sid;
+}
+
+/*
+ * Several targets (a group, or kill(-1): pgid -1 = everyone but init and
+ * self): signal the ones we may. ESRCH if there were none, EPERM if we may
+ * signal none of them.
+ */
+static long kill_many(struct proc *self, int pgid, int sig)
+{
+    int found = 0, sent = 0;
+    struct proc *p;
+    unsigned long flags = spin_lock_irqsave(&proc_lock);
+    list_for_each_entry(p, &all_procs, all_node) {
+        if (p->state != P_ALIVE)
+            continue;
+        if (pgid == -1 ? p->pid == 1 || p == self : p->pgid != pgid)
+            continue;
+        found++;
+        if (may_signal(self, p, sig) && signal_send_locked(p, sig, self->pid) == 0)
+            sent++;
+    }
+    spin_unlock_irqrestore(&proc_lock, flags);
+    return sent ? 0 : found ? -EPERM : -ESRCH;
+}
+
 long do_kill(const u64 *a)
 {
     long pid = (long)a[0];
@@ -333,30 +414,19 @@ long do_kill(const u64 *a)
     if (sig < 0 || sig >= NSIG)
         return -EINVAL;
     if (pid > 0) {
-        if (pid == 1 && self->euid != 0 && self->pid != 1)
-            return -EPERM;              /* init's signals ask it to shut down */
+        /* (init runs as root: only root may ask it to shut down) */
         unsigned long flags = spin_lock_irqsave(&proc_lock);
-        int r = signal_send_locked(proc_find((int)pid), sig, self->pid);
+        struct proc *p = proc_find((int)pid);
+        int r = p && p->state == P_ALIVE && !may_signal(self, p, sig)
+                    ? -EPERM : signal_send_locked(p, sig, self->pid);
         spin_unlock_irqrestore(&proc_lock, flags);
         return r;
     }
     if (pid == 0)
-        return signal_send_pgrp(self->pgid, sig, self->pid);
+        return kill_many(self, self->pgid, sig);
     if (pid < -1)
-        return signal_send_pgrp((int)-pid, sig, self->pid);
-
-    /* kill(-1): every process but init and the caller (shutdown); root only */
-    if (self->euid != 0)
-        return -EPERM;
-    int n = 0;
-    struct proc *p;
-    unsigned long flags = spin_lock_irqsave(&proc_lock);
-    list_for_each_entry(p, &all_procs, all_node)
-        if (p->pid != 1 && p != self && p->state == P_ALIVE &&
-            signal_send_locked(p, sig, self->pid) == 0)
-            n++;
-    spin_unlock_irqrestore(&proc_lock, flags);
-    return n ? 0 : -ESRCH;
+        return kill_many(self, (int)-pid, sig);
+    return kill_many(self, -1, sig);    /* every process but init and the caller */
 }
 
 long do_rt_sigaction(const u64 *a)
@@ -391,18 +461,21 @@ long do_rt_sigaction(const u64 *a)
 long do_rt_sigprocmask(const u64 *a)
 {
     struct proc *p = current_proc();
-    u32 set;
-    if (a[2] && copy_to_user(a[2], &p->sig_blocked, sizeof(u32)))
+    u32 set = 0, old = p->sig_blocked;
+    if (a[1]) {
+        if (a[0] != SIG_BLOCK && a[0] != SIG_UNBLOCK && a[0] != SIG_SETMASK)
+            return -EINVAL;             /* before anything is changed or stored */
+        if (copy_from_user(&set, a[1], sizeof(set)))
+            return -EFAULT;
+    }
+    if (a[2] && copy_to_user(a[2], &old, sizeof(u32)))
         return -EFAULT;
     if (!a[1])
         return 0;
-    if (copy_from_user(&set, a[1], sizeof(set)))
-        return -EFAULT;
     switch (a[0]) {
     case SIG_BLOCK: p->sig_blocked |= set; break;
     case SIG_UNBLOCK: p->sig_blocked &= ~set; break;
-    case SIG_SETMASK: p->sig_blocked = set; break;
-    default: return -EINVAL;
+    default: p->sig_blocked = set; break;
     }
     p->sig_blocked &= ~UNBLOCKABLE;
     return 0;
@@ -424,6 +497,10 @@ long do_rt_sigreturn(const u64 *a)
     memcpy(&tf->regs[1], &f.regs[1], sizeof(f.regs) - sizeof(f.regs[0]));
     tf->sepc = f.sepc;
     p->sig_blocked = f.blocked & ~UNBLOCKABLE;
+    if (f.nanosleep_restart) {          /* the interrupted nanosleep runs again */
+        p->nanosleep_restarting = true;
+        p->nanosleep_deadline = f.nanosleep_deadline;
+    }
     if (f.fp_valid && current->fp_used) {   /* the handler may have used the FP registers */
         unsigned long fl = csr_read(sstatus) & SSTATUS_SIE;
         intr_off();
@@ -447,19 +524,29 @@ long do_rt_sigsuspend(const u64 *a)
     struct waitqueue wq = WAITQUEUE_INIT(wq, "sigsuspend");
     current->wait_what = "sigsuspend";
     wait_event_interruptible(&wq, false);
-    return -EINTR;
+    /*
+     * EINTR once a handler has run; a signal without one (a stop and
+     * continue) just puts us back to sleep: see restart_after_handler.
+     */
+    return -ERESTARTSYS;
 }
 
 /* ---- process groups and sessions ---- */
 
 static long setpgid_locked(struct proc *self, long pid, long pgid_arg)
 {
+    if (pid < 0 || pgid_arg < 0)
+        return -EINVAL;
     struct proc *p = pid ? proc_find((int)pid) : self;
     int pgid = pgid_arg ? (int)pgid_arg : (p ? p->pid : 0);
     if (!p || (p != self && p->parent != self))
         return -ESRCH;
-    if (p->sid != self->sid || p->pid == p->sid)
-        return -EPERM;                  /* other session, or a session leader */
+    if (p->sid != self->sid)
+        return -EPERM;                  /* in another session */
+    if (p != self && p->did_exec)
+        return -EACCES;                 /* a child that has run execve */
+    if (p->pid == p->sid)
+        return -EPERM;                  /* a session leader */
     if (pgid != p->pid) {
         bool exists = false;
         struct proc *q;

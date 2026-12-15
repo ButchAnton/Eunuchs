@@ -23,7 +23,13 @@ the group of the file
 .IR path ,
 following symbolic links.
 Either may be \-1 to leave it as it is.
-Only a process with effective user ID 0 may do it.
+A process with effective user ID 0 may make any change.
+The file's owner may change only its group, to the process's effective
+group ID (there are no supplementary groups); an
+.I owner
+that is the file's owner already counts as no change.
+A change made by anyone but root clears the set-user-ID and set-group-ID
+bits of a regular file.
 User and group IDs are 16-bit numbers.
 .PP
 .B fchownat
@@ -44,7 +50,9 @@ returns 0 or the negated error number.
 .SH ERRORS
 .TP
 .B EPERM
-The caller's effective user ID is not 0, or the file is on a filesystem
+The caller's effective user ID is not 0 and it is not the file's owner,
+or it would give the file to another user, or to a group other than its
+effective group; or the file is on a filesystem
 whose files cannot be changed
 .RI ( /dev ,
 .IR /proc ).
@@ -93,9 +101,5 @@ or
 .BR stat (2),
 .BR setuid (2)
 .SH BUGS
-An owner cannot give a file to one of their other groups; only root can
-change a group.
-.PP
 IDs above 65535 are cut to 16 bits.
-The setuid and setgid bits are not cleared, and the status change time is
-not updated.
+The status change time is not updated.

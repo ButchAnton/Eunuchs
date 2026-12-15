@@ -5,7 +5,8 @@
  * ^\ SIGQUIT, ^Z SIGTSTP) signal the foreground process group; in canonical
  * mode a line is edited (erase, ^U kill, ^W word erase) and becomes readable
  * at newline, ^D ends it (^D on an empty line reads as EOF); ECHO echoes,
- * control characters as ^X. Raw mode delivers bytes as they come.
+ * control characters as ^X. Raw mode delivers bytes as they come. With
+ * O_NONBLOCK, a read with nothing to read fails with EAGAIN.
  *
  * Job control: the tty belongs to a session (its controlling terminal) and
  * has a foreground process group. A read from a background group stops it
@@ -256,13 +257,16 @@ static long job_control(struct tty *tty)
 
 static long tty_read(struct file *f, void *buf, size_t n, bool user)
 {
-    (void)f;
     struct tty *tty = &console_tty;
     long r = job_control(tty);
     if (r)
         return r;
-    if (!(tty->t.c_lflag & ICANON) && tty->t.c_cc[VMIN] == 0 && !readable(tty))
-        return 0;                       /* raw mode, VMIN 0: don't block */
+    if (!readable(tty)) {
+        if (f->flags & O_NONBLOCK)
+            return -EAGAIN;             /* nothing to read: don't block */
+        if (!(tty->t.c_lflag & ICANON) && tty->t.c_cc[VMIN] == 0)
+            return 0;                   /* raw mode, VMIN 0: don't block */
+    }
     current->wait_what = "tty read";
     if (wait_event_interruptible(&tty->rwait, readable(tty)))
         return -ERESTARTSYS;

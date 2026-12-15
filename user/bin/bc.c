@@ -415,13 +415,22 @@ static num nsqrt(num a)
     return g;
 }
 
-/* "12.5" in base IBASE (digits 0-9 A-F, each may exceed the base) */
+/* The value of digit C of a number; as GNU bc does, a digit not below
+ * IBASE counts as IBASE-1, unless it is the whole number (A is 10). */
+static int digit_value(int c, int single)
+{
+    int dv = isdigit(c) ? c - '0' : c - 'A' + 10;
+    return !single && dv >= ibase_v ? ibase_v - 1 : dv;
+}
+
+/* "12.5" in base IBASE (digits 0-9 A-F) */
 static num nparse(const char *s)
 {
     num r = nint(0), base = nint(ibase_v);
     const char *dot = strchr(s, '.');
+    int single = strlen(s) == 1;
     for (const char *p = s; *p && p != dot; p++) {
-        int dv = isdigit(*p) ? *p - '0' : *p - 'A' + 10;
+        int dv = digit_value(*p, single);
         num t = nmul(r, base);
         nfree(&r);
         num dn = nint(dv);
@@ -435,7 +444,7 @@ static num nparse(const char *s)
             /* exact: append the fraction */
             num f = nnew(digits + 1, digits);
             for (int i = 0; i < digits; i++)
-                f.d[digits - 1 - i] = dot[1 + i] - '0' > 9 ? 9 : dot[1 + i] - '0';
+                f.d[digits - 1 - i] = digit_value(dot[1 + i], 0);
             f.len = digits + 1;
             num t = nadd_sub(r, f, 0);
             nfree(&r);
@@ -447,7 +456,7 @@ static num nparse(const char *s)
             int save = scale_v;
             scale_v = digits + 5;
             for (int i = 0; i < digits; i++) {
-                int dv = isdigit(dot[1 + i]) ? dot[1 + i] - '0' : dot[1 + i] - 'A' + 10;
+                int dv = digit_value(dot[1 + i], 0);
                 num np = ndiv(place, base, digits + 5);
                 nfree(&place);
                 place = np;
@@ -822,6 +831,8 @@ struct node {
     struct node *a, *b, *c, *d;         /* operands; statements: cond, body, else / init, cond, step, body */
     struct node **list;                 /* call arguments, block statements, print items */
     int nlist;
+    int paren;                          /* in parentheses: (x = 5) is not an assignment statement */
+    int to_stderr;                      /* print: to standard error (the math library's complaints) */
 };
 
 static struct node *mknode(int type)
@@ -926,6 +937,7 @@ static struct node *primary(void)
             advance();
             n = expr();
             expect_op(")");
+            n->paren = 1;
             return n;
         }
         break;
@@ -1104,15 +1116,28 @@ struct func {
 };
 
 static struct func *funcs;
-static int in_function, loop_depth;
+static int in_function, loop_depth, block_depth;
+static int nl_ended;                    /* newlines read looking for an else ended the statement */
 
 static struct node *statement(void);
 
 static void end_of_statement(void)
 {
-    if (peek()->type == T_NL || peek()->type == T_EOF || is_op(";") || is_op("}"))
+    int ended = nl_ended;
+    nl_ended = 0;
+    if (ended || peek()->type == T_NL || peek()->type == T_EOF || is_op(";") || is_op("}"))
         return;
     error("syntax error");
+}
+
+/* May the parser read past a newline to see whether an else follows? Not
+ * at the top level of a terminal, where that would wait for the next line
+ * before running the if. */
+static int may_look_past_newline(void)
+{
+    if (block_depth || in_function || cur_src >= nsrcs)
+        return 1;
+    return srcs[cur_src].text || !isatty(fileno(srcs[cur_src].f));
 }
 
 static struct node *statement(void)
@@ -1128,6 +1153,7 @@ static struct node *statement(void)
     case K_PRINT:
         advance();
         n = mknode(S_PRINT);
+        n->to_stderr = srcs[cur_src].text != 0;   /* in the math library */
         for (;;) {
             if (peek()->type == T_STR) {
                 struct node *s = mknode(S_STR);
@@ -1150,6 +1176,13 @@ static struct node *statement(void)
         expect_op(")");
         skip_newlines();
         n->b = statement();
+        if (peek()->type == T_NL) {
+            /* GNU bc allows newlines before the else */
+            while (peek()->type == T_NL && may_look_past_newline())
+                advance();
+            if (peek()->type != K_ELSE)
+                nl_ended = 1;
+        }
         if (peek()->type == K_ELSE) {
             advance();
             skip_newlines();
@@ -1222,6 +1255,7 @@ static struct node *statement(void)
         if (!strcmp(t->op, "{")) {
             advance();
             n = mknode(S_BLOCK);
+            block_depth++;
             for (;;) {
                 while (peek()->type == T_NL || is_op(";"))
                     advance();
@@ -1232,6 +1266,7 @@ static struct node *statement(void)
                 push(n, statement());
                 end_of_statement();
             }
+            block_depth--;
             advance();
             return n;
         }
@@ -1658,6 +1693,8 @@ static num eval(struct node *n)
         int len = a.len;
         while (len > 1 && !a.d[len - 1])
             len--;
+        if (nzero(a))                   /* 0: 1; 0.00: 2 */
+            len = a.scale > 1 ? a.scale : 1;
         nfree(&a);
         return nint(len);
     }
@@ -1715,7 +1752,7 @@ static int exec(struct node *n)
         return FLOW_NONE;
     case S_EXPR: {
         num v = eval(n->a);
-        if (n->a->type != E_ASSIGN) {
+        if (n->a->type != E_ASSIGN || n->a->paren) {
             nprint(v);
             out_char('\n');
             nfree(&last_v);
@@ -1728,6 +1765,14 @@ static int exec(struct node *n)
         out_str(n->name);
         return FLOW_NONE;
     case S_PRINT:
+        if (n->to_stderr) {
+            /* the math library's complaints: its strings, as they are */
+            fflush(stdout);
+            for (int i = 0; i < n->nlist; i++)
+                if (n->list[i]->type == S_STR)
+                    eprintf("%s", n->list[i]->name);
+            return FLOW_NONE;
+        }
         for (int i = 0; i < n->nlist; i++) {
             if (n->list[i]->type == S_STR) {
                 print_escaped(n->list[i]->name);
@@ -1828,7 +1873,7 @@ static const char mathlib[] =
     "}\n"
     "define l(x) {\n"
     "  auto a, i, m, n, s, t, v, y\n"
-    "  if (x <= 0) { print \"bc: l() of a non-positive number\\n\"; return (0) }\n"
+    "  if (x <= 0) { print \"bc: l() of a non-positive number\n\"; return (0) }\n"
     "  s = scale\n"
     "  scale = s + 10\n"
     "  n = 0\n"
@@ -1932,7 +1977,7 @@ int main(int argc, char **argv)
     for (;;) {
         if (setjmp(on_error)) {
             /* skip the rest of the line after an error */
-            in_function = loop_depth = call_depth = 0;
+            in_function = loop_depth = call_depth = block_depth = nl_ended = 0;
             if (have_tok && tk.type != T_NL && tk.type != T_EOF) {
                 int c;
                 while ((c = nextc()) != '\n' && c != EOF)

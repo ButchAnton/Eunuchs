@@ -11,7 +11,8 @@ unlink, unlinkat, rmdir \- remove a file or directory
 /* no libc wrapper: */
 .B #include <uapi/syscall.h>
 .PP
-.BI "long __syscall(SYS_unlinkat, int " dirfd ", const char *" path ", int " flags ", 0, 0, 0);"
+.BI "long __syscall(SYS_unlinkat, int " dirfd ", const char *" path ", int " flags ","
+.B "              0, 0, 0);"
 .fi
 .SH DESCRIPTION
 .B unlink
@@ -67,7 +68,11 @@ or search permission on a directory above it.
 .B EBUSY
 .RB ( rmdir )
 A filesystem is mounted on
-.IR path .
+.IR path ,
+or
+.I path
+is
+.IR / .
 .TP
 .B EINVAL
 The last component of
@@ -87,12 +92,17 @@ is relative.
 .B EISDIR
 .RB ( unlink )
 .I path
-is a directory.
+is a directory (or
+.IR / ,
+or a symbolic link to a directory followed by a slash).
 .TP
 .B ENOTDIR
 .RB ( rmdir )
 .I path
-is not a directory; or a component used as a directory is not one.
+is not a directory; or a component used as a directory is not one; or
+.RB ( unlink )
+.I path
+ends in a slash and is not a directory.
 .TP
 .B ENOTEMPTY
 .RB ( rmdir )
@@ -101,11 +111,6 @@ The directory is not empty.
 .B ENOENT
 .I path
 does not exist.
-.TP
-.B EEXIST
-.I path
-is
-.IR / .
 .TP
 .B EPERM
 .I path
@@ -150,11 +155,3 @@ on a directory does not restrict who may remove its entries.
 .BR mkdir (2),
 .BR open (2),
 .BR close (2)
-.SH BUGS
-.B rmdir
-of
-.I /
-fails with
-.B EEXIST
-rather than
-.BR EBUSY .

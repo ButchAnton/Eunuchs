@@ -6,6 +6,7 @@ signal \- set what a signal does
 .B #include <signal.h>
 .PP
 .B typedef void (*sighandler_t)(int);
+.B typedef int sig_atomic_t;
 .PP
 .BI "sighandler_t signal(int " sig ", sighandler_t " handler );
 .fi
@@ -63,7 +64,7 @@ or
 .BR SIGSTOP .
 .SH EXAMPLES
 .EX
-static volatile int stop;
+static volatile sig_atomic_t stop;
 static void on_term(int sig) { stop = 1; }
 \&...
 signal(SIGTERM, on_term);
@@ -79,6 +80,9 @@ It should save and restore
 if it makes calls that can change it, and should not call
 .BR malloc (3)
 or stdio functions that the interrupted code may be in the middle of.
+A flag that a handler sets is best a
+.BR "volatile sig_atomic_t" ,
+which is read and written in one access.
 .SH SEE ALSO
 .BR sigaction (2),
 .BR sigprocmask (2),
@@ -87,10 +91,3 @@ or stdio functions that the interrupted code may be in the middle of.
 .BR sigsetops (3),
 .BR strsignal (3),
 .BR signal (7)
-.SH BUGS
-.I <signal.h>
-does not define
-.IR sig_atomic_t ;
-use a
-.B volatile int
-for flags set by handlers.

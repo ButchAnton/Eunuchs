@@ -5,9 +5,11 @@
 #include <sys/types.h>
 
 /* POSIX regular expressions: basic (BRE) and extended (ERE) syntax, with
- * the common GNU additions \| \+ \? in BRE, \< \> \b \w \W \s \S, and
- * backreferences \1-\9. Matching is leftmost, by backtracking (not
- * leftmost-longest). */
+ * the common GNU additions \| \+ \? in BRE, \< \> \b \B \w \W \s \S, and
+ * backreferences \1-\9, plus \d \D (digit, non-digit) and \n \t (newline,
+ * tab). An unmatched \) in a BRE is an error (REG_EPAREN); an unmatched )
+ * in an ERE is an ordinary character. Matching is leftmost, by
+ * backtracking (not leftmost-longest). */
 
 typedef long regoff_t;
 

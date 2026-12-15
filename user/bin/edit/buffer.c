@@ -460,6 +460,14 @@ int buf_load(struct buffer *b, const char *path)
 
 int buf_save(struct buffer *b, const char *path)
 {
+    return buf_write(b, path, 1);
+}
+
+/* Write the buffer to path (0: its own file). adopt: the buffer takes the
+ * new name (emacs C-x C-w); otherwise (vi :w FILE) it writes a copy and
+ * keeps its name and modified state, unless it had no name. */
+int buf_write(struct buffer *b, const char *path, int adopt)
+{
     if (!path)
         path = b->path;
     if (!path) {
@@ -513,6 +521,10 @@ int buf_save(struct buffer *b, const char *path)
             return -1;
         }
         chmod(path, mode);
+    }
+    if (b->path && strcmp(b->path, path) && !adopt) {
+        msg("\"%s\" %dL, %ldB written", path, b->nlines, total);
+        return 0;
     }
     if (!b->path || strcmp(b->path, path)) {
         free(b->path);

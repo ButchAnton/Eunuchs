@@ -37,7 +37,12 @@ never grows in place).
 A NULL
 .I p
 makes it
-.BR malloc .
+.BR malloc ;
+an
+.I n
+of 0 (with a block) frees
+.I p
+and returns NULL, as glibc does.
 .B reallocarray
 is
 .B realloc
@@ -122,11 +127,18 @@ fails, the old block is left as it was.
 .PP
 .B malloc(0)
 returns a unique pointer that may be passed to
-.BR free .
+.BR free ;
+.B realloc(p, 0)
+returns NULL after freeing
+.IR p ,
+which is not an error.
 .SH ERRORS
 .TP
 .B ENOMEM
-The heap could not be grown, or
+The heap could not be grown, the request is over the limit, or the size
+computation of
+.B calloc
+or
 .B reallocarray
 would overflow.
 .SH NOTES
@@ -146,16 +158,3 @@ and the 0x6b filling is never checked, so a write after
 is noticed only if it hits a header.
 There is no check for writing past the end of a block, except when it
 overwrites the next block's header.
-.PP
-.B realloc(p, 0)
-returns
-.I p
-unchanged rather than freeing it.
-.B malloc
-and
-.B calloc
-set
-.I errno
-only when growing the heap failed, not for a request over the limit or an
-overflowing
-.BR calloc .

@@ -1,71 +1,92 @@
 .TH CHOWN 1 2026-12-14 "Eunuchs 0.1"
 .SH NAME
-chown \- change the owner of files
+chown \- change the owner and group of files
 .SH SYNOPSIS
 .B chown
-.IR user [: gid ]
+.RB [ \-R ]
+.IR user [: group ]
+.IR file ...
+.br
+.B chown
+.RB [ \-R ]
+.IR user :
+.IR file ...
+.br
+.B chown
+.RB [ \-R ]
+.BI : group
 .IR file ...
 .SH DESCRIPTION
 .B chown
-gives each
-.I file
-to
-.IR user ,
+changes the owner, the group or both of each
+.IR file ,
 with
-.BR chown (2).
+.BR chown (2):
+.TP
 .I user
-is a login name, or a number, from
-.IR /etc/passwd ;
-it must be listed there either way.
-With
-.BI : gid\fR,
-the group is set too;
-.I gid
-must be a number.
-Without it, the group is not changed.
+The owner becomes
+.IR user ;
+the group is not changed.
+.TP
+.IB user : group
+The owner and the group are both changed.
+.TP
+.IB user :
+The group becomes
+.IR user 's
+login group (the group in its
+.I /etc/passwd
+line).
+.TP
+.BI : group
+Only the group is changed.
+.PP
+A user is a login name in
+.I /etc/passwd
+or a number; a group is a name in
+.I /etc/group
+or a number.
+A name is looked up first, so a number is only used as such when no
+user or group has that name.
 .PP
 Only root may change a file's owner.
-A symbolic link is followed: its target is changed.
+A symbolic link named on the command line is followed: its target is
+changed.
+.SH OPTIONS
+.TP
+.B \-R
+Recursive: change each directory and everything in it.
+Symbolic links inside the tree are neither followed nor changed.
 .SH FILES
 .TP
 .I /etc/passwd
 The users
 .RB ( passwd (5)).
-Only its first 1023 bytes are read.
+.TP
+.I /etc/group
+The groups
+.RB ( group (5)).
 .SH EXIT STATUS
-0 if every file was changed, 1 if any could not be or
-.I user
-is unknown, 2 for fewer than two arguments.
+0 if every file was changed, 1 if any could not be or the user or group
+is unknown, 2 for a usage error.
 .SH EXAMPLES
 .EX
 chown guest /home/guest/notes
-chown guest:1000 /tmp/shared
-chown 0:0 /tmp/x
+chown guest:guest /tmp/shared
+chown root: /tmp/x
+chown :1000 /tmp/x
+chown \-R guest:guest /home/guest
 .EE
 .SH SEE ALSO
 .BR chgrp (1),
 .BR chmod (1),
 .BR id (1),
 .BR chown (2),
+.BR group (5),
 .BR passwd (5)
 .SH BUGS
-A group name is not looked up: the text after the colon is read as a
-number, so
-.B guest:guest
-sets the group to 0, and so does
-.B guest:
-(GNU
-.B chown
-would use the user's login group).
-Use
-.BR chgrp (1)
-for group names.
 There is no
-.B \-R
-or
-.BR \-h .
-With fewer than two arguments,
-.B chown
-prints
-.B "eutils: unknown tool 'chown'"
-instead of a usage message.
+.BR \-h :
+the kernel has no
+.BR lchown ,
+so a symbolic link's own owner cannot be changed.

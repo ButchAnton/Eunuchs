@@ -40,7 +40,7 @@ What it does not do (and where that lives):
 | `kernel/arch/riscv/trap.c` | `user_exception` (faults lead to `user_fault`) and `return_to_user_checks` (calls `signal_deliver`, then `syscall_restart_check`). |
 | `user/lib/libc.c`, `user/lib/syscall.S`, `user/lib/crt0.S` | The user side: `sigaction` inserts `__restore_rt` as `sa_restorer`. `__restore_rt` issues `rt_sigreturn` (139). `_start` reads argc/argv/envp from the stack. |
 | `kernel/tests/test_proc.c` | KTESTs: VMA add/find/split, demand paging and COW refcounts, `copy_*_user` rejecting bad ranges, `elf_load` and `elf_symbolize` on `/bin/hello`, and rejection of a junk ELF. |
-| `user/bin/utests.c` | User tests: `fork_wait_status`, `many_children`, `cow_isolation`, `exec_args`, `exec_missing`, `faults_kill_with_signals`, `bad_pointers_rejected`, `kill`, `signal_handler`, `signal_mask`, `signal_default_and_ignore`, `catch_segv`, `sigchld`, `stop_continue`, `eintr`, `process_groups`, `tty` (SIGTTIN), `permissions`, `exec_copied_program`, `cloexec_and_env`. |
+| `user/bin/utests.c` | User tests: `fork_wait_status`, `many_children`, `cow_isolation`, `exec_args`, `exec_missing`, `faults_kill_with_signals`, `bad_pointers_rejected`, `kill`, `signal_handler`, `signal_mask`, `signal_default_and_ignore`, `catch_segv`, `sigchld`, `stop_continue`, `eintr`, `process_groups`, `tty` (SIGTTIN), `permissions`, `exec_copied_program`, `cloexec_and_env`, `kill_permission`, `signal_fixes` (sigprocmask EINVAL, sigsuspend through a stop, `SA_NOCLDSTOP`, rusage of a stopped child, setpgid `EINVAL`/`EACCES`), `restart_deadlines` (nanosleep after `SA_RESTART`, ppoll mask and restart), `chown_group`, `ptrace_siginfo`. |
 
 ## Concepts and data structures
 
@@ -90,7 +90,7 @@ struct ksigaction { uintptr_t handler; u64 flags; uintptr_t restorer; u32 mask; 
 | `S` | stop | STOP, TSTP, TTIN, TTOU |
 | `K` | continue | CONT |
 
-`UNBLOCKABLE` is `SIGKILL | SIGSTOP`, and `STOP_SIGS` is the four stop signals (`signal.c`). Supported `sa_flags` are `SA_RESTART`, `SA_NODEFER` and `SA_RESETHAND`. `SA_NOCLDSTOP` is defined but never read. There is no `SA_SIGINFO` and no `SA_ONSTACK`.
+`UNBLOCKABLE` is `SIGKILL | SIGSTOP`, and `STOP_SIGS` is the four stop signals (`signal.c`). Supported `sa_flags` are `SA_RESTART`, `SA_NODEFER`, `SA_RESETHAND` and `SA_NOCLDSTOP` (on SIGCHLD: no signal when a child stops; `signal_notify_parent`). There is no `SA_SIGINFO` and no `SA_ONSTACK`.
 
 `struct sigaction` (uapi) is this kernel's own layout, not Linux's: `{ sa_handler, sa_flags, sa_restorer, u32 sa_mask, u32 sa_pad }`.
 
@@ -113,10 +113,12 @@ offset  size  field
    264     8  sepc       (where to resume)
    272     4  blocked    (mask to restore on rt_sigreturn)
    276     4  sig
-   280     8  fp_valid   (1 if the FP registers below are meaningful)
-   288   256  fp.f[32]   (f0..f31)
-   544     8  fp.fcsr
-   552        (total)
+   280     8  nanosleep_restart   (1: an SA_RESTART handler interrupted nanosleep ...)
+   288     8  nanosleep_deadline  (... which, run again, sleeps until this rdtime)
+   296     8  fp_valid   (1 if the FP registers below are meaningful)
+   304   256  fp.f[32]   (f0..f31)
+   560     8  fp.fcsr
+   568        (total)
 ```
 
 The handler is entered with `a0 = sig`, `ra = restorer`, `sp = frame`, and `sepc = handler`. If the interrupted thread had used floating point (`fp_used`), `setup_frame` saves the live FP registers (`fp_save_regs`, with interrupts off) and copies them into the frame with `fp_valid = 1`; otherwise `fp_valid = 0` and the FP area is zeroes. The handler runs with the same FP registers and `FS` as the interrupted code.
@@ -197,7 +199,7 @@ On failure (no `mm` or no thread) the child is unlinked under `proc_lock` and fr
    - Reads the whole file with `vfs_read_all(path)`, which looks the path up again.
    - `EISDIR` is reported as `EACCES`.
 2. **Build the address space.**
-   - `mm_create`, then `elf_load` (below). An ELF error is logged as `exec <path>: <reason>` and returns `-ENOEXEC`.
+   - `mm_create`, then `elf_load` (below). An ELF error is logged as `exec <path>: <reason>` (a warning for a damaged ELF file, debug level for a file with no ELF header, such as a script without `#!`, which the shell and `execvp` run with `/bin/sh`) and returns `-ENOEXEC`.
    - Adds the 8 MiB `stack` VMA.
    - Sets `brk_start = brk = PAGE_ALIGN(end of the highest segment)`.
 3. **Build the initial stack** with `uvm_write` into the new, not yet active `mm`. The strings are copied downward from `USER_STACK_TOP`, argv first, then envp. The vector is then written at a 16-byte-aligned `sp`:
@@ -284,7 +286,7 @@ Loop:
 `struct proc_usage` (`proc.h`) holds user and system time (rdtime ticks), minor and major faults, voluntary and involuntary context switches, and the largest resident set (KiB). A process has two: `usage`, its own, filled at exit, and `child_usage`, the sum over the children it has reaped (each child counting its own reaped children too; for the largest set, the maximum). While a process runs, `proc_usage_self` computes its own from the thread (`utime`, `thread_cpu_ticks` less `utime` for system time, `nvcsw`, `nivcsw`; [04](04-threads-scheduling-smp.md#cpu-time-and-the-load-average)) and the address space (`faults` less `major_faults`, `major_faults`, `max_rss`, which `mm_rss_inc` raises wherever `rss` grows). Faults and the resident set belong to the address space, so they restart at `exec`, as on Linux.
 
 - **`getrusage(who, ru)`** (165): `RUSAGE_SELF` (`proc_usage_self`, plus `signals_received` as `ru_nsignals`) or `RUSAGE_CHILDREN` (`child_usage`). The other fields of Linux's `struct rusage` (`lib/include/uapi/resource.h`) are 0.
-- **`wait4(..., ru)`**: the reaped child's own use plus its children's.
+- **`wait4(..., ru)`**: the reported child's own use plus its children's: for a reaped child the saved `usage`, for a stopped child `proc_usage_self` on it so far (it is asleep, and `proc_lock` keeps its `mm`), and for a tracer told of a non-child tracee's exit the saved `usage` (not added to the tracer's `child_usage`; the parent counts it when it reaps).
 - **`times(buf)`** (153): the caller's and its children's user and system time in clock ticks of 1/100 s (`_SC_CLK_TCK`); returns the time since boot in the same ticks.
 
 `/proc/<pid>/status` shows `utime_ms` and `stime_ms`.
@@ -303,15 +305,15 @@ All senders end up here, with `proc_lock` held. The function panics with `signal
 Wrappers:
 - `signal_send` takes the lock.
 - `signal_send_pgrp` sends to every live process with a matching `pgid`. It returns `-ESRCH` if none accepted the signal.
-- `signal_notify_parent` sends SIGCHLD and wakes `child_wq`. It is used by `do_stop`.
+- `signal_notify_parent` wakes `child_wq` and sends SIGCHLD, unless the parent's SIGCHLD action has `SA_NOCLDSTOP`. It is used by `do_stop`. (Tracing stops always notify the tracer.)
 
 `kill(pid, sig)` (`do_kill`):
 - `pid > 0`: one process.
 - `pid == 0`: the caller's own group.
 - `pid < -1`: group `-pid`.
-- `pid == -1`: every live process except init (pid 1) and the caller; root only (`EPERM` otherwise), `ESRCH` if there was no one. init uses it to shut down.
+- `pid == -1`: every live process except init (pid 1) and the caller. init uses it to shut down.
 
-The only permission checks are for init: only root may signal pid 1 (its SIGUSR1 and SIGUSR2 mean reboot and power off), and only root may use `kill(-1)`. Otherwise any process may signal any other.
+Permission (`may_signal`, POSIX): root (euid 0) may signal anyone; otherwise the sender's real or effective uid must equal the target's real or saved uid, and SIGCONT may also go to any process in the sender's session (job control). The check applies to signal 0 too. For a group or -1 (`kill_many`) the permitted processes are signalled; the call fails with `EPERM` if there were targets but none was permitted, `ESRCH` if there were none. init runs as root, so only root can send it SIGUSR1/SIGUSR2 (reboot, power off). In-kernel senders (tty, pipes, sockets, the monitor, `proc_exit`) do not go through `do_kill` and are not checked.
 
 ### Delivery (`signal_deliver`) and the return-to-user path
 
@@ -354,7 +356,7 @@ intr_off();
 ### System-call restart (`ERESTARTSYS`)
 
 `ERESTARTSYS` (512) is kernel-internal. Blocking calls return it when a signal interrupts them:
-- `wait4`, `nanosleep`, and the TTY read (including the `job_control` SIGTTIN path);
+- `wait4`, `nanosleep`, `rt_sigsuspend`, `ppoll`, and the TTY read (including the `job_control` SIGTTIN path);
 - pipe read/write (`fs/pipe.c`);
 - socket waits (`net/socket.c`).
 
@@ -364,14 +366,16 @@ What happens next depends on the signal:
 
 | Outcome of `signal_deliver` | Effect |
 |---|---|
-| A handler with `SA_RESTART` | `sepc -= 4`, `a0 = restart_a0`: the call runs again after the handler returns. |
+| A handler with `SA_RESTART` | `sepc -= 4`, `a0 = restart_a0`: the call runs again after the handler returns. Not for `rt_sigsuspend` and `ppoll` (`restart_after_handler`): they get `-EINTR` after any handler, as on Linux. |
 | A handler without `SA_RESTART` | `a0 = -EINTR`. |
 | No handler ran (stop/continue, or an ignored signal) | `syscall_restart_check` restores `a0`, rewinds `sepc` by 4 (the `ecall`), and re-executes the call transparently. |
 | The process dies | Not relevant. |
 
-`nanosleep` keeps its deadline across a transparent restart: before returning `-ERESTARTSYS` it saves `nanosleep_deadline`. `syscall_restart_check` sets `nanosleep_restarting` when `a7 == SYS_nanosleep`, and the re-run sleeps only until the old deadline (`cred.c: do_nanosleep`).
+`nanosleep` and `ppoll` keep their deadline across a restart: before returning `-ERESTARTSYS` they save `nanosleep_deadline`. For a transparent restart `syscall_restart_check` sets `nanosleep_restarting` (`keeps_deadline`: `a7` is `SYS_nanosleep` or `SYS_ppoll`). After an `SA_RESTART` handler (nanosleep only), `signal_deliver` records the deadline in the signal frame (`nanosleep_restart`, `nanosleep_deadline`), and `rt_sigreturn` sets `nanosleep_restarting` from it, so a `nanosleep` inside the handler cannot take it. The re-run sleeps only until the old deadline (`cred.c: do_nanosleep`, `poll.c: do_ppoll`).
 
-`sleep_ms` (500) and `rt_sigsuspend` return `-EINTR` directly and are never restarted.
+`rt_sigsuspend` returns `-ERESTARTSYS` when woken: after a handler that is `EINTR`, and after a stop and continue it goes back to sleep with its mask (the mask is restored at the end of `signal_deliver` and installed again by the re-run). `ppoll` with a signal mask works the same way (`saved_blocked`/`restore_blocked`, as `sigsuspend`); if it returns for any other reason it restores the old mask itself.
+
+`sleep_ms` (500) returns `-EINTR` directly and is never restarted.
 
 ### Stop and continue (`do_stop`, `cont_seq`)
 
@@ -412,7 +416,7 @@ A process can be traced by a debugger (`PTRACE_TRACEME` by the child of the debu
 
 Then:
 
-- It records `si_signo`, `si_addr` (the pc for a breakpoint or illegal instruction, else `stval`) and `si_code` (`SEGV_ACCERR` if a VMA covers the address, otherwise 1: `SEGV_MAPERR`, `TRAP_BRKPT`, `ILL_ILLOPC` or `BUS_ADRALN`), for `PTRACE_GETSIGINFO`.
+- It records `si_signo`, `si_addr` (the pc for a breakpoint or illegal instruction, else `stval`) and `si_code` (`SEGV_ACCERR` if a VMA covers the address, else `SEGV_MAPERR`; `BUS_ADRERR` for a page fault that could not be served, `BUS_ADRALN` for a misaligned access; `TRAP_BRKPT`; `ILL_ILLOPC`), for `PTRACE_GETSIGINFO`. The details belong to that one delivery: `signal_deliver` clears `si_signo` once the signal has been dequeued (after the tracing stop, if traced), so a later `kill` of the same signal reports `SI_USER`.
 - If the process is traced, or has a handler for the signal and the signal is not blocked (`signal_handled`), `user_fault` posts the signal and returns. A traced process then stops for its debugger in `signal_deliver` instead of dying. The handler runs on the way out, and if it returns, the faulting instruction is executed again.
 - Otherwise it prints a report and calls `proc_exit(WSIGNAL_ENC(sig) | WCOREFLAG)`. The report contains:
   - the signal, the cause and address, and a diagnosis: `NULL pointer dereference` (addr < 4096), `kernel address: ...`, `stack overflow (just below the N KiB stack)` (within 1 MiB below the stack VMA), `VMA '<name>' is r-x`, or `address not in any mapping`;
@@ -424,7 +428,7 @@ Then:
 
 ### Process groups, sessions and the controlling terminal
 
-- **`setpgid(pid, pgid)`** (`setpgid_locked`). `pid` 0 means the caller, and `pgid` 0 means the target's own pid. The target must be the caller or one of its children (`-ESRCH`), and in the caller's session but not a session leader (`-EPERM`). When joining an existing group, a process with that `pgid` in the same session must exist (`-EPERM`; zombies count). The `EACCES` "child has already exec'd" rule is not implemented.
+- **`setpgid(pid, pgid)`** (`setpgid_locked`). `pid` 0 means the caller, and `pgid` 0 means the target's own pid. A negative `pid` or `pgid` is `-EINVAL`. The target must be the caller or one of its children (`-ESRCH`), in the caller's session (`-EPERM`), a child that has not exec'd (`-EACCES`: `did_exec`, set by `signal_exec`), and not a session leader (`-EPERM`). When joining an existing group, a process with that `pgid` in the same session must exist (`-EPERM`; zombies count).
 - **`getpgid`, `getsid`**: read under `proc_lock`.
 - **`setsid`**: fails with `-EPERM` if the caller is already a group leader (`pgid == pid`). Otherwise `sid = pgid = pid` and `ctty = NULL`.
 - **Inheritance**: `fork` copies `pgid`, `sid` and `ctty` (`signal_fork`); `exec` keeps them.
@@ -456,7 +460,7 @@ The shell (`esh`, [12-shell.md](12-shell.md#job-control)) is the main user:
 | `setgid(g)` | Same rule, but the privilege test is still `euid == 0`. |
 | `umask(m)` | Stores `m & 0777` and returns the old value. Spawned processes start with 022. |
 | `chmod`, `fchmod` | Root or the owner only (`-EPERM`). The filesystem must have `write_inode`. Sets `mode & 07777` inside a filesystem transaction. |
-| `chown` (`fchownat`) | Root only. -1 leaves a field unchanged. Setuid/setgid bits are not cleared. |
+| `chown` (`fchownat`) | Root may change both. The owner may change only the group, to its `egid` (no supplementary groups); a uid equal to the owner's counts as unchanged. -1 leaves a field unchanged. A change by non-root clears a regular file's setuid/setgid bits. |
 | `access` (`faccessat`) | `vfs_permission` with the requested bits. This uses the **effective** ids (see `vfs.c: creds`), not the real ones as POSIX `access` requires. |
 | exec | `S_ISUID`/`S_ISGID` set `euid`/`suid` (`egid`/`sgid`) to the file's owner. |
 
@@ -540,7 +544,7 @@ Numbers are from `lib/include/uapi/syscall.h`.
 | 101 | nanosleep | `cred.c: do_nanosleep` (restartable) |
 | 117 | ptrace | `ptrace.c: do_ptrace` ([14](14-debugger.md)) |
 | 129 | kill | `signal.c: do_kill` |
-| 133 | rt_sigsuspend | `do_rt_sigsuspend` (always `-EINTR`) |
+| 133 | rt_sigsuspend | `do_rt_sigsuspend` (`-EINTR` after a handler; sleeps on through a stop) |
 | 134 | rt_sigaction | `do_rt_sigaction` (`-EINVAL` for KILL/STOP) |
 | 135 | rt_sigprocmask | `do_rt_sigprocmask` (`u32` mask) |
 | 139 | rt_sigreturn | `do_rt_sigreturn` |
@@ -553,11 +557,11 @@ Numbers are from `lib/include/uapi/syscall.h`.
 | 48, 52, 53, 54 | faccessat, fchmod, fchmodat, fchownat | `cred.c` |
 | 220 | fork | `sys_fork` (Linux's 220 is `clone`; here it is a plain fork) |
 | 221 | execve | `sys_execve` |
-| 260 | wait4 | `sys_wait4` (`WNOHANG`, `WUNTRACED`; fills `rusage`) |
+| 260 | wait4 | `sys_wait4` (`WNOHANG`, `WUNTRACED`; fills `rusage`, for stopped children too) |
 | 153 | times | `proc.c: do_times` |
 | 165 | getrusage | `proc.c: do_getrusage` (`RUSAGE_SELF`, `RUSAGE_CHILDREN`) |
 | 500 | sleep_ms | `syscall.c` (returns `-EINTR`, not restarted) |
-| 502 | debug | `DBG_STRACE`, `DBG_PS`, `DBG_BREAK`, `DBG_VM`, ... |
+| 502 | debug | `DBG_STRACE`, `DBG_PS`, `DBG_BREAK`, `DBG_VM`, ... (`DBG_BREAK`, `DBG_FSCRASH`, `DBG_PROFILE`: root only) |
 | 29 | ioctl (tty) | `TIOCGPGRP`, `TIOCSPGRP`, `TIOCSCTTY`, `TIOCNOTTY` |
 
 ### /proc files
@@ -617,7 +621,6 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 
 ## Limitations and known issues
 
-- **No permission check on `kill`** (`do_kill`): an unprivileged process (for example after `setuid(1000)`) can SIGKILL root's processes, including init.
 - **Exec TOCTOU** (`image_load`): permission, mode and owner are taken from one path lookup, and the bytes come from a second lookup (`vfs_read_all(path)`). If the path is renamed in between, the process can run different contents with the first file's setuid identity.
 - **ELF bounds checks can overflow**: `ph->offset + ph->filesz`, `ph->vaddr + ph->memsz` and `eh->phoff + phnum * 56` are unchecked 64-bit sums, and `phentsize` is not validated. `elf_symbolize` does not bounds-check the symbol table, the string table offsets or the name termination against `size`. A crafted ELF can make the kernel read past the image buffer, at exec or when a fault report is printed.
 - **Lost signal during fork**: the child is visible in `all_procs` (with `pgid == 0` and no thread) before `signal_fork` runs, and `signal_fork` sets `sig_pending = 0`. A `kill(childpid, ...)` that lands in this window is silently lost.
@@ -625,15 +628,14 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 - **Init race at boot**: in `utest` mode, `init_has_kernel_waiter` is set only when `proc_wait_kernel` starts. If init exits before that (for example `/bin/init` fails to exec), `proc_exit` panics.
 - **Orphans of init**: when init itself exits (utest mode), its children get `parent = NULL` and are never reaped.
 - **No orphaned-process-group rules**: there is no SIGHUP/SIGCONT to orphaned stopped groups, and SIGTTIN is still sent to an orphaned background group. Such a group can stop forever.
-- **No SIGCHLD semantics beyond notification**: `SA_NOCLDSTOP` is ignored, `SIG_IGN`/`SA_NOCLDWAIT` do not auto-reap, and there is no `WCONTINUED` and no SIGCHLD on continue.
+- **No SIGCHLD semantics beyond notification**: `SIG_IGN`/`SA_NOCLDWAIT` do not auto-reap, and there is no `WCONTINUED` and no SIGCHLD on continue.
 - **Signals**: 31 numbers in a `u32` mask, no real-time or queued signals (a second instance of a pending signal is merged), no `siginfo`, no `sigaltstack` (so a SIGSEGV handler cannot run after a stack overflow), signalling a zombie returns `ESRCH` (Linux returns 0).
-- **FP state across handlers is not fully symmetric**: if a handler is the first code in the thread to use floating point, the frame has `fp_valid = 0`, so `rt_sigreturn` leaves the handler's FP register values (and `FS` on) for the interrupted code. That code had never used FP, so it is harmless, but it is not a strict restore. Every frame is 552 bytes, FP area included, even for programs that never use FP.
+- **FP state across handlers is not fully symmetric**: if a handler is the first code in the thread to use floating point, the frame has `fp_valid = 0`, so `rt_sigreturn` leaves the handler's FP register values (and `FS` on) for the interrupted code. That code had never used FP, so it is harmless, but it is not a strict restore. Every frame is 568 bytes, FP area included, even for programs that never use FP.
 - **TTY job control is partial**: only one tty; no SIGTTOU or `TOSTOP` for writes or `tcsetpgrp` from the background; `TIOCSPGRP` accepts any number; `TIOCSCTTY` steals the console from another session; a session leader's exit does not detach the terminal or send SIGHUP; `tty.pgrp` is read and written without a lock.
-- **Credentials**: `u16` ids, no supplementary groups, no `setreuid`/`setresuid`/`setfsuid`; `access()` checks effective rather than real ids; `chown` does not clear setuid/setgid bits; there is no `nosuid` handling.
+- **Credentials**: `u16` ids, no supplementary groups, no `setreuid`/`setresuid`/`setfsuid`; `access()` checks effective rather than real ids; there is no `nosuid` handling.
 - **Restart corner cases**:
   - `rt_sigreturn` returns the restored `a0` through the normal dispatch path. If an asynchronously interrupted context happened to have `a0 == -512`, `syscall_dispatch` would treat it as `-ERESTARTSYS` and rewind `sepc`.
-  - A `nanosleep` restarted by an `SA_RESTART` handler sleeps the full time again, because only `syscall_restart_check` sets `nanosleep_restarting`.
-  - `sigsuspend` returns `EINTR` even when the only signal was a stop/continue.
+  - `nanosleep` restarted after an `SA_RESTART` handler sleeps only for the time left; Linux fails with `EINTR` instead.
 - **Exec costs and limits**:
   - The whole file is kept in kernel memory for every running image (shared only across `fork`), and every segment is copied eagerly. Text pages are not shared between processes that exec the same file.
   - At most 2048 argv and 2048 envp entries in 128 KiB of strings (raised from 32 and 4 KiB for the kernel's `kld` command line in self-hosting), and no auxv beyond `AT_NULL`. `do_exec` builds the initial stack's pointer vector in a `kmalloc`ed array too.
@@ -644,18 +646,17 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 
 ## Potential improvements
 
-1. **Add a permission check to `kill`** — In `do_kill`/`signal_send_pgrp`, allow the signal only if the sender's euid is 0 or its real/effective uid matches the target's real or saved uid. In-kernel senders (tty, monitor, `proc_exit`) would bypass the check. This closes an obvious hole now that setuid exists. Impact: high. Effort: small.
-2. **Exec from the checked inode** — Make `image_load` read the file through the inode it already locked and permission-checked (an inode-based `vfs_read_all`), instead of looking the path up again. This removes the setuid TOCTOU. Impact: high. Effort: small.
-3. **Harden the ELF parser** — Use overflow-safe range checks (`offset <= size && filesz <= size - offset`, and the same for `vaddr`/`memsz` and `phoff`), validate `phentsize`, and bounds-check every section, symbol and string access in `elf_symbolize`, including NUL termination. Add junk-ELF KTESTs for each case. Impact: high. Effort: small.
-4. **Close the fork visibility window** — In `sys_fork`, set `pgid`, `sid`, creds and `sig_*` before the child is linked, or link it last under `proc_lock` once it is fully built. Also fix the `proc_spawn` failure path to unlink before `kfree`. Impact: medium. Effort: small.
-5. **Fix init-waiter registration** — Let `proc_spawn` (or a flag argument) mark a process as kernel-waited before its thread starts, and reparent init's orphans to a kernel reaper instead of NULL. This removes the boot panic race and the leak. Impact: medium. Effort: small.
-6. **Implement SIGCHLD and orphan semantics** — Honour `SA_NOCLDSTOP`, auto-reap when SIGCHLD is `SIG_IGN` or `SA_NOCLDWAIT`, add `WCONTINUED` and a SIGCHLD on continue. Send SIGHUP+SIGCONT to newly orphaned stopped groups, and return `EIO` instead of SIGTTIN for orphaned groups in `job_control`. Impact: medium. Effort: medium.
-7. **Complete TTY job control** — Add `TOSTOP`/SIGTTOU on background writes and `tcsetpgrp`. Validate `TIOCSPGRP` against existing groups in the session. Refuse `TIOCSCTTY` while another live session owns the tty. Clear `tty.sid`/`pgrp` and send SIGHUP when the session leader exits. Protect `pgrp`/`sid` with `tty->lock`. Impact: medium. Effort: medium.
-8. **Make the restart state explicit** — Keep a per-thread "in syscall" flag, and have `do_rt_sigreturn` bypass the `-ERESTARTSYS` check (for example by returning through a path that skips it), so restored user registers can never trigger a restart. Move the `nanosleep` deadline handling into the `SA_RESTART` path too. Impact: medium. Effort: small.
-9. **Interrupt-enabled fatal-fault path** — Call `intr_on()` in `user_fault` before reporting and `proc_exit`, as `return_to_user_checks` does for `signal_deliver`. Address-space teardown and file closing should not run with interrupts masked. Impact: medium. Effort: small.
-10. **Document and enforce owner-only signal fields** — Clarify in `proc.c` and `proc.h` which fields are `proc_lock`-protected and which are owner-only. Use `READ_ONCE`/`WRITE_ONCE`-style accessors for `sig_blocked` and `sigactions[].handler`, which are read across CPUs. Have `rt_sigaction` clear pending bits under `proc_lock`. Impact: low. Effort: small.
-11. **Kick remote targets** — When `signal_send_locked` targets a thread that is running in user mode on another CPU, send it a reschedule IPI so the signal is delivered promptly rather than at the next tick. Impact: low. Effort: small.
-12. **Pid hash and pid reuse** — Replace the linear `proc_find` and O(n²) `proc_nth` with a pid hash or sorted list, and recycle pids below a maximum. This makes `/proc` listings and `kill` scale, and avoids the procfs inode overflow. Impact: low. Effort: medium.
-13. **Share program text** — Cache `exec_image` objects per inode, and map read-only segments from shared, refcounted pages instead of copying them eagerly in `elf_load`. Use a page list rather than one large `kmalloc`, which also lifts the 4 MiB program limit. Impact: medium. Effort: large.
-14. **Fuller credential model** — Add `setreuid`/`setresuid` (and the gid versions), supplementary groups, clearing of setuid/setgid bits on `chown` and on writes by non-owners, and real-id semantics for `access()`. Impact: low. Effort: medium.
-15. **`sigaltstack` and `SA_SIGINFO`** — Let a SIGSEGV handler run after a stack overflow, and pass the fault address to handlers, using the `stval` that `user_fault` already has. Impact: low. Effort: medium.
+1. **Exec from the checked inode** — Make `image_load` read the file through the inode it already locked and permission-checked (an inode-based `vfs_read_all`), instead of looking the path up again. This removes the setuid TOCTOU. Impact: high. Effort: small.
+2. **Harden the ELF parser** — Use overflow-safe range checks (`offset <= size && filesz <= size - offset`, and the same for `vaddr`/`memsz` and `phoff`), validate `phentsize`, and bounds-check every section, symbol and string access in `elf_symbolize`, including NUL termination. Add junk-ELF KTESTs for each case. Impact: high. Effort: small.
+3. **Close the fork visibility window** — In `sys_fork`, set `pgid`, `sid`, creds and `sig_*` before the child is linked, or link it last under `proc_lock` once it is fully built. Also fix the `proc_spawn` failure path to unlink before `kfree`. Impact: medium. Effort: small.
+4. **Fix init-waiter registration** — Let `proc_spawn` (or a flag argument) mark a process as kernel-waited before its thread starts, and reparent init's orphans to a kernel reaper instead of NULL. This removes the boot panic race and the leak. Impact: medium. Effort: small.
+5. **Implement SIGCHLD and orphan semantics** — Auto-reap when SIGCHLD is `SIG_IGN` or `SA_NOCLDWAIT`, add `WCONTINUED` and a SIGCHLD on continue. Send SIGHUP+SIGCONT to newly orphaned stopped groups, and return `EIO` instead of SIGTTIN for orphaned groups in `job_control`. Impact: medium. Effort: medium.
+6. **Complete TTY job control** — Add `TOSTOP`/SIGTTOU on background writes and `tcsetpgrp`. Validate `TIOCSPGRP` against existing groups in the session. Refuse `TIOCSCTTY` while another live session owns the tty. Clear `tty.sid`/`pgrp` and send SIGHUP when the session leader exits. Protect `pgrp`/`sid` with `tty->lock`. Impact: medium. Effort: medium.
+7. **Make the restart state explicit** — Keep a per-thread "in syscall" flag, and have `do_rt_sigreturn` bypass the `-ERESTARTSYS` check (for example by returning through a path that skips it), so restored user registers can never trigger a restart. Impact: medium. Effort: small.
+8. **Interrupt-enabled fatal-fault path** — Call `intr_on()` in `user_fault` before reporting and `proc_exit`, as `return_to_user_checks` does for `signal_deliver`. Address-space teardown and file closing should not run with interrupts masked. Impact: medium. Effort: small.
+9. **Document and enforce owner-only signal fields** — Clarify in `proc.c` and `proc.h` which fields are `proc_lock`-protected and which are owner-only. Use `READ_ONCE`/`WRITE_ONCE`-style accessors for `sig_blocked` and `sigactions[].handler`, which are read across CPUs. Have `rt_sigaction` clear pending bits under `proc_lock`. Impact: low. Effort: small.
+10. **Kick remote targets** — When `signal_send_locked` targets a thread that is running in user mode on another CPU, send it a reschedule IPI so the signal is delivered promptly rather than at the next tick. Impact: low. Effort: small.
+11. **Pid hash and pid reuse** — Replace the linear `proc_find` and O(n²) `proc_nth` with a pid hash or sorted list, and recycle pids below a maximum. This makes `/proc` listings and `kill` scale, and avoids the procfs inode overflow. Impact: low. Effort: medium.
+12. **Share program text** — Cache `exec_image` objects per inode, and map read-only segments from shared, refcounted pages instead of copying them eagerly in `elf_load`. Use a page list rather than one large `kmalloc`, which also lifts the 4 MiB program limit. Impact: medium. Effort: large.
+13. **Fuller credential model** — Add `setreuid`/`setresuid` (and the gid versions), supplementary groups, clearing of setuid/setgid bits on writes by non-owners, and real-id semantics for `access()`. Impact: low. Effort: medium.
+14. **`sigaltstack` and `SA_SIGINFO`** — Let a SIGSEGV handler run after a stack overflow, and pass the fault address to handlers, using the `stval` that `user_fault` already has. Impact: low. Effort: medium.

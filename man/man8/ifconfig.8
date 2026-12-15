@@ -3,6 +3,7 @@
 ifconfig \- show or configure the network interfaces
 .SH SYNOPSIS
 .B ifconfig
+.RI [ interface ]
 .br
 .B ifconfig
 .I interface
@@ -44,10 +45,17 @@ boot option sets other values
 .PP
 With an
 .I interface
-and more arguments, it changes that interface's settings, then shows
+alone, it shows that interface.
+With more arguments, it changes that interface's settings, then shows
 every interface.
 Settings not given stay as they are.
 Only root may change them.
+Every word is checked before anything is changed: a bad address, or a
+.B netmask
+or
+.B gw
+with no address after it, is reported and changes nothing.
+Errors go to the standard error.
 The words are:
 .TP
 .I address
@@ -73,11 +81,17 @@ The settings of
 .B lo
 cannot be changed; the request succeeds and does nothing.
 .SH EXIT STATUS
-0 on success; 1 if there is no such interface, the settings cannot be
-changed (the caller is not root), or no socket can be made.
+0 on success; 1 if there is no such interface, an address is bad, the
+settings cannot be changed (the caller is not root), or no socket can be
+made; 2 for a usage error (an option, or a
+.B netmask
+or
+.B gw
+without an address).
 .SH EXAMPLES
 .EX
 ifconfig
+ifconfig eth0
 ifconfig eth0 10.0.2.16 netmask 255.255.255.0 gw 10.0.2.2 up
 ifconfig eth0 down
 .EE
@@ -89,20 +103,6 @@ ifconfig eth0 down
 .BR proc (5),
 .BR bootparam (7)
 .SH BUGS
-A bad address is reported, but the setting it was given for becomes
-0.0.0.0 and the command still succeeds; a
-.B netmask
-or
-.B gw
-with nothing after it is taken as a bad address, and sets the
-interface's address to 0.0.0.0.
-.PP
-.B ifconfig
-.I interface
-alone does not show that interface: it writes the interface's settings
-back unchanged, prints nothing, and as anyone but root fails.
-.PP
-Messages, errors included, go to the standard output.
 There is no
 .BR route ,
 no IPv6, no aliases, and no way to change the MTU or the Ethernet

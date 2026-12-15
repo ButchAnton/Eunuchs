@@ -111,8 +111,37 @@ char *ctime(const time_t *t)
     return asctime(gmtime_r(t, &tm));
 }
 
+/* The number of ISO 8601 weeks in year Y, whose January 1 falls on weekday
+   JAN1 (0 Sunday): 53 if it starts on a Thursday, or on a Wednesday in a
+   leap year, else 52. */
+static int iso_weeks(long y, int jan1)
+{
+    return jan1 == 4 || (jan1 == 3 && is_leap(y)) ? 53 : 52;
+}
+
+/* The ISO 8601 week (1-53; weeks start on Monday, and week 1 holds the
+   year's first Thursday) and the year it belongs to, which differs from
+   the calendar year for a few days around January 1. */
+static int iso_week(const struct tm *tm, long *year)
+{
+    long y = tm->tm_year + 1900L;
+    int wday = ((tm->tm_wday % 7) + 7) % 7;
+    int jan1 = ((wday - tm->tm_yday % 7) % 7 + 7) % 7;
+    int week = (tm->tm_yday - (wday + 6) % 7 + 10) / 7;
+    if (week < 1) {
+        y--;
+        week = iso_weeks(y, ((jan1 - 365 - is_leap(y)) % 7 + 7) % 7);
+    } else if (week > iso_weeks(y, jan1)) {
+        y++;
+        week = 1;
+    }
+    *year = y;
+    return week;
+}
+
 size_t strftime(char *s, size_t max, const char *fmt, const struct tm *tm)
 {
+    long iy;
     size_t n = 0;
     char buf[64];
 #define PUT(str)                                    \
@@ -149,6 +178,9 @@ size_t strftime(char *s, size_t max, const char *fmt, const struct tm *tm)
         case 'e': snprintf(buf, sizeof(buf), "%2d", tm->tm_mday); break;
         case 'F': snprintf(buf, sizeof(buf), "%d-%02d-%02d", tm->tm_year + 1900, tm->tm_mon + 1,
                            tm->tm_mday); break;
+        case 'G': iso_week(tm, &iy); snprintf(buf, sizeof(buf), "%ld", iy); break;
+        case 'g': iso_week(tm, &iy); snprintf(buf, sizeof(buf), "%02ld", (iy % 100 + 100) % 100); break;
+        case 'V': snprintf(buf, sizeof(buf), "%02d", iso_week(tm, &iy)); break;
         case 'H': snprintf(buf, sizeof(buf), "%02d", tm->tm_hour); break;
         case 'I': snprintf(buf, sizeof(buf), "%02d", h12); break;
         case 'j': snprintf(buf, sizeof(buf), "%03d", tm->tm_yday + 1); break;
@@ -190,6 +222,5 @@ size_t strftime(char *s, size_t max, const char *fmt, const struct tm *tm)
 #undef PUT
     if (max)
         s[n] = 0;
-    (void)is_leap;
     return n;
 }

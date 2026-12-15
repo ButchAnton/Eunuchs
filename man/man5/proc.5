@@ -214,7 +214,9 @@ and
 and
 .BR cpus ,
 then for each CPU
-.BI cpu N " idle_ms " ms " switches " n ,
+.BI cpu N " idle_ms " ms " user_ms " ms " system_ms " ms " switches " n
+(milliseconds idle, running user code, and in the kernel otherwise; and
+context switches),
 then
 .BR procs ,
 .B procs_running

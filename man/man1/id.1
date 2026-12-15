@@ -1,45 +1,91 @@
 .TH ID 1 2026-12-14 "Eunuchs 0.1"
 .SH NAME
-id \- print the user and group ids of this process
+id \- print user and group ids
 .SH SYNOPSIS
 .B id
+.RI [ user ]
+.br
+.B id
+.BR \-u | \-g | \-G
+.RB [ \-n ]
+.RB [ \-r ]
+.RI [ user ]
 .SH DESCRIPTION
 .B id
-prints the real user id, with a name, the real group id, and the
-effective user and group ids:
+prints the real user and group ids of this process, each with its name
+from
+.I /etc/passwd
+or
+.IR /etc/group ,
+the effective ids when they differ from the real ones, and the groups:
 .PP
 .EX
-uid=1000(guest) gid=1000 euid=1000 egid=1000
+uid=1000(guest) gid=1000(guest) groups=1000(guest),50(staff)
+uid=1000(guest) gid=1000(guest) euid=0(root) groups=1000(guest)
 .EE
 .PP
-The name is
-.B root
-for uid 0,
-.B guest
-for 1000, and
-.B ?
-for any other uid.
-Arguments are ignored.
+An id with no name is printed as a bare number.
+The kernel has no supplementary groups, so the groups are the effective
+group followed by every group in
+.I /etc/group
+that lists the effective user as a member.
+.PP
+With a
+.I user
+(a name, or a number in
+.IR /etc/passwd ),
+.B id
+prints that user's ids and groups instead, its group being the one in its
+.I /etc/passwd
+line.
+.SH OPTIONS
+.TP
+.B \-u
+Only the effective user id.
+.TP
+.B \-g
+Only the effective group id.
+.TP
+.B \-G
+Only the groups, separated by spaces.
+.TP
+.B \-n
+With
+.BR \-u ,
+.B \-g
+or
+.BR \-G :
+names instead of numbers.
+.TP
+.B \-r
+With
+.B \-u
+or
+.BR \-g :
+the real id instead of the effective one.
+.SH FILES
+.TP
+.I /etc/passwd
+User names
+.RB ( passwd (5)).
+.TP
+.I /etc/group
+Group names and members
+.RB ( group (5)).
 .SH EXIT STATUS
-Always 0.
+0, 1 for an unknown
+.IR user ,
+2 for a usage error.
+.SH EXAMPLES
+.EX
+id
+id \-un
+id \-Gn guest
+.EE
 .SH SEE ALSO
 .BR whoami (1),
 .BR groups (1),
 .BR su (1),
 .BR getuid (2),
+.BR group (5),
 .BR passwd (5)
-.SH BUGS
-The user name is not looked up in
-.IR /etc/passwd ,
-group names are not shown at all, and there are no options
-.RB ( \-u ,
-.BR \-g ,
-.BR \-n ,
-.BR \-G )
-and no
-.I user
-argument.
-The format differs from POSIX
-.BR id ,
-which prints names for every id and shows effective ids only when they
-differ.

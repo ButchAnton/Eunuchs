@@ -36,7 +36,8 @@ is none of these.
 is not set.
 .SH EXAMPLES
 .EX
-struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons(8080) };
+struct sockaddr_in sa = { .sin_family = AF_INET,
+                          .sin_port = htons(8080) };
 if (resolve_host(argv[1], &sa.sin_addr) < 0) {
     fprintf(stderr, "%s: unknown host\en", argv[1]);
     exit(1);

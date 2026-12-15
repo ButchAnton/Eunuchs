@@ -40,10 +40,12 @@ to.
 .EX
 $ ln \-s /etc/passwd /tmp/pw; stat /etc/passwd /tmp/pw
 /etc/passwd: inode 37, file, 72 bytes, 1 blocks, 1 links, mode 644
-/tmp/pw: inode 112, symbolic link, 11 bytes, 1 blocks, 1 links, mode 777 \-> /etc/passwd
+/tmp/pw: inode 112, symbolic link, 11 bytes, 1 blocks, 1 links,
+    mode 777 \-> /etc/passwd
 .EE
 .PP
-(The inode numbers depend on the disk.)
+(The inode numbers depend on the disk, and the last line is folded here
+to fit the page.)
 .SH SEE ALSO
 .BR ls (1),
 .BR readlink (1),

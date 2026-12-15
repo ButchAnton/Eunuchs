@@ -11,7 +11,8 @@ mkdir, mkdirat \- create a directory
 .B #include <unistd.h>
 .B #include <uapi/syscall.h>
 .PP
-.BI "long __syscall(SYS_mkdirat, int " dirfd ", const char *" path ", int " mode ", 0, 0, 0);"
+.BI "long __syscall(SYS_mkdirat, int " dirfd ", const char *" path ", int " mode ","
+.B "              0, 0, 0);"
 .fi
 .SH DESCRIPTION
 .B mkdir

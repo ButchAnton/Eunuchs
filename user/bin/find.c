@@ -135,9 +135,12 @@ static struct node *parse_primary(void)
         n = mk(N_SIZE);
         const char *v = need_arg(a);
         n->n = parse_num(v, &n->cmp, a);
-        char u = v[strlen(v) - 1];
-        n->unit = u == 'c' ? 1 : u == 'w' ? 2 : u == 'k' ? 1024 : u == 'M' ? 1048576
-                : u == 'G' ? 1073741824L : 512;
+        const char *u = v + strspn(v, "+-");
+        u += strspn(u, "0123456789");
+        if (*u && (u[1] || !strchr("cwbkMG", *u)))
+            die("invalid -size unit '%s' (one of c w b k M G)", u);
+        n->unit = *u == 'c' ? 1 : *u == 'w' ? 2 : *u == 'k' ? 1024 : *u == 'M' ? 1048576
+                : *u == 'G' ? 1073741824L : 512;
         return n;
     }
     if (IS("-mtime") || IS("-atime") || IS("-ctime") || IS("-mmin") || IS("-amin") || IS("-cmin")) {
@@ -422,7 +425,7 @@ static void flush_all(struct node *n)
 static void mode_string(unsigned mode, char *b)
 {
     b[0] = S_ISDIR(mode) ? 'd' : S_ISCHR(mode) ? 'c' : S_ISBLK(mode) ? 'b' : S_ISFIFO(mode) ? 'p'
-         : S_ISLNK(mode) ? 'l' : '-';
+         : S_ISLNK(mode) ? 'l' : S_ISSOCK(mode) ? 's' : '-';
     const char *rwx = "rwxrwxrwx";
     for (int i = 0; i < 9; i++)
         b[i + 1] = mode & (0400 >> i) ? rwx[i] : '-';
@@ -446,9 +449,18 @@ static void do_ls(void)
         snprintf(g, sizeof(g), "%u", (unsigned)cur_st.st_gid);
     time_t t = cur_st.st_mtime;
     strftime(when, sizeof(when), "%b %e %H:%M", localtime(&t));
-    printf("%7lu %6lu %s %3u %-8s %-8s %8lu %s %s\n", (unsigned long)cur_st.st_ino,
+    printf("%7lu %6lu %s %3u %-8s %-8s %8lu %s %s", (unsigned long)cur_st.st_ino,
            (unsigned long)(cur_st.st_blocks + 1) / 2, mode, (unsigned)cur_st.st_nlink, u, g,
            (unsigned long)cur_st.st_size, when, cur_path);
+    if (S_ISLNK(cur_st.st_mode)) {
+        char target[1024];
+        long n = readlink(cur_path, target, sizeof(target) - 1);
+        if (n >= 0) {
+            target[n] = 0;
+            printf(" -> %s", target);
+        }
+    }
+    putchar('\n');
 }
 
 static void do_printf(const char *f)

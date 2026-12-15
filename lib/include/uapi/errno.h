@@ -33,6 +33,7 @@
     X(EROFS,    30, "Read-only file system")        \
     X(EMLINK,   31, "Too many links")               \
     X(EPIPE,    32, "Broken pipe")                  \
+    X(EDOM,     33, "Numerical argument out of domain") \
     X(ERANGE,   34, "Result too large")             \
     X(ENAMETOOLONG, 36, "File name too long")       \
     X(ENOSYS,   38, "Function not implemented")     \

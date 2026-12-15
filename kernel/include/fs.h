@@ -129,7 +129,7 @@ struct super_block {
     struct inode *root;
     struct inode *covered;      /* mount point in the parent fs (NULL for /) */
     struct mutex ns_lock;
-    char path[64];
+    char path[PATH_MAX];        /* where it is mounted */
     char source[32];            /* what was mounted: disk0p4, a 9p tag, devfs, proc */
     void *priv;
     int disk;                   /* the disk a disk-based filesystem lives on */
@@ -207,6 +207,7 @@ int vfs_getcwd(struct inode *cwd, char *buf, size_t size);
 void vfs_stat(struct inode *ip, struct stat *st);
 /* May the current process access ip? mask: R_OK/W_OK/X_OK bits. 0 or -EACCES. */
 int vfs_permission(struct inode *ip, int mask);
+int vfs_access(struct inode *ip, int mask, u16 uid, u16 gid);
 void fs_begin_op(struct super_block *sb);
 void fs_end_op(struct super_block *sb);
 void vfs_mounts_print(int (*print)(const char *fmt, ...));

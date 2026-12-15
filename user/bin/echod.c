@@ -1,7 +1,8 @@
 /*
  * echod [-p port]: echo server on TCP and UDP (default port 7). Each TCP
  * connection is served by a child process; UDP datagrams are answered by
- * the parent. Logs one line per connection/datagram.
+ * the parent. Logs one line per connection and per datagram on standard
+ * output; errors go to standard error.
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -24,7 +25,7 @@ int main(int argc, char **argv)
     setsockopt(t, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     if (bind(t, (struct sockaddr *)&a, sizeof(a)) < 0 || listen(t, 8) < 0 ||
         bind(u, (struct sockaddr *)&a, sizeof(a)) < 0) {
-        printf("echod: port %d: %s\n", port, strerror(errno));
+        eprintf("echod: port %d: %s\n", port, strerror(errno));
         return 1;
     }
     printf("echod: echoing on tcp and udp port %d\n", port);
@@ -40,8 +41,12 @@ int main(int argc, char **argv)
             struct sockaddr_in from;
             socklen_t fl = sizeof(from);
             long n = recvfrom(u, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
-            if (n >= 0)
+            if (n >= 0) {
                 sendto(u, buf, (size_t)n, 0, (struct sockaddr *)&from, fl);
+                printf("echod: udp datagram of %ld bytes from %s:%d\n", n, inet_ntoa(from.sin_addr),
+                       ntohs(from.sin_port));
+                fflush_stdout();
+            }
         }
         if (p[0].revents & POLLIN) {
             struct sockaddr_in peer;
@@ -49,6 +54,8 @@ int main(int argc, char **argv)
             int c = accept(t, (struct sockaddr *)&peer, &pl);
             if (c < 0)
                 continue;
+            printf("echod: tcp connection from %s:%d\n", inet_ntoa(peer.sin_addr), ntohs(peer.sin_port));
+            fflush_stdout();
             if (fork() == 0) {
                 close(t);
                 close(u);

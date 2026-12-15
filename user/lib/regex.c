@@ -229,6 +229,11 @@ static struct node *parse_atom(struct parser *ps, int at_start)
             ps->depth--;
             return g;
         }
+        if (!ps->ere && e == ')') {
+            /* a \) with no \( open (inside a group, at_alt_end stops at it) */
+            ps->err = REG_EPAREN;
+            return 0;
+        }
         if (e >= '1' && e <= '9') {
             n = mk(ps->prog, N_BACKREF);
             if (n)
@@ -456,7 +461,7 @@ int regcomp(regex_t *re, const char *pattern, int cflags)
     struct parser ps = { p, pattern, cflags & REG_EXTENDED, cflags & REG_ICASE, 0, 0 };
     p->root = parse_alt(&ps);
     if (!ps.err && *ps.s)
-        ps.err = REG_EPAREN;    /* an unmatched ) */
+        ps.err = REG_EPAREN;    /* (defensive: the parser stops only at the end) */
     re->re_prog = p;
     if (ps.err) {
         regfree(re);

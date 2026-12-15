@@ -68,15 +68,16 @@ as the positional parameters
 .BR $2 ,
 \&... and the script's name as
 .BR $0 .
-When a command names a file that is not a binary the kernel can run,
+The kernel runs a file that begins with
+.B #!
+with the interpreter that line names.
+When a command names a file the kernel cannot run at all (it fails with
+.BR ENOEXEC :
+a text file without
+.BR #! ),
 .B esh
 takes it to be a script and runs it with a new
-.BR esh ;
-the kernel does not interpret
-.B #!
-lines, so a script is always run by
-.B esh
-whatever its first line says.
+.BR esh .
 .PP
 Invoked as
 .B sh
@@ -97,7 +98,11 @@ Run
 and exit.
 The first argument after it, if any, becomes
 .BR $0 ,
-the rest the positional parameters.
+the rest the positional parameters, whatever they look like: options
+are not looked for after the command string, so
+.B "esh \-c 'echo $0 $1' \-x \-y"
+prints
+.BR "\-x \-y" .
 .TP
 .B \-i
 Interactive even without a terminal: prompts are printed, but there is no
@@ -176,6 +181,14 @@ and then the history file.
 An interactive shell that is not a login shell starts at
 .IR /etc/eshrc .
 A file that does not exist is skipped silently.
+An error in a start-up file, or in any file run with
+.B source
+or
+.BR . ,
+is reported with the file's name and line
+.RB ( "/etc/eshrc:12: command not found: foo" );
+errors in commands typed at the prompt say just
+.BR esh: .
 Non-interactive shells (scripts,
 .BR \-c ,
 pipes) read no start-up file at all.
@@ -209,7 +222,8 @@ compound   := \(aq{\(aq list \(aq}\(aq  |  \(aq(\(aq list \(aq)\(aq
             | for name [in word...] ; do list done
             | for name (word...) do list done
             | for (( expr ; expr ; expr )) do list done
-            | case word in [(] pattern (| pattern)* ) list (;; | ;&) ... esac
+            | case word in [(] pattern (| pattern)* ) list
+                  (;; | ;&) ... esac
             | repeat count do list done  |  repeat count command
             | (( arithmetic ))  |  [[ condition ]]
 function   := name () command  |  function name [()] command
@@ -425,6 +439,10 @@ Words that look like
 before the command name are assignments; they apply to that command only
 .RB ( "LANG=C sort" ),
 or to the shell if there is no command.
+Before a declaration builtin
+.RB ( "X=1 export Y" ,
+.BR "X=1 local y" )
+they last while it runs, as for any builtin.
 A command made only of assignments and redirections expands its values
 with
 .B $?
@@ -473,9 +491,28 @@ Skip functions.
 .BI builtin " cmd"
 Run only a builtin.
 .TP
-.BI exec " cmd"
+.BR exec " [" \-cl "] [" \-a
+.IR name ]
+.I cmd
 Replace the shell with
 .IR cmd .
+.B \-a
+.I name
+runs it with
+.I name
+as its
+.BR argv[0] ,
+.B \-l
+puts a
+.B \-
+in front of
+.B argv[0]
+(as for a login shell), and
+.B \-c
+runs it with an empty environment (only the command's own assignments).
+Other options are errors
+.RB ( "exec: bad option: \-q" ,
+status 1).
 .SS Aliases
 .B alias
 .IB name = text
@@ -560,11 +597,16 @@ It is set-user-ID, set-group-ID.
 .B \-O \-G
 It is owned by the effective user, group.
 .TP
-.B \-N
-It exists (zsh: modified since last read; Eunuchs does not track that).
-.TP
 .B \-k
-Always false.
+It has the sticky bit
+.RB ( S_ISVTX )
+set.
+.TP
+.B \-N
+It exists and its access time is not newer than its modification time
+(zsh: it has not been read since it was last modified).
+efs keeps no access time (the access time reported is the modification
+time), so this is true for every file that exists.
 .TP
 .BI \-n " string\fR, " \-z " string"
 .I string
@@ -1098,7 +1140,9 @@ A numeric argument may be
 for the character's code.
 The format is reused while arguments remain.
 .TP
-\fBread\fR [\fB\-rs\fR] [\fB\-p\fR \fIprompt\fR] [\fB\-t\fR \fIsecs\fR] [\fB\-n\fR \fIn\fR] [\fB\-A\fR \fIarray\fR] [\fB\-d\fR \fIdelim\fR] [\fIname\fB?\fIprompt\fR] [\fIname\fR ...]
+\fBread\fR [\fB\-rs\fR] [\fB\-p\fR \fIprompt\fR] [\fB\-t\fR \fIsecs\fR] [\fB\-n\fR \fIn\fR] [\fB\-A\fR \fIarray\fR] [\fB\-d\fR \fIdelim\fR]
+.TQ
+\fBread\fR ... [\fIname\fB?\fIprompt\fR] [\fIname\fR ...]
 Read a line from standard input and split it on
 .B IFS
 into the
@@ -1256,10 +1300,19 @@ leaves the file.
 \fBeval\fR \fIarg\fR ...
 Run the arguments, joined by spaces, as a command.
 .TP
-\fBexec\fR [\fIcommand\fR [\fIarg\fR ...]]
+\fBexec\fR [\fB\-cl\fR] [\fB\-a\fR \fIname\fR] [\fIcommand\fR [\fIarg\fR ...]]
 Replace the shell with
 .IR command ,
 or apply the command's redirections to the shell.
+.B \-a
+sets the command's
+.BR argv[0] ,
+.B \-l
+prefixes it with
+.BR \- ,
+.B \-c
+clears the environment (see
+.BR "Simple commands and lookup" ).
 .TP
 \fBexit\fR [\fIn\fR], \fBlogout\fR, \fBbye\fR
 Leave the shell with status
@@ -1384,8 +1437,14 @@ See
 List the jobs, with the first process ID of each
 .RB ( \-l ),
 or only the process group IDs
-.RB ( \-p ).
+.RB ( \-p ),
+on standard output (so
+.B "jobs \-p | xargs kill"
+works; the pipeline
+.B jobs
+runs in is not listed).
 Finished jobs are reported once and forgotten.
+Notices of jobs that finish or stop on their own go to standard error.
 .TP
 \fBfg\fR [\fIjob\fR], \fBbg\fR [\fIjob\fR]
 Continue a job in the foreground (giving it the terminal and its saved
@@ -1782,15 +1841,19 @@ and as
 .BR \e! .
 .SH PROMPTS
 .B PS1
-(or
-.BR PROMPT )
-is the main prompt,
+is the main prompt; when it is not set,
+.B PROMPT
+is used instead (they are separate variables, and
+.B PS1
+wins when both are set).
 .B RPROMPT
-(or
+(or, when it is not set,
 .BR RPS1 )
 is shown at the right edge of the first line when it fits,
 .B PS2
-is the continuation prompt and
+is the continuation prompt,
+.B RPROMPT2
+the right-hand prompt of continuation lines, and
 .B PS4
 the prefix of
 .B xtrace
@@ -2223,7 +2286,7 @@ lists 16 entries by default;
 is
 .BR "read \-n" ;
 .B "[[ \-N ]]"
-only tests that the file exists.
+is true for every file that exists (efs keeps no access time).
 .IP \(bu 2
 Prompt and history times are in UTC.
 .SH "SEE ALSO"
@@ -2271,28 +2334,6 @@ stops the other stages but leaves the shell waiting on the pipe;
 .B ^C
 then ends the loop and the stopped stages are reported as a suspended job.
 .PP
-.B jobs
-writes its list to standard error, not standard output as in zsh, so it
-cannot be piped.
-.PP
 Commands read from a pipe, and the
 .B read
 builtin, read one byte per system call.
-.PP
-Options written after the
-.B \-c
-command string are still taken as options, so
-.B $0
-cannot begin with
-.BR \- .
-.PP
-.B exec
-followed by an option
-.RB ( "exec \-a name cmd" )
-does nothing and succeeds.
-A declaration builtin
-.RB ( export ,
-.BR local ,
-\&...) preceded by an assignment
-.RB ( "X=1 export Y" )
-does nothing.

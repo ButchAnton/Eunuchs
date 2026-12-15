@@ -49,13 +49,15 @@ static int boot_print(const char *fmt, ...)
 }
 
 void cpu_early_init(unsigned long hartid);
+int cmdline_init_args(char **argv, int max);
 
 /*
  * First kernel thread. Options:
  *   ktest[=prefix]     run the in-kernel tests
  *   utest              run the user-space test suite (init -1 /bin/utests)
  *   tracedump=<path>   after tests, write the trace to the host (semihosting)
- *   init=<path>        program to run as pid 1 (default /bin/init)
+ *   init=<path>        program to run as pid 1 (default /bin/init); the words
+ *                      after a lone "--" on the command line are its arguments
  * With ktest/utest the machine powers off afterwards with the combined result.
  */
 static void kinit(void *arg)
@@ -100,7 +102,9 @@ static void kinit(void *arg)
     const char *init = cmdline_get("init");
     if (!init || !*init)
         init = "/bin/init";
-    char *argv[] = { (char *)init, NULL };
+    char *argv[32];
+    argv[0] = (char *)init;
+    argv[1 + cmdline_init_args(argv + 1, ARRAY_SIZE(argv) - 2)] = NULL;
     pr_info("boot complete; starting %s (Ctrl-] enters the debug monitor)\n", init);
     if (!proc_spawn(init, argv))
         panic("cannot start %s", init);

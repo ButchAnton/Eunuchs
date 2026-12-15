@@ -3,7 +3,7 @@
 grep \- print lines that match a pattern
 .SH SYNOPSIS
 .B grep
-.RB [ \-vnic ]
+.RB [ \-vnicqs ]
 .I pattern
 .RI [ file ...]
 .SH DESCRIPTION
@@ -51,17 +51,30 @@ Ignore the difference between upper and lower case (ASCII letters).
 .B \-c
 Print only the number of matching lines, for each file (preceded by the
 name and a colon when there are several files).
+.TP
+.B \-q
+Quiet: print nothing, and exit with status 0 at the first matching line.
+.TP
+.B \-s
+Print no message about a file that cannot be read (the exit status is
+still 2).
 .PP
 Options may be combined
 .RB ( \-in ).
 .SH EXIT STATUS
-0 if any line matched, 1 if none did, 2 for a usage error.
+As GNU
+.BR grep :
+0 if any line matched, 1 if none did, and 2 for a usage error or a file
+that could not be read, even if lines matched in others; but with
+.BR \-q ,
+a matching line means 0 whatever the errors.
 .SH EXAMPLES
 .EX
 grep guest /etc/passwd
 grep \-n '^#include' *.c
 ps \-ef | grep \-v grep | grep \-c esh
 dmesg | grep \-i 'virtio.*blk'
+grep \-q '^guest:' /etc/passwd && echo guest exists
 .EE
 .SH SEE ALSO
 .BR sed (1),
@@ -95,14 +108,10 @@ at the start of the pattern matches a literal
 Lines longer than 1023 bytes are cut to that length (the rest is not
 matched or printed).
 Input is read one byte per system call, which is slow.
-A file that cannot be opened is reported but does not change the exit
-status (POSIX asks for 2).
 There is no
 .BR \-l ,
 .BR \-h ,
 .BR \-H ,
-.BR \-q ,
-.BR \-s ,
 .BR \-r ,
 .BR \-w ,
 .BR \-x ,

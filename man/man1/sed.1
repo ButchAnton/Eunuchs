@@ -284,7 +284,12 @@ or to the end of the script if there is none.
 .BR t " [\fIlabel\fP]"
 Branch if an
 .B s
-command has made a substitution since the cycle started or since the last
+command has made a substitution since the last input line was read (at
+the start of the cycle, or by
+.B n
+or
+.BR N )
+or since the last
 .B t
 or
 .B T
@@ -303,6 +308,23 @@ If the pattern space has no newline, the same as
 .BR d .
 Otherwise, delete it up to and including the first newline, and start
 the next cycle with what is left, without reading a new line.
+.TP
+.BR e " [\fIcommand\fP]"
+Execute: run
+.I command
+with
+.B /bin/sh
+and write its output now, before the pattern space.
+Without a
+.IR command ,
+run the pattern space as a command and replace the pattern space with
+its output, less one trailing newline.
+The command is the rest of the line.
+.TP
+.B F
+Write the name of the current input file and a newline
+.RB ( \-
+for standard input).
 .TP
 .B g
 Copy the hold space to the pattern space.
@@ -376,6 +398,11 @@ A file that cannot be read is silently ignored.
 .BI s / regex / replacement / flags
 Substitute; see below.
 .TP
+.BR v " [\fIversion\fP]"
+Do nothing: GNU sed fails here if it is older than
+.IR version ;
+this sed takes any version.
+.TP
 .BI w " file"
 Write the pattern space and a newline to
 .IR file .
@@ -400,11 +427,19 @@ Replace each character of the pattern space that is in
 by the character in the same position of
 .IR dest ;
 the two must have the same length.
-Any character may be the delimiter;
+Any character but a backslash or a newline may be the delimiter;
 .BR \e\e ,
-.B \en
-and a backslash before the delimiter stand for a backslash, a newline and
-the delimiter.
+.BR \en ,
+.B \et
+and a backslash before the delimiter stand for a backslash, a newline, a
+tab and the delimiter
+.RB ( \er ,
+.B \ea ,
+.B \ef
+and
+.B \ev
+work too), and a backslash before any other character stands for that
+character.
 .TP
 .B z
 Empty the pattern space.
@@ -481,6 +516,11 @@ Write the pattern space if a substitution was made.
 .TP
 .BR i ", " I
 Match without regard to case.
+.TP
+.B e
+If a substitution was made, run the pattern space as a command with
+.B /bin/sh
+and replace it with the output, less one trailing newline.
 .TP
 .BI w " file"
 Write the pattern space to
@@ -642,16 +682,10 @@ and
 .BR edit (1),
 .BR regex (7)
 .SH BUGS
-The GNU commands
-.BR e ,
-.B F
+The
+.B M
 and
-.B v
-are accepted but do nothing, and the
-.BR M ,
 .B m
-and
-.B e
 flags are ignored.
 .B l
 takes no line length.
@@ -660,16 +694,6 @@ There are no long options other than those listed, and no
 .B \-\-debug
 or
 .BR \-l .
-.PP
-In
-.BR y ,
-escapes other than
-.BR \e\e ,
-.B \en
-and the delimiter are not understood:
-.B \et
-stands for
-.BR t .
 .PP
 The one-line text of
 .BR a ,
@@ -684,13 +708,6 @@ Regular expressions match the leftmost-first alternative, not the
 leftmost-longest one (see
 .BR regex (7)).
 .PP
-The flag tested by
-.B t
-is not reset when
-.B n
-or
-.B N
-reads a new line.
 A
 .B q
 or

@@ -12,6 +12,10 @@
  * GNU ././@LongLink entry; pax headers are read for their path. Hard links
  * are stored once and as links after that; symbolic links as links (followed
  * with -h). Leading '/' and ".." components are taken out of names.
+ * Extracting, root restores modes as archived; others get them without the
+ * set-ID and sticky bits and with the umask applied, unless -p is given.
+ * -v names go to standard output, or standard error when the archive (-c)
+ * or the extracted data (-xO) goes there.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -38,7 +42,9 @@ struct header {
 };
 
 static char mode;                       /* c x t */
-static int verbose, gz, keep_old, no_mtime, to_stdout, deref, rc;
+static int verbose, gz, keep_old, no_mtime, to_stdout, deref, same_perms, rc;
+static FILE *vout;
+static unsigned cur_umask;                      /* -v names: stdout, or stderr when stdout is the data */
 static const char *archive, *chdir_to;
 static const char *excludes[32];
 static int nexcludes;
@@ -362,7 +368,7 @@ static void add(const char *path)
     }
     write_all(&h, BLOCK);
     if (verbose)
-        eprintf("%s\n", name);
+        fprintf(vout, "%s\n", name);
     if (in >= 0) {
         char buf[16 * BLOCK];
         unsigned long long left = size;
@@ -618,12 +624,14 @@ static void extract_or_list(int argc, char **argv)
             }
         }
         if (want && mode == 'x') {
-            if (verbose && !to_stdout)
-                printf("%s\n", name);
+            if (verbose)
+                fprintf(vout, "%s\n", name);
             size_t nl = strlen(name);
             while (nl > 1 && name[nl - 1] == '/')
                 name[--nl] = 0;
             unsigned m = from_octal(h.mode, 8) & 07777;
+            if (!same_perms)
+                m &= 0777 & ~cur_umask;  /* no set-ID or sticky bits; the umask applies */
             if (!to_stdout)
                 mkdirs(name);
             struct stat st;
@@ -765,7 +773,7 @@ int main(int argc, char **argv)
             case 'z': gz = 1; break;
             case 'k': keep_old = 1; break;
             case 'm': no_mtime = 1; break;
-            case 'p': break;            /* modes are always restored */
+            case 'p': same_perms = 1; break;  /* modes as archived (root's default) */
             case 'O': to_stdout = 1; break;
             case 'h': deref = 1; break; /* follow symbolic links */
             case 'f':
@@ -790,6 +798,13 @@ int main(int argc, char **argv)
     (void)deref;
     if (!mode)
         usage();
+    /* as GNU tar: root restores modes as they are; others (without -p) lose
+       the set-user-ID, set-group-ID and sticky bits and have the umask applied */
+    if (getuid() == 0)
+        same_perms = 1;
+    cur_umask = umask(0);
+    umask(cur_umask);
+    vout = (mode == 'c' && (!archive || !strcmp(archive, "-"))) || (mode == 'x' && to_stdout) ? stderr : stdout;
     if (mode == 'c')
         create(argc - i, argv + i);
     else

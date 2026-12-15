@@ -64,6 +64,3 @@ dropcache; fincore \-v /bin/esh; esh \-c true; fincore \-v /bin/esh
 .B \-v
 takes effect only for the files after it.
 Only regular files that can be mapped can be examined.
-If
-.BR mincore (2)
-fails, the mapping is not removed before the next file.

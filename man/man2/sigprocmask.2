@@ -16,7 +16,9 @@ sigprocmask \- examine and change the blocked signals
 .SH DESCRIPTION
 A blocked signal is not delivered: it stays pending until it is unblocked.
 .B sigprocmask
-stores the current mask of blocked signals in
+checks
+.IR how ,
+then stores the current mask of blocked signals in
 .I *oldset
 if
 .I oldset
@@ -65,7 +67,12 @@ set.
 .TP
 .B EINVAL
 .I how
-is not one of the three values above.
+is not one of the three values above
+(and
+.I set
+is not NULL); nothing is changed, and
+.I *oldset
+is not written.
 .TP
 .B EFAULT
 .I set
@@ -82,9 +89,3 @@ argument.
 .BR sigsuspend (2),
 .BR kill (2),
 .BR signal (7)
-.SH BUGS
-.I *oldset
-is written before
-.I how
-is checked, so it is written even when the call fails with
-.BR EINVAL .

@@ -104,6 +104,12 @@ is given.
 Modes and modification times are restored (for directories, at the
 end); owners are restored only when the superuser extracts, by name if
 the name exists here, otherwise by number.
+As in GNU
+.BR tar ,
+the superuser gets the modes as archived, while an ordinary user (unless
+.B \-p
+is given) gets them without the set-user-ID, set-group-ID and sticky
+bits and with the umask applied.
 Leading slashes are taken off names, and a member whose name has a
 .B ..
 component is skipped with a message.
@@ -165,8 +171,10 @@ from standard input,
 is needed.
 .TP
 .BR \-v ", " \-\-verbose
-Name each file as it is added (on standard error) or extracted (on
-standard output); with
+Name each file as it is added or extracted, on standard output (on
+standard error when the archive, or with
+.B \-O
+the extracted data, goes to standard output); with
 .BR \-t ,
 the long listing.
 .TP
@@ -187,7 +195,8 @@ Do not restore modification times; extracted files get the current
 time.
 .TP
 .B \-p
-Accepted for compatibility: modes are always restored.
+Restore modes exactly as archived, set-ID bits included, ignoring the
+umask (the superuser's default).
 .TP
 .B \-O
 Write the contents of the regular files extracted to standard output,
@@ -239,6 +248,5 @@ A damaged header stops the extraction: there is no search for the next
 good one.
 Only the first 1024 multiply-linked files are remembered when creating.
 .PP
-Set-user-ID and set-group-ID bits are restored even for an ordinary
-user, and nothing stops a member from being written through a symbolic
-link extracted before it; extract only archives you trust.
+Nothing stops a member from being written through a symbolic link
+extracted before it; extract only archives you trust.

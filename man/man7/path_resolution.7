@@ -39,7 +39,26 @@ There is no
 every process has the same root.
 .SS Step 2: one component at a time
 The path is split at slashes into components; several slashes in a row
-count as one, and slashes at the end are ignored.
+count as one.
+Slashes at the end make the path name a directory: a final symbolic link is
+then followed (even by
+.BR lstat (2)),
+and a last component that is not a directory is
+.B ENOTDIR
+.RB ( /etc/passwd/ ),
+or, for the calls that create an entry,
+.B ENOENT
+.RB ( link ,
+.BR symlink )
+or
+.B EISDIR
+.RB ( open
+with
+.BR O_CREAT ).
+.B mkdir
+and
+.B rmdir
+accept them.
 For each component, in the current directory:
 .IP 1. 4
 The current file must be a directory
@@ -90,7 +109,16 @@ name in it; the path
 .B /
 alone is
 .B EEXIST
-for them.
+for them, except
+.B rmdir
+and
+.BR rename ,
+for which it is
+.BR EBUSY ,
+and
+.BR unlink ,
+for which it is
+.BR EISDIR .
 .SS Step 3: symbolic links
 A symbolic link
 .RB ( symlink (2))
@@ -142,7 +170,9 @@ An empty target is
 A link's own permissions are ignored (they are always 0777): what matters
 is the directories searched and the file it leads to.
 .SS Permissions
-Whose permissions count: the process's effective uid and gid.
+Whose permissions count: the process's effective uid and gid (but
+.BR access (2)
+asks about the file for the real ones).
 Root (uid 0) may do anything, except execute a regular file that has no
 execute bit at all.
 For anyone else exactly one set of bits of the file's mode applies: the
@@ -153,7 +183,9 @@ What is checked:
 .TP
 .B each directory walked through
 search
-.RB ( x ).
+.RB ( x ),
+and the directory itself for
+.BR chdir (2).
 .TP
 .B creating or removing an entry
 write and search
@@ -197,7 +229,8 @@ A component does not exist, the path is empty, or a link's target is
 empty.
 .TP
 .B ENOTDIR
-A component used as a directory is not one.
+A component used as a directory is not one, or the path ends in a slash and
+does not name a directory.
 .TP
 .B EACCES
 Search permission is missing on a directory on the way, or the requested
@@ -239,16 +272,6 @@ readlink /tmp/k            # the link itself
 .BR hier (7)
 .SH BUGS
 There are no supplementary groups and no sticky bit.
-.B faccessat
-checks the effective ids, where POSIX says the real ones.
-.B chdir
-does not need search permission on the directory itself.
-.PP
-A path ending in a slash is accepted even when the last component is not a
-directory
-.RB ( /etc/passwd/
-names the file), and a trailing slash does not make a final symbolic link
-be followed.
 .PP
 .B open
 with

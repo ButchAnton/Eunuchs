@@ -66,7 +66,9 @@ says what a system call is and lists them all.
 On a terminal, the page is shown through a pager (see
 .BR ENVIRONMENT ),
 with bold text in bold and italic text underlined, fitted to the
-terminal's width. Written to a pipe or a file, it is plain text.
+terminal's width. Written to a pipe or a file, it is plain text, 78
+columns wide. A line too wide to fit, such as a long line in an example,
+is folded, with the rest indented a little further.
 .SH OPTIONS
 .TP
 .B \-a
@@ -124,8 +126,15 @@ the default is
 means no pager.
 .TP
 .B MANWIDTH
-The width to format for, instead of the terminal's (at most 100 columns
-are used otherwise).
+The width to format for, exactly, instead of the terminal's.
+Otherwise
+.B man
+uses the terminal's width less a small right margin (78 columns of 80),
+and at most 100 columns.
+.TP
+.B MAN_WARN_WIDTH
+When set, report on standard error each line of the page that was too
+wide for the width and had to be folded.
 .TP
 .B MAN_PLAIN
 When set, no bold or underlining even on a terminal.
