@@ -1,0 +1,108 @@
+.TH OPENDIR 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+opendir, readdir, closedir \- read a directory
+.SH SYNOPSIS
+.nf
+.B #include <dirent.h>
+.PP
+.BI "DIR *opendir(const char *" path );
+.BI "struct dirent *readdir(DIR *" d );
+.BI "int closedir(DIR *" d );
+.fi
+.SH DESCRIPTION
+.B opendir
+opens the directory
+.I path
+(with
+.BR O_RDONLY | O_DIRECTORY )
+for reading.
+.B readdir
+returns its next entry:
+.PP
+.EX
+struct dirent {
+    uint32_t d_ino;     /* inode number */
+    uint8_t d_type;     /* DT_REG, DT_DIR, DT_LNK, DT_CHR or DT_UNKNOWN */
+    char d_name[59];    /* the name, NUL-terminated */
+};
+.EE
+.PP
+The entries include
+.B .
+and
+.BR .. ,
+in the order the file system keeps them.
+.B readdir
+reads 16 entries at a time with the
+.B getdents64
+system call and returns them one by one; the structure it returns is
+overwritten by a later call.
+.PP
+.B closedir
+closes the directory and frees
+.IR d .
+.SH RETURN VALUE
+.B opendir
+returns the directory stream, or NULL with
+.I errno
+set.
+.B readdir
+returns an entry, or NULL at the end of the directory or on an error
+(with
+.I errno
+set in that case only).
+.B closedir
+returns 0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B ENOENT
+.I path
+does not exist.
+.TP
+.B ENOTDIR
+.I path
+is not a directory.
+.TP
+.B EACCES
+Permission denied.
+.TP
+.B ENOMEM
+No memory for the stream.
+.SH EXAMPLES
+.EX
+DIR *d = opendir(".");
+struct dirent *e;
+while ((e = readdir(d)))
+    if (e\->d_name[0] != \(aq.\(aq)
+        puts(e\->d_name);
+closedir(d);
+.EE
+.SH NOTES
+Unlike Linux's, the
+.I struct dirent
+is a fixed 64-byte record, and it has no
+.I d_off
+or
+.I d_reclen
+members.
+There is no
+.BR rewinddir ,
+.BR seekdir ,
+.BR telldir ,
+.BR dirfd ,
+.BR fdopendir ,
+.B scandir
+or
+.BR alphasort .
+.SH SEE ALSO
+.BR open (2),
+.BR stat (2),
+.BR ls (1)
+.SH BUGS
+A file name may be
+.B NAME_MAX
+(59) bytes long, but
+.I d_name
+holds only 58 and a NUL, so the last byte of a 59-byte name is cut off.

@@ -1,0 +1,44 @@
+.TH ATEXIT 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+atexit \- register a function to run at exit
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "int atexit(void (*" fn ")(void));"
+.fi
+.SH DESCRIPTION
+.B atexit
+registers
+.I fn
+to be called by
+.BR exit (3)
+or a return from
+.BR main .
+The functions run in the reverse order of their registration, before the
+stdio streams are flushed, so they may still write output.
+A function registered twice runs twice.
+They do not run on
+.BR _exit ,
+.BR _Exit ,
+or death by a signal.
+.PP
+At most 32 functions can be registered.
+The C library uses some of them itself: stdio registers one on its first
+output, and
+.BR curses (3)
+one at
+.BR initscr .
+.SH RETURN VALUE
+0, or \-1 if 32 functions are already registered.
+.SH NOTES
+A program run with
+.B "tcc \-run"
+uses tcc's own
+.B exit
+and
+.BR atexit ,
+which work the same way.
+.SH SEE ALSO
+.BR exit (3),
+.BR exit (2)

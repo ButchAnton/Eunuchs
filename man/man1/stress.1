@@ -1,0 +1,105 @@
+.TH STRESS 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+stress \- a parallel load that checks its own results
+.SH SYNOPSIS
+.B stress
+.RB [ \-j
+.IR workers ]
+.RB [ \-t
+.IR seconds ]
+.RB [ \-n
+.IR iterations ]
+.RB [ \-v ]
+.SH DESCRIPTION
+.B stress
+starts
+.I workers
+processes (by default 8) that each repeat, until the time or the
+iteration count runs out:
+.IP \(bu 2
+a pipeline
+.B "/bin/echo \fItoken\fP | /bin/cat"
+whose output must be the token (fork, exec, pipes,
+.BR dup2 ,
+wait);
+.IP \(bu 2
+a file of up to 16 KiB in
+.I /tmp
+written, read back, compared and removed (the filesystem, its log and
+the buffer cache);
+.IP \(bu 2
+a forked child that checks its copy-on-write copy of the parent's memory,
+changes it, and maps, uses and unmaps anonymous pages, while the parent
+checks that its own memory is unchanged;
+.IP \(bu 2
+16 KiB sent to itself over TCP on the loopback interface by a forked
+sender, and compared (sockets and the network stack).
+.PP
+Every result is checked; a worker stops after 10 errors.
+With several CPUs, all of this runs in parallel, while the kernel's
+lock checker, lockup watchdog and heap checks look for trouble.
+.PP
+At the end,
+.B stress
+prints the totals, the first lines of
+.IR /proc/cpus ,
+.I /proc/lockdep
+and
+.IR /proc/net/stats ,
+and the verdict:
+.PP
+.EX
+STRESS RESULT: PASS
+.EE
+.SH OPTIONS
+.TP
+.BI \-j " workers"
+How many worker processes, from 1 to 64 (any other number means 8).
+.TP
+.BI \-t " seconds"
+Run for this long (default 10).
+.TP
+.BI \-n " iterations"
+Run each worker this many times round instead, with no time limit.
+.TP
+.B \-v
+Print each worker's iterations, time and errors (workers with errors
+are always printed).
+.SH EXIT STATUS
+0 if every worker reported and every check passed, 1 otherwise, 2 for a
+usage error.
+.SH EXAMPLES
+.EX
+stress
+stress \-j 4 \-n 100 \-v
+.EE
+.SH NOTES
+The test suite
+.RB ( "make test" ,
+.IR tools/run_tests.py )
+boots with
+.B utest=stress
+.RB ( bootparam (7)),
+so that
+.BR utests (1)
+runs
+.B "stress \-j 8 \-t 8"
+on every CPU with
+.BR lockdep=panic ,
+then checks the filesystem.
+.B "make stress"
+runs the same for
+.B STRESS_SECS
+(120) seconds.
+.SH SEE ALSO
+.BR utests (1),
+.BR memhog (1),
+.BR spin (1),
+.BR top (1),
+.BR proc (5),
+.BR bootparam (7)
+.SH BUGS
+The usage message goes to standard output.
+A connection that never arrives makes a worker wait for ever in
+.BR accept ,
+so a lost loopback connection shows as a hang rather than a failure.

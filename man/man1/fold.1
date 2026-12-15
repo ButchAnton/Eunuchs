@@ -1,0 +1,53 @@
+.TH FOLD 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fold \- wrap long lines
+.SH SYNOPSIS
+.B fold
+.RB [ \-bs ]
+.RB [ \-w
+.IR width ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B fold
+copies the
+.IR file s
+(standard input if there are none, or for
+.BR \- )
+to standard output, breaking each line that is wider than
+.I width
+columns (80 by default) by inserting newlines.
+Every output line holds at least one character.
+.PP
+Columns are counted as a terminal shows them: a tab moves to the next
+multiple of 8, a backspace moves back one, a carriage return goes back to
+column 0, and the continuation bytes of a UTF-8 character take no column.
+.SH OPTIONS
+.TP
+.BI \-w " width"
+Break at
+.I width
+columns.
+It may be written in decimal, in octal with a leading 0, or in
+hexadecimal with
+.BR 0x .
+.TP
+.B \-b
+Count bytes instead of columns.
+.TP
+.B \-s
+Break after the last space or tab that fits, when there is one, so that
+words are not split.
+.SH EXIT STATUS
+0, or 1 if a file could not be opened, 2 for a bad option.
+.SH EXAMPLES
+.EX
+fold \-s \-w 72 letter.txt
+.EE
+.SH SEE ALSO
+.BR expand (1),
+.BR cut (1)
+.SH BUGS
+The obsolete form
+.BI \- width
+is not accepted.
+Wide (two-column) characters are counted as one column.

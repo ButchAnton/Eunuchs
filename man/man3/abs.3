@@ -1,0 +1,21 @@
+.TH ABS 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+abs, labs, llabs \- absolute value of an integer
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "int abs(int " x );
+.BI "long labs(long " x );
+.BI "long long llabs(long long " x );
+.fi
+.SH DESCRIPTION
+These functions return the absolute value of
+.IR x .
+.SH RETURN VALUE
+.RI | x |.
+The absolute value of the most negative number does not fit in the
+type; the result is then that negative number.
+.SH SEE ALSO
+.BR div (3),
+.BR math (3)

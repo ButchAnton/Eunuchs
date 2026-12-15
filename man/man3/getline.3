@@ -1,0 +1,60 @@
+.TH GETLINE 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getline, getdelim \- read a line of any length
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "ssize_t getline(char **" line ", size_t *" cap ", FILE *" f );
+.BI "ssize_t getdelim(char **" line ", size_t *" cap ", int " delim ", FILE *" f );
+.fi
+.SH DESCRIPTION
+.B getline
+reads a line from the stream
+.I f
+into the buffer
+.IR *line ,
+which holds
+.I *cap
+bytes, including the newline and a terminating NUL.
+If the buffer is too small (or
+.I *line
+is NULL),
+.B getline
+enlarges it with
+.BR realloc (3)
+(to 128 bytes at first, then doubling) and updates
+.I *line
+and
+.IR *cap .
+The buffer belongs to the caller, who frees it with
+.BR free (3)
+when done; passing the same buffer to every call avoids allocating
+again.
+.PP
+.B getdelim
+is the same, but the line ends at the byte
+.I delim
+instead of a newline (for example 0, for the output of
+.BR "find \-print0" ).
+.SH RETURN VALUE
+The number of bytes stored, including the delimiter but not the NUL; the
+last line of a file may have no delimiter.
+\-1 at the end of the file (when no byte was read), on a read error, or
+if memory ran out.
+.SH EXAMPLES
+.EX
+char *line = NULL;
+size_t cap = 0;
+ssize_t n;
+while ((n = getline(&line, &cap, stdin)) > 0) {
+    if (line[n \- 1] == \(aq\en\(aq)
+        line[n \- 1] = 0;
+    puts(line);
+}
+free(line);
+.EE
+.SH SEE ALSO
+.BR fgets (3),
+.BR malloc (3),
+.BR stdio (3)

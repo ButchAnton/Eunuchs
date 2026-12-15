@@ -1,0 +1,201 @@
+.TH STAT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+stat, lstat, fstat, fstatat \- get a file's status
+.SH SYNOPSIS
+.nf
+.B #include <sys/stat.h>
+.PP
+.BI "int stat(const char *" path ", struct stat *" st );
+.BI "int lstat(const char *" path ", struct stat *" st );
+.BI "int fstat(int " fd ", struct stat *" st );
+.PP
+/* no libc wrapper: */
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_fstatat, int " dirfd ", const char *" path ,
+.BI "               struct stat *" st ", int " flags ", 0, 0);"
+.fi
+.SH DESCRIPTION
+.B stat
+fills in
+.I st
+with information about the file
+.IR path ,
+following symbolic links.
+.B lstat
+is the same, but if the last component of
+.I path
+is a symbolic link it describes the link itself.
+.B fstat
+describes the open file
+.IR fd .
+No permission on the file itself is needed, only search permission on
+the directories of
+.IR path .
+.PP
+.EX
+struct stat {
+    uint32_t st_dev;      /* filesystem: a number per mount */
+    uint32_t st_ino;      /* inode number */
+    uint32_t st_mode;     /* type and permissions */
+    uint32_t st_nlink;    /* number of hard links */
+    uint32_t st_uid;      /* owner */
+    uint32_t st_gid;      /* group */
+    uint64_t st_size;     /* size in bytes */
+    uint64_t st_blocks;   /* size in 512-byte units, rounded up */
+    struct timespec st_mtim;   /* last modification */
+    struct timespec st_ctim;   /* last status change */
+    uint32_t st_rdev;     /* device number (devices) */
+    uint32_t st_pad;
+};
+.EE
+.PP
+.I st_mode
+has one of the types
+.B S_IFREG
+(regular file),
+.B S_IFDIR
+(directory),
+.B S_IFCHR
+(device),
+.B S_IFLNK
+(symbolic link) or
+.B S_IFIFO
+(pipe, from
+.B fstat
+only), tested with
+.BR S_ISREG ()
+and its companions, and the permission bits, including
+.B S_ISUID
+and
+.BR S_ISGID .
+.I st_mtime
+and
+.I st_ctime
+are the seconds of the two times.
+The modification time changes when the file's data is written or
+truncated (for a directory, when an entry is added or removed); the status
+change time is set when the file is created, and by
+.BR truncate (2)
+and
+.BR utimensat (2).
+There is no access time:
+.IR st_atim " and " st_atime
+are other names for the modification time.
+Files in
+.I /dev
+and
+.I /proc
+have the time the system booted.
+The size of a symbolic link is the length of its target; the size of a
+file in
+.I /proc
+given by
+.B fstat
+is the size of the snapshot taken at open.
+.PP
+.B fstatat
+is
+.B stat
+for a path relative to the directory open as
+.IR dirfd ,
+which on Eunuchs must be
+.B AT_FDCWD
+(the working directory) unless
+.I path
+is absolute; with
+.B AT_SYMLINK_NOFOLLOW
+in
+.I flags
+it is
+.BR lstat .
+libc's
+.B stat
+and
+.B lstat
+call it.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EBADF
+.RB ( fstat )
+.I fd
+is not an open descriptor.
+.TP
+.B EACCES
+Search permission is denied on a directory of
+.IR path .
+.TP
+.B EFAULT
+.I path
+or
+.I st
+is not accessible memory of the process.
+.TP
+.B EINVAL
+.I dirfd
+is not
+.B AT_FDCWD
+and
+.I path
+is relative.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A component of
+.I path
+does not exist, or
+.I path
+is empty.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.TP
+.B EIO
+An inode could not be read.
+.SH NOTES
+.B fstatat
+is system call 79 and
+.B fstat
+system call 80, as on Linux for RISC-V.
+.I struct stat
+is Eunuchs's own, smaller than Linux's: it has no
+.I st_blksize
+and no separate access time.
+.SH SEE ALSO
+.BR access (2),
+.BR chmod (2),
+.BR chown (2),
+.BR utimensat (2),
+.BR readlink (2),
+.BR statfs (2),
+.BR ls (1),
+.BR path_resolution (7)
+.SH BUGS
+.BR chmod (2),
+.BR chown (2),
+.BR link (2),
+.BR unlink (2)
+and
+.BR write (2)
+do not change
+.IR st_ctim .
+.PP
+.B fstat
+of a socket reports a pipe
+.RB ( S_IFIFO ).

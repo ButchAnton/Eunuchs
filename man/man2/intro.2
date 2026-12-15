@@ -1,0 +1,218 @@
+.TH INTRO 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+intro \- introduction to the Eunuchs system calls
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(long " nr ", long " a0 ", long " a1 ,
+.BI "               long " a2 ", long " a3 ", long " a4 ,
+.BI "               long " a5 );
+.fi
+.SH DESCRIPTION
+A system call is a request from a process to the kernel.
+Section 2 of the manual describes the system calls of Eunuchs and the C
+library functions that make them.
+.SS Making a system call
+A RISC-V program makes a system call with the
+.B ecall
+instruction, in user mode, with the system call's number in register
+.B a7
+and up to six arguments in
+.BR a0 " to " a5 .
+The kernel resumes the program at the instruction after the
+.BR ecall ,
+with the result in
+.B a0
+and every other register as it was.
+A call fails by returning a negated error number, from \-1 to \-4095
+(\-2 is
+.BR ENOENT );
+anything else is a result, which may be a large unsigned value, such as
+an address from
+.BR mmap (2).
+The error numbers are Linux's; see
+.BR errno (3).
+.PP
+.B __syscall
+in libc is the
+.B ecall
+itself: it returns the kernel's result unchanged.
+The libc wrappers, such as
+.BR read (2),
+turn a result between \-4095 and \-1 into a return value of \-1 with the
+error number in
+.IR errno ,
+as POSIX says.
+Each page says what its wrapper returns.
+Some calls have no wrapper; their pages show them as
+.B __syscall
+with the
+.B SYS_
+constant from
+.IR <uapi/syscall.h> .
+.PP
+Pointers given to the kernel must point into the process's memory;
+otherwise the call fails with
+.B EFAULT
+(the process is not sent a signal).
+Paths are at most 255 bytes, and each of their components at most 59
+.RB ( ENAMETOOLONG ).
+.SS Numbers
+The numbers are those of Linux for RISC-V where Linux has the same call,
+so the
+.B *at
+calls stand in for the older ones (libc's
+.BR open (2)
+is
+.B openat
+with
+.BR AT_FDCWD ).
+One exception: 220 is
+.BR fork (2),
+with no arguments, where Linux has
+.BR clone .
+Numbers 500 and up are Eunuchs's own.
+An unknown number fails with
+.B ENOSYS
+and a warning in the kernel log.
+.PP
+The
+.B *at
+calls take a directory descriptor, but Eunuchs only supports
+.B AT_FDCWD
+(the working directory): any other value fails with
+.B EINVAL
+unless the path is absolute.
+.SS Signals and interrupted calls
+A call that waits \(em for a pipe, the terminal, a socket, a child, or a
+time \(em can be interrupted by a signal.
+If the signal is caught by a handler installed with
+.B SA_RESTART
+.RB ( sigaction (2)),
+or is not caught at all (it is ignored, or stops and continues the
+process), the call is started again when the process resumes; if a
+handler without
+.B SA_RESTART
+runs, the call fails with
+.BR EINTR .
+.BR ppoll (2),
+.BR sigsuspend (2)
+and
+.BR sleep_ms (2)
+always fail with
+.B EINTR
+instead.
+Only one signal handler is entered per return from the kernel.
+.SS Watching system calls
+.BR strace (1)
+logs every call a program makes, with its arguments and result, and
+.BR ps (1)
+shows how many each process has made.
+.SH LIST OF SYSTEM CALLS
+By number; each name is also the name of the page that describes it:
+.PP
+.nf
+ 17  \fBgetcwd\fR          get the working directory
+ 23  \fBdup\fR             duplicate a file descriptor
+ 24  \fBdup3\fR            duplicate a file descriptor onto another
+ 25  \fBfcntl\fR           control a file descriptor
+ 29  \fBioctl\fR           control a device
+ 34  \fBmkdirat\fR         create a directory
+ 35  \fBunlinkat\fR        remove a file or directory
+ 36  \fBsymlinkat\fR       make a symbolic link
+ 37  \fBlinkat\fR          make a hard link
+ 38  \fBrenameat\fR        rename a file
+ 39  \fBumount2\fR         unmount a filesystem
+ 40  \fBmount\fR           mount a filesystem
+ 43  \fBstatfs\fR          get filesystem statistics
+ 44  \fBfstatfs\fR         get statistics of an open file's filesystem
+ 45  \fBtruncate\fR        set a file's length
+ 46  \fBftruncate\fR       set an open file's length
+ 48  \fBfaccessat\fR       check permission to use a file
+ 49  \fBchdir\fR           change the working directory
+ 52  \fBfchmod\fR          change an open file's permissions
+ 53  \fBfchmodat\fR        change a file's permissions
+ 54  \fBfchownat\fR        change a file's owner and group
+ 56  \fBopenat\fR          open or create a file
+ 57  \fBclose\fR           close a file descriptor
+ 59  \fBpipe2\fR           create a pipe
+ 61  \fBgetdents64\fR      read directory entries
+ 62  \fBlseek\fR           move a file offset
+ 63  \fBread\fR            read from a file descriptor
+ 64  \fBwrite\fR           write to a file descriptor
+ 73  \fBppoll\fR           wait for file descriptors to be ready
+ 78  \fBreadlinkat\fR      read a symbolic link
+ 79  \fBfstatat\fR         get a file's status
+ 80  \fBfstat\fR           get an open file's status
+ 81  \fBsync\fR            commit every filesystem to disk
+ 82  \fBfsync\fR           commit an open file's filesystem to disk
+ 88  \fButimensat\fR       change a file's modification time
+ 93  \fBexit\fR            end the calling process
+101  \fBnanosleep\fR       sleep for a time
+113  \fBclock_gettime\fR   read a clock
+117  \fBptrace\fR          trace and control another process
+124  \fBsched_yield\fR     give up the processor
+129  \fBkill\fR            send a signal
+133  \fBrt_sigsuspend\fR   wait for a signal with a temporary mask
+134  \fBrt_sigaction\fR    examine and change what a signal does
+135  \fBrt_sigprocmask\fR  examine and change the blocked signals
+139  \fBrt_sigreturn\fR    return from a signal handler
+142  \fBreboot\fR          restart or power off the machine
+144  \fBsetgid\fR          set the group ID
+146  \fBsetuid\fR          set the user ID
+153  \fBtimes\fR           get process times
+154  \fBsetpgid\fR         set a process group
+155  \fBgetpgid\fR         get a process group
+156  \fBgetsid\fR          get a session ID
+157  \fBsetsid\fR          start a session
+165  \fBgetrusage\fR       get resource use
+166  \fBumask\fR           set the file creation mask
+169  \fBgettimeofday\fR    get the time of day
+172  \fBgetpid\fR          get the process ID
+173  \fBgetppid\fR         get the parent process ID
+174  \fBgetuid\fR          get the real user ID
+175  \fBgeteuid\fR         get the effective user ID
+176  \fBgetgid\fR          get the real group ID
+177  \fBgetegid\fR         get the effective group ID
+198  \fBsocket\fR          create a socket
+200  \fBbind\fR            give a socket a local address
+201  \fBlisten\fR          wait for TCP connections
+202  \fBaccept\fR          take a connection
+203  \fBconnect\fR         connect a socket
+204  \fBgetsockname\fR     get a socket's local address
+205  \fBgetpeername\fR     get a socket's peer address
+206  \fBsendto\fR          send on a socket
+207  \fBrecvfrom\fR        receive on a socket
+208  \fBsetsockopt\fR      set a socket option
+209  \fBgetsockopt\fR      get a socket option
+210  \fBshutdown\fR        shut down part of a connection
+214  \fBbrk\fR             change the size of the heap
+215  \fBmunmap\fR          remove a mapping
+220  \fBfork\fR            create a child process
+221  \fBexecve\fR          run a program
+222  \fBmmap\fR            map files or memory
+224  \fBswapon\fR          start swapping to a volume
+225  \fBswapoff\fR         stop swapping
+226  \fBmprotect\fR        change the protection of memory
+227  \fBmsync\fR           write a shared mapping back to its file
+232  \fBmincore\fR         find out which pages are in memory
+242  \fBaccept4\fR         take a connection, with flags
+260  \fBwait4\fR           wait for a child process
+500  \fBsleep_ms\fR        sleep for milliseconds (Eunuchs)
+501  \fBuptime_ms\fR       milliseconds since boot (Eunuchs)
+502  \fBdebug\fR           kernel debugging hooks (Eunuchs)
+.fi
+.SH NOTES
+Every call runs with interrupts enabled and can be preempted.
+The system call table, its argument formats for
+.BR strace (1),
+and the numbers are generated from the list in
+.IR lib/include/uapi/syscall.h .
+.SH SEE ALSO
+.BR strace (1),
+.BR errno (3),
+.BR intro (3),
+.BR eunuchs (7),
+.BR signal (7)

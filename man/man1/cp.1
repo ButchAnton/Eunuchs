@@ -1,0 +1,86 @@
+.TH CP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+cp \- copy files and directories
+.SH SYNOPSIS
+.B cp
+.RB [ \-rR ]
+.RB [ \-\- ]
+.I source
+.I dest
+.br
+.B cp
+.RB [ \-rR ]
+.RB [ \-\- ]
+.IR source ...
+.I dir
+.SH DESCRIPTION
+.B cp
+copies
+.I source
+to
+.IR dest .
+If the last argument is a directory, or there are several sources (and
+then it must be), each
+.I source
+is copied into it under its own last name; trailing slashes are ignored,
+so
+.B "cp \-r src/ destdir"
+makes
+.IR destdir/src ,
+as GNU
+.B cp
+does.
+.PP
+A file is copied by reading it and writing the copy.
+A new copy gets the source's permission bits, less the
+.BR umask (2),
+so a copied program stays executable; an existing file is truncated and
+overwritten and keeps its own mode.
+Owners and times are not copied.
+.PP
+.B cp
+refuses to copy a file onto itself (the same device and inode):
+.B "cp: A and B are the same file"
+is printed and the file is left untouched.
+.SH OPTIONS
+.TP
+.BR \-r ", " \-R
+Copy directories and everything in them.
+Without it, a directory among the sources is skipped with a message.
+Inside the tree, a symbolic link is copied as a symbolic link with the
+same target; a link given on the command line is followed.
+The names in each directory are read before the copy is made, an entry
+that is the copy itself is skipped, and copying a directory onto itself
+is refused, so
+.B "cp \-r dir dir/sub"
+copies the tree once.
+.PP
+.B \-\-
+ends the options.
+.SH EXIT STATUS
+0 if everything was copied, 1 if anything could not be, 2 for a usage
+error or an unknown option.
+.SH EXAMPLES
+.EX
+cp /etc/motd /tmp/motd
+cp a.c b.c c.c /tmp/src
+cp \-r /usr/src /tmp/src\-copy
+.EE
+.SH SEE ALSO
+.BR mv (1),
+.BR ln (1),
+.BR tar (1),
+.BR dd (1)
+.SH BUGS
+There is no
+.BR \-p ,
+.BR \-a ,
+.BR \-i ,
+.BR \-f ,
+.BR \-n ,
+.B \-v
+or
+.BR \-L / \-P .
+Special files are copied by reading them, so copying a device or a pipe
+reads from it.
+Hard links inside a tree become separate copies.

@@ -1,0 +1,178 @@
+.TH SHUTDOWN 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+shutdown \- bring the system down, now or at a given time
+.SH SYNOPSIS
+.B shutdown
+.RB [ \-r " | " \-h " | " \-p ]
+.RB [ \-k ]
+.RI [ time
+.RI [ message ...]]
+.br
+.B shutdown \-c
+.RI [ message ...]
+.SH DESCRIPTION
+.B shutdown
+warns everyone that the system is going down and then asks
+.BR init (8)
+to bring it down in order: to power it off (the default), or with
+.B \-r
+to reboot it.
+.B init
+terminates every process, syncs the filesystems and calls
+.BR reboot (2).
+Only root may run it.
+.PP
+.I time
+is one of:
+.TP
+.B now
+At once (the default).
+.TP
+.BI + minutes
+That many minutes from now.
+.TP
+.IB hh : mm
+At that time of day (24-hour clock, minutes as two digits), today, or
+tomorrow if that time has passed.
+.PP
+The words of
+.IR message ,
+joined with spaces, are added to every warning.
+A
+.I message
+can only follow a
+.IR time .
+.PP
+A warning such as
+.PP
+.EX
+*** System shutdown message from root ***
+The system is going down for reboot in 5 minutes!
+.EE
+.PP
+is written to
+.I /dev/console
+(or to standard error if that cannot be opened).
+With
+.BR now ,
+.B shutdown
+sends one warning (the system is going down
+.BR NOW ),
+syncs, signals
+.B init
+and exits.
+.PP
+With a
+.I time
+later than now,
+.B shutdown
+prints when it will happen and the process number of a copy of itself
+that waits in the background, in a session of its own (so it is not one
+of the shell's jobs, and hanging up or typing the interrupt character does
+not stop it); the command returns at once.
+That copy writes its process number to
+.IR /tmp/shutdown.pid ,
+warns when it starts, and again 60, 30, 15, 10, 5, 2 and 1 minutes and 30
+and 10 seconds before the time (those that are still to come), and a last
+time when the time comes.
+Then it syncs and signals
+.B init
+.RB ( SIGUSR1
+to reboot,
+.B SIGUSR2
+to power off).
+.PP
+Only one shutdown can be pending: a second one is refused until the first
+is cancelled with
+.BR "shutdown \-c" .
+A shutdown counts as pending only if the process named in
+.I /tmp/shutdown.pid
+is running and is a
+.BR shutdown ,
+so the file left behind by a reboot is ignored.
+.SH OPTIONS
+Options can be combined
+.RB ( \-rk ),
+and the last of
+.BR \-r ,
+.B \-h
+and
+.B \-p
+counts.
+.TP
+.B \-r
+Reboot: restart the machine through the boot loader, which boots the
+kernel in
+.I /boot
+(see
+.BR kinstall (8)).
+.TP
+.BR \-h ", " \-p ", " \-P
+Power off (the default).
+Eunuchs has no halted state, so
+.B \-h
+powers off too.
+.TP
+.B \-k
+Only send the warnings, at the same times; do not shut down.
+A delayed
+.B \-k
+does not write
+.I /tmp/shutdown.pid
+and is not refused when a real shutdown is pending.
+.TP
+.B \-c
+Cancel the pending shutdown: terminate the waiting process with
+.BR SIGTERM ,
+remove
+.IR /tmp/shutdown.pid ,
+and say on the console that the shutdown has been cancelled, followed by
+.IR message .
+.SH FILES
+.TP
+.I /tmp/shutdown.pid
+The process number of the pending shutdown.
+.TP
+.I /dev/console
+Where the warnings go
+.RB ( console (4)).
+.SH EXIT STATUS
+0 on success; 1 if the caller is not root, a shutdown is already pending,
+there is nothing to cancel, or
+.B init
+cannot be signalled; 2 for a usage error or a bad
+.IR time .
+.SH EXAMPLES
+.EX
+shutdown \-r now
+shutdown +10 disk upgrade
+shutdown \-r 23:30 new kernel
+shutdown \-c never mind
+.EE
+.SH SEE ALSO
+.BR reboot (8),
+.BR init (8),
+.BR kinstall (8),
+.BR reboot (2),
+.BR kill (1)
+.SH BUGS
+Unlike the Linux
+.BR shutdown ,
+the default time is
+.BR now ,
+not one minute from now, and
+.B \-h
+powers off instead of halting.
+Nothing stops new sessions while a shutdown is pending (there is no
+.IR /etc/nologin ),
+and the warnings go only to the console, not to
+.BR rshd (8)
+sessions.
+.PP
+A delayed
+.B "shutdown \-k"
+cannot be cancelled with
+.BR \-c ;
+kill its process instead (its number is printed when it starts).
+.PP
+The message is cut to 511 characters.

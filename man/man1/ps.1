@@ -1,0 +1,481 @@
+.TH PS 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ps \- report the processes
+.SH SYNOPSIS
+.B ps
+.RI [ option ...]
+.SH DESCRIPTION
+.B ps
+lists processes, one per line, with the columns chosen by its options.
+It follows Linux's procps: an option with a dash is a System V option, an
+option without one is a BSD option, and a command line may mix them, so
+both habits work:
+.BR "ps \-ef" ,
+.BR "ps \-lf" ,
+.BR "ps \-ejH" ,
+.BR "ps aux" ,
+.BR "ps axjf" .
+Several System V letters may share one dash
+.RB ( \-ef ),
+and BSD letters are written together
+.RB ( aux ).
+.PP
+Only processes are listed; the kernel's own threads are in
+.I /proc/threads
+and in
+.BR top (1).
+.SS Selection
+With no selection options,
+.B ps
+lists the processes that have its effective user id and its terminal.
+If only BSD options are given, it lists the processes of its user that
+have any terminal.
+.PP
+The lists taken by the options below are separated by commas (or by
+spaces within one argument, except for
+.BR \-C ),
+and users and groups may be names or numbers.
+A process that matches any of the options given is selected.
+.TP
+.BR \-e ", " \-A
+Every process.
+.TP
+.B a
+(BSD) Processes of every user, not only mine; with
+.BR x ,
+every process.
+.TP
+.B x
+(BSD) Processes without a terminal too.
+.TP
+.B \-a
+Every process with a terminal, except session leaders.
+.TP
+.B \-d
+Every process except session leaders.
+.TP
+.BR \-N ", " \-\-deselect
+Select the processes the rest of the options do not.
+.TP
+.BR \-p ", " \-q ", " p ", " \-\-pid " \fIlist\fP"
+By process id.
+A bare number, as a BSD option, is a process id too.
+.TP
+.BI \-\-ppid " list"
+By parent's process id.
+.TP
+.BR \-s ", " \-\-sid " \fIlist\fP"
+By session.
+.TP
+.BR \-u ", " U ", " \-\-user " \fIlist\fP"
+By effective user.
+.TP
+.BI \-U " list"
+By real user.
+.TP
+.BR \-G ", " \-\-group " \fIlist\fP"
+By real group.
+.TP
+.BI \-g " list"
+By session if the list starts with a digit, otherwise by real group.
+.TP
+.BR \-t ", " t ", " \-\-tty " \fIlist\fP"
+By terminal:
+.B console
+(also
+.BR tty ,
+.BR tty0 ,
+.BR ttyS0 ,
+with or without
+.BR /dev/ ),
+or
+.B \-
+for processes without one.
+.TP
+.B T
+(BSD) Processes on my terminal.
+.TP
+.BI \-C " list"
+By command name.
+.TP
+.B r
+(BSD) Only running processes; this narrows whatever else is selected.
+.SS Output formats
+.TP
+(no format option)
+.BR "PID TTY TIME CMD" ;
+with only BSD options,
+.BR "PID TTY STAT TIME COMMAND" .
+.TP
+.B \-f
+Full:
+.BR "UID PID PPID C STIME TTY TIME CMD" ,
+with the command's arguments.
+.TP
+.B \-F
+Extra full:
+.BR "UID PID PPID C SZ RSS PSR STIME TTY TIME CMD" .
+.TP
+.B \-l
+Long:
+.BR "F S UID PID PPID C PRI NI ADDR SZ WCHAN TTY TIME CMD" ;
+with
+.BR \-f ,
+.B STIME
+is added before
+.BR TTY ,
+the user is shown by name and the command with its arguments.
+.TP
+.B \-j
+Jobs:
+.BR "PID PGID SID TTY TIME CMD" ;
+with
+.BR \-f ,
+.BR "UID PID PPID PGID SID C STIME TTY TIME CMD" .
+.TP
+.BR \-L ", " \-T
+Add the thread id,
+.B LWP
+(and
+.B NLWP
+with
+.B \-f
+or
+.BR \-F ).
+Every process has one thread.
+.TP
+.B u
+(BSD) User-oriented:
+.BR "USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND" .
+.TP
+.B j
+(BSD) Jobs:
+.BR "PPID PID PGID SID TTY TPGID STAT UID TIME COMMAND" .
+.TP
+.B l
+(BSD) Long:
+.BR "F UID PID PPID PRI NI VSZ RSS WCHAN STAT TTY TIME COMMAND" .
+.TP
+.B v
+(BSD) Memory:
+.BR "PID TTY STAT TIME MAJFLT MINFLT SWAP VSZ RSS %MEM COMMAND" .
+.TP
+.B s
+(BSD) Signals:
+.BR "UID PID PENDING BLOCKED IGNORED CAUGHT STAT TTY TIME COMMAND" .
+.TP
+.BR \-o ", " o ", " \-\-format " \fIlist\fP"
+Exactly the columns in
+.IR list ,
+such as
+.BR pid,ppid,stat,wchan,args
+(see
+.BR "COLUMN NAMES" ).
+.IB column = header
+gives a column another header; the header runs to the end of the list
+unless a comma and a known column name follow it, so
+.B "ps \-o 'comm=PROGRAM NAME,pid'"
+works.
+.IB column =
+with no header hides it, and if every header is empty, no header line is
+printed.
+Several of these options add up.
+.TP
+.BR \-O ", " O " \fIlist\fP"
+.BR PID ,
+then the columns in
+.IR list ,
+then the rest of the default format.
+.SS Other options
+.TP
+.B \-H
+Show the process tree, by indenting each command two spaces per level
+below its parent.
+.TP
+.BR f ", " \-\-forest
+Show the tree with ASCII art
+.RB ( \e_ ).
+A process is shown under its parent when both are selected.
+.TP
+.BR \-\-sort ", " k " [\fB+\fP|\fB\-\fP]\fIkey\fP,..."
+Sort by up to eight columns
+.RB ( "ps aux \-\-sort=\-rss" );
+.B \-
+sorts that key in descending order.
+Numbers and times sort as numbers.
+The default order, and the last tie-breaker, is the process id.
+.TP
+.BR h ", " \-\-no\-headers
+No header line
+.RB ( \-\-headers
+puts it back).
+.TP
+.B c
+(BSD) Show the command name instead of the command line.
+.TP
+.B n
+(BSD) Show user and group ids as numbers.
+.TP
+.BR \-w ", " w
+Wide output: 132 columns; given twice, no limit.
+.TP
+.BR \-\-width ", " \-\-cols ", " \-\-columns " \fIn\fP"
+Cut lines at
+.I n
+columns.
+.TP
+.BR "\-o help" ", " L
+List every column name, its header and what it shows.
+.TP
+.B \-\-help
+A summary of the options.
+.TP
+.B \-\-version
+The version.
+.PP
+.BR \-y ,
+.BR \-c ,
+.BR \-M ,
+.B \-Z
+and the BSD
+.BR S ,
+.B e
+and
+.B m
+are accepted and ignored.
+.SS Output width
+Written to a terminal, lines are cut at its width (from
+.B COLUMNS
+or the terminal's size, or 80); written to a pipe or a file, they are
+not cut, unless one of the width options above says otherwise.
+The last column, when it is text, is not padded.
+.SH COLUMN NAMES
+These are the names
+.BR \-o ,
+.BR \-O
+and
+.B \-\-sort
+take (with their aliases), and the headers they show.
+Times are in UTC.
+.TP
+.B pid
+\fBPID\fP: The process id.
+.TP
+.B ppid
+\fBPPID\fP: The parent's process id.
+.TP
+.BR pgid ", " pgrp
+\fBPGID\fP: The process group.
+.TP
+.BR sid ", " sess ", " session
+\fBSID\fP: The session.
+.TP
+.B tpgid
+\fBTPGID\fP: The foreground process group of the process's terminal, or \-1.
+.TP
+.BR lwp ", " tid ", " spid
+\fBLWP\fP: The thread id; every process has one thread, so this is the pid.
+.TP
+.BR nlwp ", " thcount
+\fBNLWP\fP: The number of threads: always 1.
+.TP
+.BR uid ", " euid
+\fBUID\fP: The effective user id.
+.TP
+.B ruid
+\fBRUID\fP: The real user id.
+.TP
+.BR user ", " euser ", " uname
+\fBUSER\fP: The effective user, by name from \fI/etc/passwd\fP (or the number).
+.TP
+.B ruser
+\fBRUSER\fP: The real user, by name.
+.TP
+.BR gid ", " egid
+\fBGID\fP: The effective group id.
+.TP
+.B rgid
+\fBRGID\fP: The real group id.
+.TP
+.BR group ", " egroup
+\fBGROUP\fP: The effective group, by name from \fI/etc/group\fP (or the number).
+.TP
+.B rgroup
+\fBRGROUP\fP: The real group, by name.
+.TP
+.BR tty ", " tt ", " tname
+\fBTTY\fP: The controlling terminal (\fBconsole\fP), or \fB?\fP for none.
+.TP
+.B stat
+\fBSTAT\fP: The state, as in \fBs\fP, followed by \fBs\fP for a session leader and \fB+\fP for a process in its terminal's foreground group.
+.TP
+.BR s ", " state
+\fBS\fP: The state: \fBR\fP running or runnable, \fBS\fP sleeping, \fBD\fP in an uninterruptible sleep, \fBT\fP stopped, \fBt\fP stopped by its debugger, \fBZ\fP a zombie.
+.TP
+.BR comm ", " ucomm ", " ucmd
+\fBCOMMAND\fP: The command name (at most 15 characters, from the program's file name).
+.TP
+.BR args ", " cmd ", " command
+\fBCOMMAND\fP: The command with its arguments.  A process without arguments is shown as \fB[\fP\fIname\fP\fB]\fP, and a zombie as \fB[\fP\fIname\fP\fB] <defunct>\fP (this applies to \fBcomm\fP too).
+.TP
+.B etime
+\fBELAPSED\fP: The time since it started, \fR[[\fP\fIdd\fP\-]\fIhh\fP:]\fImm\fP:\fIss\fP.
+.TP
+.B etimes
+\fBELAPSED\fP: The time since it started, in seconds.
+.TP
+.BR time ", " cputime
+\fBTIME\fP: The CPU time it has used, \fR[\fP\fIdd\fP\-]\fIhh\fP:\fImm\fP:\fIss\fP.
+.TP
+.BR times ", " cputimes
+\fBTIME\fP: The CPU time, in seconds.
+.TP
+.B bsdtime
+\fBTIME\fP: The CPU time, \fIm\fP:\fIss\fP.
+.TP
+.BR stime ", " start_time
+\fBSTIME\fP: When it started: \fIhh\fP:\fImm\fP within the last day, otherwise the month and day (\fBDec14\fP).
+.TP
+.B start
+\fBSTART\fP: When it started: \fIhh\fP:\fImm\fP:\fIss\fP within the last day, otherwise \fBDec 14\fP.
+.TP
+.B lstart
+\fBSTARTED\fP: The date and time it started, in full.
+.TP
+.BR pcpu ", " %cpu
+\fB%CPU\fP: Its CPU time divided by the time since it started, as a percentage (as in procps, not the recent use that \fBtop\fP(1) shows).
+.TP
+.BR c ", " cp
+\fBC\fP: The same, as a whole number.
+.TP
+.BR pmem ", " %mem
+\fB%MEM\fP: Its resident memory as a percentage of the RAM.
+.TP
+.BR rss ", " rssize ", " rsz
+\fBRSS\fP: Its resident memory, in KiB.
+.TP
+.BR vsz ", " vsize
+\fBVSZ\fP: The size of its address space, in KiB.
+.TP
+.B swap
+\fBSWAP\fP: Its memory out in swap, in KiB.
+.TP
+.BR majflt ", " maj_flt
+\fBMAJFLT\fP: Major page faults: those that had to read a file or swap.
+.TP
+.BR minflt ", " min_flt
+\fBMINFLT\fP: Minor page faults: those satisfied without reading the disk.
+.TP
+.B cow
+\fBCOW\fP: Pages copied on write (Eunuchs only).
+.TP
+.B sz
+\fBSZ\fP: The size of its address space, in pages.
+.TP
+.BR psr ", " cpu
+\fBPSR\fP: The CPU it last ran on.
+.TP
+.B wchan
+\fBWCHAN\fP: What a sleeping process waits for, as the kernel names it (\fBwait4\fP, \fBtty read\fP, \fBpipe\-read\fP, \fBsocket\fP...), or \fB\-\fP.
+.TP
+.B pri
+\fBPRI\fP: The priority: always 80 (the scheduler has no priorities).
+.TP
+.BR ni ", " nice
+\fBNI\fP: The nice value: always 0.
+.TP
+.BR cls ", " class
+\fBCLS\fP: The scheduling class: always \fBTS\fP.
+.TP
+.BR f ", " flags ", " flag
+\fBF\fP: Flags: 4 if it runs as root, otherwise 0.
+.TP
+.B addr
+\fBADDR\fP: Always \fB\-\fP.
+.TP
+.BR pending ", " sig
+\fBPENDING\fP: The signals pending, as a hexadecimal mask (bit \fIn\fP\-1 for signal \fIn\fP, as on Linux).
+.TP
+.BR blocked ", " sigmask
+\fBBLOCKED\fP: The signals blocked, as a mask.
+.TP
+.BR ignored ", " sigignore
+\fBIGNORED\fP: The signals ignored, as a mask.
+.TP
+.BR caught ", " sigcatch
+\fBCAUGHT\fP: The signals with a handler, as a mask.
+.TP
+.B umask
+\fBUMASK\fP: The file creation mask, in octal.
+.TP
+.BR syscalls ", " nsys
+\fBSYSCALLS\fP: The number of system calls it has made (Eunuchs only).
+.TP
+.BR switches ", " nvcsw
+\fBSWITCH\fP: The number of times it has been scheduled (Eunuchs only).
+.SH ENVIRONMENT
+.TP
+.B COLUMNS
+The width of the terminal, if set.
+.SH FILES
+.TP
+.IR /proc/ pid /status
+Everything about a process, including the fields the kernel adds for
+.BR ps :
+.BR ustate ,
+.BR start_ms ,
+.BR cpu_ms ,
+.BR vsz_kib ,
+.BR tty ,
+.BR tpgid ,
+.BR psr
+.RB ( proc (5)).
+.TP
+.IR /proc/ pid /cmdline
+The arguments.
+.TP
+.I /proc/meminfo
+The size of the memory, for
+.BR %mem .
+.TP
+.IR /etc/passwd ", " /etc/group
+User and group names
+.RB ( passwd (5),
+.BR group (5));
+only their first 2047 bytes are read.
+.SH EXIT STATUS
+0 if any process was listed, 1 if none was selected (so
+.B "ps \-p \fIpid\fP > /dev/null"
+tests whether a process exists) or for an error in the options.
+.SH EXAMPLES
+.EX
+ps
+ps \-ef
+ps aux \-\-sort=\-rss
+ps axjf
+ps \-o pid,stat,wchan,args
+ps \-eo pid,swap,majflt,comm \-\-sort=\-swap
+ps \-C esh \-o pid=
+.EE
+.SH SEE ALSO
+.BR top (1),
+.BR pgrep (1),
+.BR kill (1),
+.BR pmap (1),
+.BR proc (5)
+.SH BUGS
+The scheduler has no priorities, so
+.BR pri ,
+.B ni
+and
+.B cls
+are constant, and there is one thread per process.
+At most 64 ids per selection list, 8 terminals, 16 command names, 64
+columns and 8 sort keys are kept; the rest are ignored.
+.B \-p
+with a negative number crashes
+.BR ps .
+BSD
+.B e
+(show the environment) is ignored.
+An error in the options exits with status 1, not 2.

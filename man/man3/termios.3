@@ -1,0 +1,200 @@
+.TH TERMIOS 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+termios, tcgetattr, tcsetattr, cfmakeraw, tcgetpgrp, tcsetpgrp \- terminal settings and the foreground process group
+.SH SYNOPSIS
+.nf
+.B #include <termios.h>
+.PP
+.BI "int tcgetattr(int " fd ", struct termios *" t );
+.BI "int tcsetattr(int " fd ", int " when ", const struct termios *" t );
+.BI "void cfmakeraw(struct termios *" t );
+.BI "pid_t tcgetpgrp(int " fd );
+.BI "int tcsetpgrp(int " fd ", pid_t " pgrp );
+.fi
+.SH DESCRIPTION
+A terminal's settings are kept in a
+.I struct termios
+(Linux's layout):
+.PP
+.EX
+struct termios {
+    tcflag_t c_iflag;   /* input modes */
+    tcflag_t c_oflag;   /* output modes */
+    tcflag_t c_cflag;   /* control modes */
+    tcflag_t c_lflag;   /* local modes */
+    cc_t c_line;
+    cc_t c_cc[NCCS];    /* special characters */
+};
+.EE
+.PP
+The flags that
+.I <termios.h>
+defines (what they do on the console is described in
+.BR tty (4))
+are
+.BR ICRNL ,
+.B IGNCR
+and
+.B IXON
+in
+.IR c_iflag ;
+.B OPOST
+and
+.B ONLCR
+in
+.IR c_oflag ;
+.B CS8
+and
+.B CREAD
+in
+.IR c_cflag ;
+.BR ISIG ,
+.BR ICANON ,
+.BR ECHO ,
+.BR ECHOE ,
+.BR ECHOK ,
+.BR ECHONL ,
+.BR NOFLSH ,
+.B ECHOCTL
+and
+.B IEXTEN
+in
+.IR c_lflag ;
+and the
+.I c_cc
+indexes
+.BR VINTR ,
+.BR VQUIT ,
+.BR VERASE ,
+.BR VKILL ,
+.BR VEOF ,
+.BR VTIME ,
+.BR VMIN ,
+.B VSUSP
+and
+.BR VWERASE .
+.PP
+.B tcgetattr
+reads the settings of the terminal on
+.I fd
+into
+.IR *t
+(the
+.B TCGETS
+.BR ioctl (2)).
+.B tcsetattr
+changes them to
+.IR *t ,
+.I when
+being
+.B TCSANOW
+(at once,
+.BR TCSETS ),
+.B TCSADRAIN
+(after pending output is written,
+.BR TCSETSW )
+or
+.B TCSAFLUSH
+(after that, and discarding input not yet read,
+.BR TCSETSF ).
+.PP
+.B cfmakeraw
+changes
+.I *t
+for raw input: it clears
+.BR ICRNL ,
+.BR IXON ,
+.BR OPOST ,
+.BR ECHO ,
+.BR ECHONL ,
+.BR ICANON ,
+.B ISIG
+and
+.BR IEXTEN ,
+and sets
+.B VMIN
+to 1 and
+.B VTIME
+to 0, so each
+.BR read (2)
+returns as soon as one byte has been typed, and Ctrl-C arrives as a byte
+rather than a signal.
+Pass the result to
+.BR tcsetattr .
+.PP
+.B tcgetpgrp
+returns the terminal's foreground process group, and
+.B tcsetpgrp
+makes
+.I pgrp
+the foreground group (the
+.B TIOCGPGRP
+and
+.B TIOCSPGRP
+ioctls), as a shell does for job control.
+.SH RETURN VALUE
+.BR tcgetattr ,
+.B tcsetattr
+and
+.B tcsetpgrp
+return 0, and
+.B tcgetpgrp
+the process group; all return \-1 with
+.I errno
+set on failure.
+.SH ERRORS
+.TP
+.B ENOTTY
+.I fd
+is not a terminal.
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.PP
+Also those of
+.BR ioctl (2)
+for the terminal, described in
+.BR tty (4).
+.SH EXAMPLES
+Read single keys without echo, then restore the terminal:
+.EX
+struct termios old, raw;
+tcgetattr(0, &old);
+raw = old;
+cfmakeraw(&raw);
+tcsetattr(0, TCSAFLUSH, &raw);
+char c;
+read(0, &c, 1);
+tcsetattr(0, TCSAFLUSH, &old);
+.EE
+.SH NOTES
+The window size is not part of the settings: get it with the
+.B TIOCGWINSZ
+.BR ioctl (2)
+.RI ( "struct winsize" ).
+.I <termios.h>
+also declares
+.BR ioctl (2)
+and
+.BR isatty (3).
+.SH SEE ALSO
+.BR tty (4),
+.BR console (4),
+.BR ioctl (2),
+.BR isatty (3),
+.BR curses (3)
+.SH BUGS
+There are no speed functions
+.RB ( cfgetispeed ,
+.BR cfsetospeed ,
+.BR cfsetspeed ),
+no
+.BR tcdrain ,
+.BR tcflush ,
+.B tcflow
+or
+.BR tcsendbreak ,
+and no speed constants
+.RB ( B9600 ...):
+the console has no speed to set.

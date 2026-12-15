@@ -1,0 +1,36 @@
+.TH SPIN 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+spin \- use the CPU for a while
+.SH SYNOPSIS
+.B spin
+.RI [ ms ]
+.SH DESCRIPTION
+.B spin
+counts in a loop in user mode for
+.I ms
+milliseconds of wall-clock time (by default 2000), then exits.
+It makes no system calls but the one that reads the clock, so it is
+preempted only by the timer.
+.PP
+It is a load for watching the scheduler and the CPU accounting:
+run a few in the background and look at
+.BR top (1),
+.BR ps (1)
+or
+.BR "time spin" .
+.SH EXIT STATUS
+0.
+.SH EXAMPLES
+.EX
+spin 5000 & spin 5000 & top
+time spin 1000
+.EE
+.SH NOTES
+The kernel monitor's
+.B demo spin
+starts a kernel thread that does the same.
+.SH SEE ALSO
+.BR stress (1),
+.BR top (1),
+.BR time (1),
+.BR ps (1)

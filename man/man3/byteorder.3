@@ -1,0 +1,33 @@
+.TH BYTEORDER 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+byteorder, htons, ntohs, htonl, ntohl \- convert between host and network byte order
+.SH SYNOPSIS
+.nf
+.B #include <netinet/in.h>
+.PP
+.BI "uint16_t htons(uint16_t " x );
+.BI "uint16_t ntohs(uint16_t " x );
+.BI "uint32_t htonl(uint32_t " x );
+.BI "uint32_t ntohl(uint32_t " x );
+.fi
+.SH DESCRIPTION
+Network protocols put the most significant byte first (big-endian);
+RISC-V is little-endian.
+.B htons
+and
+.B htonl
+convert a 16- or 32-bit value from host to network order, and
+.B ntohs
+and
+.B ntohl
+back; all four swap the bytes.
+.SH RETURN VALUE
+The converted value.
+.SH NOTES
+These are
+.B static inline
+functions in
+.IR <netinet/in.h> .
+.SH SEE ALSO
+.BR inet_aton (3),
+.BR socket (2)

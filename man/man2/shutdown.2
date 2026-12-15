@@ -1,0 +1,61 @@
+.TH SHUTDOWN 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+shutdown \- shut down part of a connection
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "int shutdown(int " fd ", int " how );
+.fi
+.SH DESCRIPTION
+.B shutdown
+stops the socket
+.I fd
+from receiving, sending, or both, without closing the descriptor:
+.TP
+.B SHUT_RD
+Receiving: from now on
+.BR recv (2)
+returns 0 (end of stream) at once, even if data is buffered, and datagrams
+that arrive are dropped.
+.TP
+.B SHUT_WR
+Sending: a TCP connection sends a FIN after the data already queued, so the
+peer sees the end of the stream; later sends fail with
+.BR EPIPE .
+.TP
+.B SHUT_RDWR
+Both.
+.PP
+Processes waiting on the socket are woken up.
+The connection stays open, and the socket must still be closed with
+.BR close (2).
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTSOCK
+.I fd
+is not a socket.
+.TP
+.B EINVAL
+.I how
+is not one of the three values above.
+.TP
+.B ENOTCONN
+A TCP socket that is not connected (nor listening).
+.SH NOTES
+This is system call 210, as on Linux for RISC-V.
+.SH SEE ALSO
+.BR socket (2),
+.BR send (2),
+.BR close (2)
+.SH BUGS
+.B SHUT_WR
+does not stop a UDP or raw socket from sending.

@@ -1,0 +1,449 @@
+.TH BC 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+bc \- arbitrary-precision calculator language
+.SH SYNOPSIS
+.B bc
+.RB [ \-lqsw ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B bc
+is a calculator with a C-like language and numbers of any length.
+It reads the
+.IR file s,
+then standard input, and runs each statement as soon as it is complete,
+so it can be used interactively.
+The value of an expression written as a statement is printed.
+.PP
+When a statement has an error,
+.B bc
+writes a message starting with
+.B bc:
+on standard error, skips the rest of the input line, and goes on.
+.SS Numbers
+A number is a decimal value with a
+.IR scale :
+the number of digits it keeps after the point.
+There is no limit on the number of digits before the point.
+.PP
+A number constant is written with the digits
+.B 0
+to
+.B 9
+and
+.B A
+to
+.B F
+(upper case), and at most one point:
+.BR 12 ,
+.BR 3.25 ,
+.BR .5 ,
+.BR FF .
+Its scale is the number of digits written after the point.
+Constants are read in the input base
+.B ibase
+in force when they are evaluated, so after
+.BR ibase=16 ,
+.B FF
+is 255.
+A long constant may be continued on the next line with a backslash at
+the end of the line.
+A lone
+.B .
+stands for
+.BR last .
+There are no negative constants: \-5 is the unary minus applied to 5.
+.PP
+Numbers are printed in the output base
+.BR obase .
+Zero is printed as
+.BR 0 ,
+a number between \-1 and 1 without a 0 before the point (as
+.BR .5 ),
+and a negative number with a
+.BR \- .
+In bases above 16, each digit is printed as a decimal number of fixed
+width, preceded by a space
+.RB ( "obase=100; 12345"
+prints
+.BR "\ 01\ 23\ 45" ).
+Output lines longer than 70 characters are broken with a backslash at the
+end of each 69 characters.
+.SS Names
+Variables, arrays and functions have names made of lower-case letters,
+digits and underscores, starting with a letter or an underscore; the
+three kinds have separate name spaces, so
+.BR x ,
+.B x[]
+and
+.B x()
+are unrelated.
+Variables and array elements need no declaration and start as 0.
+An array is indexed by an expression truncated to an integer, from 0 to
+65535, and grows as needed.
+.PP
+Four special variables control
+.BR bc :
+.TP
+.B scale
+The scale of the results of division, square root and some other
+operations (see
+.BR Scale ).
+It starts as 0 (20 with
+.BR \-l ).
+.TP
+.B ibase
+The base in which constants are read, from 2 to 16 (10 at the start).
+Since a constant such as
+.B 10
+is read in the current base, a base is set back to ten with
+.BR ibase=A .
+.TP
+.B obase
+The base in which numbers are printed, from 2 to 999 (10 at the start).
+.TP
+.BR last " or " .
+The last number printed.
+.SS Expressions
+The operators, from the highest precedence to the lowest:
+.TP
+.BR "++ \-\-"
+Increment or decrement a variable, array element or special variable,
+before or after taking its value.
+.TP
+.BR "\- !"
+Unary minus; logical not, inside an operand (as in
+.BR "a = !b" ).
+.TP
+.B ^
+Power (right to left).
+The exponent must be an integer: a fraction gives a warning and is
+dropped.
+A negative exponent gives the reciprocal.
+Since unary minus binds tighter,
+.B \-2^2
+is 4.
+.TP
+.BR "* / %"
+Multiplication, division and remainder.
+.TP
+.BR "+ \-"
+Addition and subtraction.
+.TP
+.B "= += \-= *= /= %= ^="
+Assignment (right to left), to a variable, an array element or a special
+variable.
+.TP
+.BR "== != < <= > >="
+Comparison, giving 1 or 0 (not associative).
+They bind less tightly than assignment:
+.B a = 3 < 5
+assigns 3 to
+.B a
+and compares the result.
+.TP
+.B !
+Logical not, giving 1 or 0.
+.TP
+.B &&
+Logical and, giving 1 or 0; the right side is evaluated only if the left
+is not 0.
+.TP
+.B ||
+Logical or, likewise.
+.PP
+Parentheses group, and these functions are built in:
+.TP
+.BI length( expr )
+The number of significant decimal digits of the value: from the first
+non-zero digit to the last digit kept, so
+.B length(1.000)
+is 4 and
+.B length(.00123)
+is 3.
+.TP
+.BI scale( expr )
+The scale of the value.
+.TP
+.BI sqrt( expr )
+The square root, with the scale of the value or
+.BR scale ,
+whichever is larger.
+.TP
+.B read()
+Read a line from standard input and return the number written on it, in
+.BR ibase ;
+0 at the end of the input.
+.SS Scale
+Results are truncated to their scale, never rounded.
+For values
+.I a
+and
+.I b
+with scales
+.I sa
+and
+.IR sb :
+.TP
+.IB a " + " b ", " a " \- " b
+max(\fIsa\fP, \fIsb\fP)
+.TP
+.IB a " * " b
+min(\fIsa\fP + \fIsb\fP, max(\fBscale\fP, \fIsa\fP, \fIsb\fP))
+.TP
+.IB a " / " b
+.B scale
+.TP
+.IB a " % " b
+.IR a " \- (" a " / " b ") * " b ,
+with the quotient at
+.BR scale ,
+so the result has the scale max(\fBscale\fP + \fIsb\fP, \fIsa\fP); with
+.B scale
+0 it is the integer remainder
+.TP
+.IB a " ^ " n
+min(\fIsa\fP \(mu |\fIn\fP|, max(\fBscale\fP, \fIsa\fP)), or
+.B scale
+for a negative
+.I n
+.TP
+.BI sqrt( a )
+max(\fBscale\fP, \fIsa\fP)
+.SS Statements
+Statements are separated by newlines or semicolons.
+Comments are written
+.B /* ... */
+(over any number of lines) or from
+.B #
+to the end of the line, and a backslash at the end of a line joins it to
+the next.
+.TP
+.I expression
+Evaluate the expression, print its value and a newline, and set
+.BR last .
+An assignment is not printed.
+.TP
+.BI \(dq text \(dq
+Write the text as it is, with no newline added.
+The text may span lines.
+.TP
+.BI print " list"
+Write a comma-separated list of expressions and strings, with no
+newline added.
+In the strings,
+.BR \en ,
+.BR \et ,
+.BR \ea ,
+.BR \eb ,
+.BR \ef ,
+.BR \er ,
+.B \eq
+(a double quote),
+.B \ee
+and
+.B \e\e
+(a backslash) are understood.
+.TP
+.BI { " statements " }
+A block.
+.TP
+.BI if " " ( expr ) " statement " \fR[\fBelse " statement\fR]"
+Run the statement if the value is not 0, otherwise the
+.B else
+statement, if any.
+.TP
+.BI while " " ( expr ) " statement"
+Run the statement as long as the value is not 0.
+.TP
+.BI for " " ( init "; " cond "; " step ) " statement"
+Evaluate
+.IR init ,
+then run the statement as long as
+.I cond
+is not 0, evaluating
+.I step
+after each time.
+Any of the three may be left out; a missing
+.I cond
+is true.
+.TP
+.BR break ", " continue
+Leave the innermost loop, or go on with its next iteration (for a
+.BR for ,
+its
+.I step
+first).
+.TP
+.BR return " [\fIexpr\fP], " return " " ( \fR[\fIexpr\fR]\fP )
+Return from a function, with the value (0 if there is none).
+.TP
+.B quit
+Exit, as soon as the statement is read, wherever it is: even
+.B if (0) quit
+exits.
+.TP
+.B halt
+Exit when the statement is run.
+.TP
+.B limits
+Print the limits of this
+.BR bc .
+.SS Functions
+.IP
+.EX
+define \fIname\fP(\fIparameters\fP) {
+    auto \fInames\fP
+    \fIstatements\fP
+}
+.EE
+.PP
+defines a function, replacing any earlier one of the same name; the
+opening brace may be on the next line.
+The parameters, and the local names listed after
+.B auto
+(which must be the first statement), are variables, or arrays when
+written
+.IB name [] \fR.\fP
+A call must give as many arguments as there are parameters; an array is
+passed by value, as
+.IB name []\fR.\fP
+.PP
+Scope is dynamic, as POSIX requires: a call saves the values its
+parameters and
+.B auto
+names had, and restores them when it returns, so a function sees the
+variables of the functions that called it.
+.B auto
+variables start as 0 in each call.
+Calls may nest up to 2000 deep.
+.SS The math library
+With
+.BR \-l ,
+.B scale
+is set to 20 and these functions are defined (written in bc, working with
+10 extra digits and truncating to
+.BR scale ):
+.TP
+.BI s( x )
+the sine of
+.I x
+(in radians);
+.TP
+.BI c( x )
+the cosine;
+.TP
+.BI a( x )
+the arc tangent, in radians;
+.TP
+.BI l( x )
+the natural logarithm;
+.TP
+.BI e( x )
+the exponential function;
+.TP
+.BI j( n ", " x )
+the Bessel function of the first kind of integer order
+.IR n .
+.SH OPTIONS
+.TP
+.BR \-l ", " \-\-mathlib
+Load the math library, before the files, and set
+.B scale
+to 20.
+.TP
+.BR \-q ", " \-\-quiet ", " \-s ", " \-\-standard ", " \-w ", " \-\-warn
+Accepted for compatibility; they do nothing.
+.SH EXIT STATUS
+0, also after errors in the program; 1 if a file could not be opened or
+an option is wrong.
+.SH EXAMPLES
+.EX
+echo \(aq2^100\(aq | bc
+echo \(aqscale=2; 22/7\(aq | bc
+echo \(aqscale=50; 4*a(1)\(aq | bc \-l
+echo \(aqobase=16; 255\(aq | bc
+echo \(aqibase=2; 101010\(aq | bc
+.EE
+.PP
+A function, with a local variable:
+.IP
+.EX
+define f(n) {
+    auto r
+    for (r = 1; n > 1; n\-\-) r *= n
+    return (r)
+}
+f(30)
+.EE
+.SH NOTES
+Besides POSIX
+.BR bc ,
+this one has the GNU extensions: names longer than a letter,
+.BR else ,
+.BR print ,
+.BR halt ,
+.BR read() ,
+.BR continue ,
+.BR limits ,
+.BR ! ,
+.B &&
+and
+.BR || ,
+.B last
+and
+.BR . ,
+comments with
+.BR # ,
+comparisons anywhere in an expression, and
+.B return
+without parentheses.
+.PP
+Set
+.B obase
+before
+.BR ibase :
+after
+.BR ibase=16 ,
+.B obase=10
+sets the output base to sixteen.
+.SH SEE ALSO
+.BR expr (1),
+.BR awk (1)
+.SH BUGS
+A parenthesized assignment such as
+.B (x = 5)
+is not printed.
+.B else
+must be on the same line as the end of the statement before it, as in
+.BR "} else {" .
+.PP
+.B read()
+reads one plain number, not an expression, and reads from standard input
+even when that is where the program comes from.
+.PP
+A digit not below
+.B ibase
+keeps its value in a constant of several digits
+.RB ( 1A
+is 20 in base 10, where GNU
+.B bc
+makes it 19), except after the point in base 10, where it counts as 9.
+.B length(0)
+is 0.
+.PP
+Lines are broken at 70 characters in strings too, and the width cannot be
+changed (there is no
+.BR BC_LINE_LENGTH ).
+Values used as integers \(em exponents,
+.BR scale ,
+.BR ibase ,
+.BR obase ,
+array indexes \(em may not exceed 100000000.
+.PP
+.B \-s
+and
+.B \-w
+do not restrict the language to POSIX or warn about extensions.
+.B l()
+of a number not above 0 writes its complaint on standard output and
+returns 0.

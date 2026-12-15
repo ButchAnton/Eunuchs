@@ -1,0 +1,97 @@
+.TH SETSOCKOPT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+setsockopt, getsockopt \- set and get socket options
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "int setsockopt(int " fd ", int " level ", int " opt ", const void *" val ,
+.BI "               socklen_t " len );
+.BI "int getsockopt(int " fd ", int " level ", int " opt ", void *" val ,
+.BI "               socklen_t *" len );
+.fi
+.SH DESCRIPTION
+Eunuchs has almost no socket options to tune.
+.B setsockopt
+accepts these and ignores them (and
+.I val
+and
+.IR len ):
+.TP
+.BR SO_REUSEADDR " (level " SOL_SOCKET )
+A port whose TCP connection is in TIME_WAIT can always be bound again.
+.TP
+.BR SO_RCVBUF ", " SO_SNDBUF " (level " SOL_SOCKET )
+TCP buffers are always 32\~KiB each way.
+.TP
+.BR TCP_NODELAY " (level " IPPROTO_TCP ", option 1)"
+Data is never held back to be sent later.
+.PP
+Every other option fails with
+.BR ENOPROTOOPT .
+.PP
+.B getsockopt
+knows two options, both at level
+.B SOL_SOCKET
+and both an
+.BR int ,
+stored at
+.I val
+(4 bytes, whatever
+.I *len
+says); if
+.I len
+is not null,
+.I *len
+is set to 4:
+.TP
+.B SO_ERROR
+The socket's pending error as a positive error number, or 0: for instance
+the result of a non-blocking
+.BR connect (2).
+.TP
+.B SO_TYPE
+The socket's type:
+.BR SOCK_STREAM ,
+.B SOCK_DGRAM
+or
+.BR SOCK_RAW .
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTSOCK
+.I fd
+is not a socket.
+.TP
+.B ENOPROTOOPT
+The level or option is not one of those above.
+.TP
+.B EFAULT
+.RB ( getsockopt )
+.I val
+or
+.I len
+is not writable memory of the process.
+.SH NOTES
+These are system calls 208 and 209, as on Linux for RISC-V.
+.PP
+.B SO_RCVTIMEO
+is defined in
+.I <sys/socket.h>
+but not supported: there are no receive or send timeouts (use
+.BR ppoll (2)).
+.SH SEE ALSO
+.BR socket (2),
+.BR connect (2),
+.BR ppoll (2)
+.SH BUGS
+For a TCP socket, reading
+.B SO_ERROR
+does not clear the connection's error: it is returned again every time.

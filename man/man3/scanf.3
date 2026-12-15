@@ -1,0 +1,195 @@
+.TH SCANF 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+scanf, fscanf, sscanf, vscanf, vfscanf, vsscanf \- formatted input
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int scanf(const char *" fmt ", ...);"
+.BI "int fscanf(FILE *" f ", const char *" fmt ", ...);"
+.BI "int sscanf(const char *" s ", const char *" fmt ", ...);"
+.PP
+.B #include <stdarg.h>
+.PP
+.BI "int vscanf(const char *" fmt ", va_list " ap );
+.BI "int vfscanf(FILE *" f ", const char *" fmt ", va_list " ap );
+.BI "int vsscanf(const char *" s ", const char *" fmt ", va_list " ap );
+.fi
+.SH DESCRIPTION
+These functions read text, from
+.I stdin
+.RB ( scanf ),
+the stream
+.I f
+.RB ( fscanf )
+or the string
+.I s
+.RB ( sscanf ),
+and convert it as the format
+.I fmt
+says, storing the results through the pointer arguments that follow.
+The
+.B v
+forms take a
+.I va_list
+instead.
+.PP
+In the format, white space matches any amount of white space in the
+input, including none.
+Any other character except
+.B %
+must match the next input character exactly; if it does not, scanning
+stops there.
+A conversion has the form
+.RS
+.BR % [ * ][\fIwidth\fP][\fIlength\fP] \fIconversion\fP
+.RE
+.PP
+.B *
+reads and converts the field but stores nothing (and the field is not
+counted).
+.I width
+is the most characters the field may take.
+The
+.I length
+modifiers are
+.BR hh " (" "char *" ),
+.BR h " (" "short *" ),
+and
+.BR l ,
+.BR ll ,
+.BR j ,
+.BR z " and " t ,
+which all store a
+.IR long ;
+with the floating-point conversions, no modifier stores a
+.IR float ,
+.B l
+a
+.I double
+and
+.B L
+a
+.IR "long double" .
+.PP
+Except for
+.BR %c ,
+.B %[
+and
+.BR %n ,
+a conversion first skips white space.
+The conversions are:
+.TP
+.B d
+A decimal integer, optionally signed, into an
+.IR "int *" .
+.TP
+.B i
+An integer whose base comes from its prefix:
+.B 0x
+for hexadecimal,
+.B 0
+for octal, and also
+.B 0b
+for binary (an extension).
+.TP
+.BR u ", " o ", " x ", " X
+An unsigned integer in decimal, octal or hexadecimal (with or without
+.BR 0x ),
+into an
+.IR "unsigned *" .
+.TP
+.BR f ", " e ", " g ", " a " (and " F ", " E ", " G ", " A )
+A floating-point number as
+.BR strtod (3)
+reads it: decimal, hexadecimal, or
+.BR inf ,
+.B infinity
+or
+.BR nan .
+.TP
+.B s
+A word: the characters up to the next white space, stored with a NUL
+into a
+.IR "char *" .
+.TP
+.B c
+.I width
+characters (1 by default), white space included, stored without a NUL.
+.TP
+.BI [ set ]
+The longest run of characters in
+.IR set ,
+stored with a NUL.
+The set may hold ranges such as
+.BR a\-z ;
+.B ^
+first means the characters not in the set, and a
+.B ]
+right after the
+.B [
+or
+.B [^
+is part of the set.
+.TP
+.B p
+A pointer, in hexadecimal, into a
+.IR "void **" .
+.TP
+.B n
+Nothing is read; the number of characters read so far is stored in an
+.IR "int *" .
+It does not count as a conversion.
+.TP
+.B %
+A literal
+.BR % .
+.SH RETURN VALUE
+The number of fields stored, which may be fewer than asked for if the
+input ran out or did not match; or
+.B EOF
+if the input ended before the first conversion.
+.SH EXAMPLES
+.EX
+int day, year;
+char month[16];
+if (sscanf("14 Dec 2026", "%d %15s %d", &day, month, &year) == 3)
+    printf("%s %d, %d\en", month, day, year);
+.EE
+.SH NOTES
+Numbers are collected (up to 511 characters) and converted with
+.BR strtoll ,
+.B strtoull
+or
+.BR strtold ;
+characters read beyond the number are pushed back with
+.BR ungetc (3),
+so the next conversion or read starts right after it.
+An integer that does not fit is clamped to the limit of a
+.I long long
+and then truncated to the type stored.
+.PP
+.B %s
+and
+.B %[
+without a width can overflow the buffer; always give one.
+.SH SEE ALSO
+.BR strtol (3),
+.BR strtod (3),
+.BR fgets (3),
+.BR getline (3),
+.BR printf (3)
+.SH BUGS
+.B %%
+does not skip white space before the
+.BR % ,
+as C requires.
+.B %n
+always stores an
+.IR int ,
+whatever its length modifier.
+There are no wide-character conversions
+.RB ( %lc ,
+.BR %ls ),
+and no positional arguments
+.RB ( %1$d ).

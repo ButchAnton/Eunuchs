@@ -1,0 +1,32 @@
+.TH GETLOADAVG 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getloadavg \- the system load averages
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "int getloadavg(double " loadavg "[], int " nelem );
+.fi
+.SH DESCRIPTION
+.B getloadavg
+stores up to
+.I nelem
+of the system's load averages, over the last 1, 5 and 15 minutes, in
+.IR loadavg .
+A load average is the average number of threads that were running or
+ready to run (and, as on Linux, those waiting uninterruptibly).
+The values are read from
+.IR /proc/loadavg .
+.SH RETURN VALUE
+The number of values stored (at most 3), or \-1 if
+.I /proc/loadavg
+could not be read or
+.I nelem
+is negative.
+.SH FILES
+.TP
+.I /proc/loadavg
+the load averages, as the kernel computes them.
+.SH SEE ALSO
+.BR proc (5),
+.BR getrusage (2)

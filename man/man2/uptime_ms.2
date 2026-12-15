@@ -1,0 +1,36 @@
+.TH UPTIME_MS 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+uptime_ms \- milliseconds since the machine started
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.B unsigned long uptime_ms(void);
+.fi
+.SH DESCRIPTION
+.B uptime_ms
+returns the time since the machine started, in milliseconds, from the
+processor's
+.B time
+counter: the same clock as
+.B CLOCK_MONOTONIC
+of
+.BR clock_gettime (2).
+.SH RETURN VALUE
+The number of milliseconds.
+The call cannot fail.
+.SH ERRORS
+None.
+.SH NOTES
+This is system call 501, Eunuchs's own (numbers 500 and up are not
+Linux's).
+.PP
+.BR uptime (1)
+reads
+.I /proc/uptime
+instead.
+.SH SEE ALSO
+.BR clock_gettime (2),
+.BR sleep_ms (2),
+.BR times (2),
+.BR uptime (1)

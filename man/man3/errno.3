@@ -1,0 +1,234 @@
+.TH ERRNO 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+errno \- the number of the last error
+.SH SYNOPSIS
+.nf
+.B #include <errno.h>
+.PP
+.B extern int errno;
+.fi
+.SH DESCRIPTION
+When a system call fails, the kernel returns the negated error number;
+the C library's wrapper stores the number in
+.I errno
+and returns \-1 (or NULL, or another value its page names).
+Library functions that fail set
+.I errno
+the same way.
+.I errno
+is set only on failure: a call that succeeds leaves it as it was, so
+look at it only right after a call has reported an error, or set it to 0
+before a call whose results cannot show an error (such as
+.BR strtol (3)).
+.PP
+The numbers and their messages, which are Linux's, come from one list
+in
+.IR <uapi/errno.h> ,
+shared by the kernel,
+.BR strerror (3),
+.BR perror (3)
+and
+.BR strace ;
+so the message for a number is the same everywhere.
+They are:
+.TP
+.B EPERM
+1 Operation not permitted.
+.TP
+.B ENOENT
+2 No such file or directory.
+.TP
+.B ESRCH
+3 No such process.
+.TP
+.B EINTR
+4 Interrupted system call.
+.TP
+.B EIO
+5 I/O error.
+.TP
+.B ENXIO
+6 No such device or address.
+.TP
+.B E2BIG
+7 Argument list too long.
+.TP
+.B ENOEXEC
+8 Exec format error.
+.TP
+.B EBADF
+9 Bad file descriptor.
+.TP
+.B ECHILD
+10 No child processes.
+.TP
+.B EAGAIN
+11 Try again.
+.TP
+.B ENOMEM
+12 Out of memory.
+.TP
+.B EACCES
+13 Permission denied.
+.TP
+.B EFAULT
+14 Bad address.
+.TP
+.B EBUSY
+16 Device or resource busy.
+.TP
+.B EEXIST
+17 File exists.
+.TP
+.B EXDEV
+18 Cross-device link.
+.TP
+.B ENODEV
+19 No such device.
+.TP
+.B ENOTDIR
+20 Not a directory.
+.TP
+.B EISDIR
+21 Is a directory.
+.TP
+.B EINVAL
+22 Invalid argument.
+.TP
+.B ENFILE
+23 File table overflow.
+.TP
+.B EMFILE
+24 Too many open files.
+.TP
+.B ENOTTY
+25 Inappropriate ioctl for device.
+.TP
+.B EFBIG
+27 File too large.
+.TP
+.B ENOSPC
+28 No space left on device.
+.TP
+.B ESPIPE
+29 Illegal seek.
+.TP
+.B EROFS
+30 Read-only file system.
+.TP
+.B EMLINK
+31 Too many links.
+.TP
+.B EPIPE
+32 Broken pipe.
+.TP
+.B ERANGE
+34 Result too large.
+.TP
+.B ENAMETOOLONG
+36 File name too long.
+.TP
+.B ENOSYS
+38 Function not implemented.
+.TP
+.B ENOTEMPTY
+39 Directory not empty.
+.TP
+.B ELOOP
+40 Too many levels of symbolic links.
+.TP
+.B ENOTSOCK
+88 Socket operation on non-socket.
+.TP
+.B EDESTADDRREQ
+89 Destination address required.
+.TP
+.B EMSGSIZE
+90 Message too long.
+.TP
+.B ENOPROTOOPT
+92 Protocol not available.
+.TP
+.B EPROTONOSUPPORT
+93 Protocol not supported.
+.TP
+.B EOPNOTSUPP
+95 Operation not supported.
+.TP
+.B EAFNOSUPPORT
+97 Address family not supported.
+.TP
+.B EADDRINUSE
+98 Address already in use.
+.TP
+.B EADDRNOTAVAIL
+99 Cannot assign requested address.
+.TP
+.B ENETDOWN
+100 Network is down.
+.TP
+.B ENETUNREACH
+101 Network is unreachable.
+.TP
+.B ECONNABORTED
+103 Connection aborted.
+.TP
+.B ECONNRESET
+104 Connection reset by peer.
+.TP
+.B ENOBUFS
+105 No buffer space available.
+.TP
+.B EISCONN
+106 Transport endpoint is already connected.
+.TP
+.B ENOTCONN
+107 Transport endpoint is not connected.
+.TP
+.B ETIMEDOUT
+110 Connection timed out.
+.TP
+.B ECONNREFUSED
+111 Connection refused.
+.TP
+.B EHOSTUNREACH
+113 No route to host.
+.TP
+.B EALREADY
+114 Operation already in progress.
+.TP
+.B EINPROGRESS
+115 Operation now in progress.
+.TP
+.B ESTALE
+116 Stale file handle.
+.SH NOTES
+.I errno
+is an ordinary global variable, not a macro for a per-thread value;
+Eunuchs has one thread per process.
+A signal handler that makes calls which may fail should save and restore
+it.
+.PP
+.I <errno.h>
+also declares
+.BR strerror (3).
+.SH SEE ALSO
+.BR strerror (3),
+.BR perror (3),
+.BR intro (2),
+.BR intro (3)
+.SH BUGS
+There is no
+.B EWOULDBLOCK
+(use
+.BR EAGAIN ),
+.B ENOTSUP
+(use
+.BR EOPNOTSUPP ),
+or
+.BR EDOM ;
+the functions of
+.BR math (3)
+do not set
+.I errno
+at all.

@@ -1,0 +1,186 @@
+.TH MAN 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+man \- the format of manual pages
+.SH DESCRIPTION
+A manual page is a text file of
+.B roff
+source using the
+.B man
+macros, as on other Unix systems. Lines that start with a dot
+.RB ( . )
+are requests; other lines are text, which
+.BR man (1)
+fills into lines as wide as the terminal. A blank line ends a paragraph.
+A line starting with a space starts a new output line.
+.PP
+Pages live in
+.IR /usr/share/man/man N / name . N ,
+where
+.I N
+is the section (see
+.BR man (1)).
+In the Eunuchs source tree they are in
+.IR man/man N /
+and the Makefile copies them into the disk image.
+.SS The skeleton
+.EX
+\&.TH LS 1 2026\-12\-14 "Eunuchs 0.1"
+\&.SH NAME
+ls \e\- list directory contents
+\&.SH SYNOPSIS
+\&.B ls
+\&.RI [ option ]... " " [ file ]...
+\&.SH DESCRIPTION
+\&...
+\&.SH OPTIONS
+\&.TP
+\&.B \e\-l
+Long format.
+\&.SH SEE ALSO
+\&.BR stat (1)
+.EE
+.PP
+The
+.B NAME
+section is a single line: the names the page describes, separated by
+commas, then
+.BR \e\- ,
+then a short description.
+.BR apropos (1)
+and
+.BR whatis (1)
+read only that line.
+.PP
+The usual sections, in order, are NAME, SYNOPSIS, DESCRIPTION, OPTIONS,
+RETURN VALUE and ERRORS (in sections 2 and 3), ENVIRONMENT, FILES,
+EXIT STATUS, EXAMPLES, NOTES, SEE ALSO and BUGS.
+.SS Requests
+.TP
+.BI ".TH " "name section date source manual"
+The title: the page's name in capitals, its section, the date
+(YYYY-MM-DD), where it comes from
+.RB ( "Eunuchs 0.1" ),
+and the manual's title (by default from the section, such as
+\(lqGeneral Commands Manual\(rq). It must be the first line.
+.TP
+.BI ".SH " heading
+A section heading; the text after it is indented.
+.TP
+.BI ".SS " heading
+A subsection heading.
+.TP
+.BR .PP ", " .LP ", " .P
+A new paragraph at the normal indentation.
+.TP
+.BI ".TP " \fR[\fPindent\fR]\fP
+A tagged paragraph: the next line is the tag, at the left; the lines
+after it are indented (by 7 columns, or
+.IR indent ),
+on the tag's line if the tag is short enough. Options are listed this way.
+.TP
+.B .TQ
+Another tag for the same paragraph, after the first one (an option with two names).
+.TP
+.BI ".IP " "\fR[\fPtag \fR[\fPindent\fR]]\fP"
+Like
+.BR .TP ,
+with the tag given on the request's line; without a tag, an indented
+paragraph.
+.TP
+.BI ".RS " \fR[\fPindent\fR]\fP
+.TQ
+.B .RE
+Indent everything up to
+.B .RE
+further (they nest).
+.TP
+.BI ".B " text
+.TQ
+.BI ".I " text
+The text in bold or italics (underlined on a terminal). Without
+.IR text ,
+the next line.
+.TP
+.BR .BR ", " .RB ", " .IR ", " .RI ", " .BI ", " .IB
+The words after the request in two alternating fonts, joined with no
+space between them:
+.B .BR ls (1)
+gives
+.BR ls (1).
+Quote words that contain spaces.
+.TP
+.BR .nf ", " .fi
+Stop and start filling: lines between them are shown as they are.
+.TP
+.BR .EX ", " .EE
+An example: like
+.BR .nf / .fi .
+.TP
+.BR .br ", " .sp " [" \fIn\fP ]
+A line break; blank lines.
+.TP
+.BI ".in " \fR[\fP\(+-\fR]\fPn
+Set or change the indentation.
+.TP
+.BR .SY ", " .OP ", " .YS
+Synopsis helpers: a command in bold, an option in brackets, the end.
+.TP
+.B .so \fImanN/page.N\fP
+As the only line of a page: this page is that one.
+.PP
+A line starting
+.B .\e"
+is a comment. Other requests are ignored.
+.SS Escapes
+.TP
+.BR \efB ", " \efI ", " \efR ", " \efP
+Bold, italics, roman, the previous font.
+.TP
+.B \e\-
+A minus sign or option dash. Write every
+.B \-
+in an option this way.
+.TP
+.BR \ee ", " \e\e
+A backslash.
+.TP
+.B \e&
+Nothing; put it before a dot or quote at the start of a text line so the
+line isn't taken for a request.
+.TP
+.BR "\e\ " ", " \e~
+A space that doesn't break the line.
+.TP
+.BR \e(em ", " \e(en ", " \e(bu ", " \e(lq ", " \e(rq ", " \e(co
+Special characters: dashes, a bullet, quotes, a copyright sign
+(shown in plain ASCII on Eunuchs).
+.TP
+.B \e"
+The rest of the line is a comment.
+.SH CONVENTIONS
+Command names, options, and anything to be typed as it stands are in
+bold; things to replace, such as
+.IR file ,
+and file names are in italics. A reference to another page is its name
+in bold followed by its section:
+.BR ls (1).
+.PP
+In a synopsis, brackets mark what may be left out, and
+.B ...
+what may be repeated.
+.PP
+The Eunuchs source tree's
+.I man/README.md
+is the style guide, and
+.I tools/manlint.py
+checks every page.
+.SH SEE ALSO
+.BR man (1),
+.BR apropos (1),
+.BR whatis (1),
+.BR intro (7)
+.SH BUGS
+.BR man (1)
+understands these macros only: no
+.B mdoc
+pages, tables, equations, or macro definitions.

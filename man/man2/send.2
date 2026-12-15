@@ -1,0 +1,242 @@
+.TH SEND 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+send, sendto, recv, recvfrom \- send and receive on a socket
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "ssize_t send(int " fd ", const void *" buf ", size_t " n ", int " flags );
+.BI "ssize_t sendto(int " fd ", const void *" buf ", size_t " n ", int " flags ,
+.BI "               const struct sockaddr *" to ", socklen_t " len );
+.BI "ssize_t recv(int " fd ", void *" buf ", size_t " n ", int " flags );
+.BI "ssize_t recvfrom(int " fd ", void *" buf ", size_t " n ", int " flags ,
+.BI "                 struct sockaddr *" from ", socklen_t *" len );
+.fi
+.SH DESCRIPTION
+.B sendto
+sends
+.I n
+bytes from
+.I buf
+on the socket
+.IR fd .
+.B recvfrom
+receives up to
+.I n
+bytes into
+.IR buf .
+.B send
+and
+.B recv
+are the same without an address, and
+.BR write (2)
+and
+.BR read (2)
+on a socket are
+.B send
+and
+.B recv
+with no
+.IR flags .
+.PP
+.I flags
+is 0 or any of:
+.TP
+.B MSG_DONTWAIT
+Do not wait: fail with
+.B EAGAIN
+instead, as if
+.B O_NONBLOCK
+were set.
+.TP
+.B MSG_PEEK
+.RB ( recv )
+Return the data but leave it queued, so the next call gets it again.
+.TP
+.B MSG_NOSIGNAL
+.RB ( send )
+Do not send
+.B SIGPIPE
+on a connection that can no longer send (still fail with
+.BR EPIPE ).
+.PP
+Other flags are ignored.
+.SS TCP
+.B send
+copies the data into the connection's 32\~KiB send buffer, waiting for
+room until all
+.I n
+bytes are queued; with
+.B O_NONBLOCK
+or
+.B MSG_DONTWAIT
+it queues what fits and returns that count.
+A send on a connection still being made waits until it is established.
+.I to
+is ignored.
+.PP
+.B recv
+waits until data arrives, then returns what is buffered, at most
+.I n
+and at most 4096 bytes per call.
+It returns 0 at the end of the stream: the peer closed its side, the
+socket was shut down for reading
+.RB ( shutdown (2)),
+or the connection is over.
+If the connection was reset, timed out or refused, the buffered data is
+returned first, and then the error.
+.I from
+gets the peer's address.
+.SS UDP and raw ICMP
+.B sendto
+sends one datagram to
+.I to
+(a
+.BR "struct sockaddr_in" ),
+or, with no address, to the peer set by
+.BR connect (2).
+It never waits.
+A UDP socket that is not bound is bound to a free port first.
+A UDP datagram carries at most 1472 bytes (a 1500-byte Ethernet frame,
+without fragmentation); a raw ICMP message at most 1480.
+.PP
+.B recvfrom
+waits for a datagram and returns one: if it is longer than
+.I n
+bytes, the rest is discarded (unless
+.BR MSG_PEEK ).
+Up to 64 datagrams wait on a socket; more are dropped.
+After
+.BR shutdown (2)
+for reading, it returns 0.
+.I from
+gets the sender's address and port.
+.PP
+For
+.BR recvfrom ,
+if
+.I from
+and
+.I len
+are not null, the address is stored at
+.I from
+as a
+.B struct sockaddr_in
+(cut to
+.I *len
+bytes), and
+.I *len
+is set to its full size.
+.SH RETURN VALUE
+The number of bytes sent or received (0 at the end of a stream), or \-1
+with
+.I errno
+set.
+A send interrupted by a signal after it has queued some data returns that
+count.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTSOCK
+.I fd
+is not a socket.
+.TP
+.B EFAULT
+.I buf
+or
+.I to
+is not accessible memory of the process.
+.TP
+.B EINVAL
+.I len
+is less than the size of a
+.BR "struct sockaddr_in" .
+.TP
+.B EAFNOSUPPORT
+.I to
+is not an
+.B AF_INET
+address.
+.TP
+.B ENOTCONN
+A TCP socket that is not connected, or is listening.
+.TP
+.B EDESTADDRREQ
+A datagram send with no address on a socket with no peer.
+.TP
+.B EAGAIN
+The call would wait, and
+.B O_NONBLOCK
+or
+.B MSG_DONTWAIT
+is set.
+.TP
+.B EINTR
+A signal arrived while it was waiting, and its handler was not installed
+with
+.BR SA_RESTART .
+.TP
+.B EPIPE
+.RB ( send )
+The connection can no longer send: it was shut down for writing, closed or
+reset.
+.B SIGPIPE
+is sent too, unless
+.BR MSG_NOSIGNAL .
+.TP
+.B ECONNREFUSED
+The connection attempt was refused.
+.TP
+.B ECONNRESET
+.RB ( recv )
+The peer reset the connection.
+.TP
+.B ETIMEDOUT
+.RB ( recv )
+The connection timed out: data was not acknowledged after 10
+retransmissions.
+.TP
+.B EMSGSIZE
+The datagram is too long.
+.TP
+.B ENETUNREACH
+No interface routes to the destination.
+.TP
+.B EADDRINUSE
+A UDP socket was not bound, and no ephemeral port is free.
+.TP
+.BR ENOBUFS ", " ENOMEM
+The kernel is out of buffers or memory.
+.SH NOTES
+These are system calls 206
+.RB ( sendto )
+and 207
+.RB ( recvfrom ),
+as on Linux for RISC-V;
+.B send
+and
+.B recv
+are libc functions that call them.
+There is no
+.B sendmsg
+or
+.BR recvmsg .
+.SH SEE ALSO
+.BR socket (2),
+.BR connect (2),
+.BR shutdown (2),
+.BR setsockopt (2),
+.BR read (2),
+.BR write (2),
+.BR ppoll (2)
+.SH BUGS
+A send on a TCP connection that was reset or timed out fails with
+.BR EPIPE ,
+not the reason.
+A UDP or raw socket shut down for writing can still send.
+A fault storing the address at
+.I from
+is not reported.

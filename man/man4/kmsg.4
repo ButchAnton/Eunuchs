@@ -1,0 +1,81 @@
+.TH KMSG 4 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+kmsg \- the kernel log
+.SH SYNOPSIS
+.B /dev/kmsg
+.SH DESCRIPTION
+.I /dev/kmsg
+reads the kernel's log ring: the messages the kernel has logged since boot,
+oldest first, as long as they fit.
+The ring holds 64 KiB; when it is full the oldest messages are overwritten,
+and a read starts at the first whole line still there.
+.PP
+The text is a snapshot taken when the file is opened: a reader sees the log
+as it was then, never a line being written, and gets end of file after the
+last message.
+Open it again to see newer messages.
+The snapshot can be seeked.
+.PP
+Each line looks like
+.PP
+.EX
+[    2.622148] 1 E proc: pid 7 (segv) killed by SIGSEGV: ...
+.EE
+.PP
+that is: the time since boot in seconds, the number of the CPU that logged
+it, the level
+.RB ( E
+error,
+.B W
+warning,
+.B I
+information,
+.B D
+debug,
+.B T
+trace), and the subsystem
+.RB ( core ,
+.BR boot ,
+.BR panic ,
+.BR trap ,
+.BR mm ,
+.BR sched ,
+.BR proc ,
+.BR syscall ,
+.BR vfs ,
+.BR fs ,
+.BR blk ,
+.BR net ,
+.BR drv ,
+.BR debug
+or
+.BR test ).
+.PP
+A message is kept only if its level passes its subsystem's threshold
+(information by default), which the boot option
+.B log=
+.RB ( bootparam (7))
+and the monitor's
+.B log
+command
+.RB ( monitor (7))
+change.
+The ring gets every message that passes, whether or not it was also shown on
+the console.
+.PP
+The file has mode 0444: anyone can read it, nobody can write it (opening it
+for writing fails with
+.BR EACCES ).
+.BR dmesg (1)
+prints it.
+.SH FILES
+.TP
+.I /dev/kmsg
+.SH SEE ALSO
+.BR dmesg (1),
+.BR console (4),
+.BR bootparam (7),
+.BR monitor (7)
+.SH BUGS
+User programs cannot add messages to the log through this file, and there
+is no way to wait for new messages.

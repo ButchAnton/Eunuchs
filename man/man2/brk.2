@@ -1,0 +1,81 @@
+.TH BRK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+brk, sbrk \- change the size of the heap
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int brk(void *" addr );
+.BI "void *sbrk(long " increment );
+.fi
+.SH DESCRIPTION
+The heap of a process runs from the page-aligned end of its program up to
+the
+.IR "program break" .
+.B brk
+moves the break to
+.IR addr :
+pages above the old break up to
+.I addr
+become readable and writable zero-filled memory, and pages wholly above a
+lower new break are freed.
+The break itself need not be page-aligned; memory is given in whole pages.
+.PP
+.B sbrk
+moves the break by
+.I increment
+bytes (which may be negative) and returns the old break;
+.B sbrk(0)
+returns the current break.
+.BR malloc (3)
+gets its memory with
+.BR sbrk .
+.PP
+The heap cannot grow into another mapping (made by
+.BR mmap (2),
+for instance), and cannot go past 0x2000000000, where the mapping area
+starts.
+If
+.BR mprotect (2)
+changed the protection of the top of the heap, growing it adds a separate
+readable and writable mapping above.
+.SH RETURN VALUE
+.B brk
+returns 0, or \-1 with
+.I errno
+set.
+.B sbrk
+returns the old break, or
+.B "(void *)\-1"
+with
+.I errno
+set.
+.PP
+The system call itself never fails: it returns the new break, or the
+unchanged old one if the break could not be moved.
+.B brk(0)
+asks for the break without moving it (libc's
+.B brk
+reports that as a failure).
+.SH ERRORS
+.TP
+.B ENOMEM
+The break could not be moved:
+.I addr
+is below the start of the heap or at or above 0x2000000000, the new pages
+would overlap another mapping, or the kernel is out of memory.
+.SH NOTES
+This is system call 214, as on Linux for RISC-V, which also returns the
+break rather than an error.
+There is no
+.B sbrk
+system call; libc remembers the break.
+.PP
+The break is reset by
+.BR execve (2)
+and inherited by
+.BR fork (2).
+.SH SEE ALSO
+.BR mmap (2),
+.BR munmap (2),
+.BR malloc (3)

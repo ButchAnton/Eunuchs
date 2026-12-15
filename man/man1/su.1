@@ -1,0 +1,78 @@
+.TH SU 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+su \- run a shell as another user
+.SH SYNOPSIS
+.B su
+.RI [ user ]
+.SH DESCRIPTION
+.B su
+looks
+.I user
+(a login name or a uid; by default
+.BR root )
+up in
+.IR /etc/passwd ,
+sets its group and user ids to the user's
+.RB ( setgid (2),
+.BR setuid (2)),
+changes to the user's home directory, sets
+.BR HOME ,
+.BR USER ,
+.B LOGNAME
+and
+.BR SHELL ,
+removes
+.BR HISTFILE ,
+and executes the user's shell from
+.I /etc/passwd
+.RB ( /bin/sh
+if the field is empty).
+The rest of the environment is kept.
+Leaving that shell returns to the one that ran
+.BR su .
+.PP
+There is no password: only root can switch to another user, because
+.BR setuid (2)
+fails for anyone else.
+So
+.B su
+is the way down from root, for example to
+.BR guest ,
+not the way up.
+.SH FILES
+.TP
+.I /etc/passwd
+The users
+.RB ( passwd (5));
+only its first 1023 bytes are read.
+.SH EXIT STATUS
+The exit status of the shell; 1 if the user is unknown or the ids
+could not be changed.
+.SH EXAMPLES
+.EX
+# su guest
+$ id
+uid=1000(guest) gid=1000 euid=1000 egid=1000
+$ exit
+#
+.EE
+.SH SEE ALSO
+.BR id (1),
+.BR whoami (1),
+.BR esh (1),
+.BR setuid (2),
+.BR passwd (5)
+.SH BUGS
+No password is ever asked for (Eunuchs is a single-user machine in a
+VM).
+There is no
+.B \-
+or
+.B \-l
+(a login shell),
+.B \-c
+.I command
+or
+.BR \-s ;
+the shell is started without arguments, so it is not a login shell.
+Supplementary groups are not set.

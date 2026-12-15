@@ -1,0 +1,165 @@
+.TH DEBUG 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+debug \- Eunuchs kernel debugging hooks (the dbg_* functions)
+.SH SYNOPSIS
+.nf
+.B #include <eunuchs.h>
+.PP
+.BI "void dbg_mark(const char *" msg );
+.B void dbg_break(void);
+.BI "void dbg_strace(int " mode );
+.B void dbg_ps(void);
+.B void dbg_files(void);
+.B void dbg_vm(void);
+.BI "int dbg_fscrash(const char *" point );
+.BI "int dbg_profile(int " op ", long " arg );
+.PP
+/* the system call: */
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_debug, int " op ", long " arg ", long " arg2 ", 0, 0, 0);"
+.fi
+.SH DESCRIPTION
+.B SYS_debug
+gives user programs a way into the kernel's debugging tools.
+.I op
+is one of the following; the library functions above wrap them.
+.TP
+.BR DBG_MARK " (0), " dbg_mark
+Write
+.I msg
+(its first 24 bytes) to the kernel log as
+.RI \(lq "[pid name] mark: msg" \(rq,
+and record it as a
+.B umark
+event in the kernel trace, to find a point of a program in a trace.
+.TP
+.BR DBG_BREAK " (1), " dbg_break
+Stop the whole machine in the kernel debug monitor
+.RB ( monitor (7)),
+with the caller's user registers as the frame to look at.
+When the monitor is left the caller carries on.
+.TP
+.BR DBG_STRACE " (2), " dbg_strace
+Set the caller's strace mode to
+.IR mode :
+0 off, 1 on (kept across
+.BR execve (2)),
+2 on and inherited by children made with
+.BR fork (2).
+While it is on, the kernel logs every system call of the process with its
+decoded arguments and its result.
+.BR strace (1)
+uses this.
+.TP
+.BR DBG_PS " (3), " dbg_ps
+Print the process table on the console.
+.TP
+.BR DBG_FILES " (4), " dbg_files
+Print the caller's working directory and open files on the console.
+.TP
+.BR DBG_VM " (5), " dbg_vm
+Print the caller's memory map on the console.
+.TP
+.BR DBG_FSCRASH " (6), " dbg_fscrash
+For testing efs recovery: arm a simulated crash, which stops the machine
+at
+.I point
+of the next commit of the root filesystem's log:
+.BR after-log ,
+.B after-commit
+or
+.BR mid-install .
+.TP
+.BR DBG_PROFILE " (7), " dbg_profile
+Control the kernel's sampling profiler.
+The operation is
+.BR dbg_profile 's
+.I op
+(the system call's
+.IR arg ),
+and its argument
+.BR dbg_profile 's
+.I arg
+(the system call's
+.IR arg2 ):
+0 stops the profiler; 1 starts it at
+.I arg
+samples a second (0: 500; kept between 100 and 5000); 2 clears the
+samples; 3 stops it and writes the samples, through QEMU semihosting, to
+the file named by the string
+.I arg
+on the host (the pointer is passed as a
+.BR long ).
+The results are also in
+.IR /proc/profile .
+.SH RETURN VALUE
+0 on success.
+.BR dbg_fscrash
+and
+.B dbg_profile
+return \-1 with
+.I errno
+set on failure; the other wrappers return nothing.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EINVAL
+.I op
+is unknown; or, for
+.BR DBG_FSCRASH ,
+.I point
+is not one of the three names; or, for
+.BR DBG_PROFILE ,
+the operation is not 0 to 3.
+.TP
+.B EFAULT
+A string argument is not readable memory of the process.
+.TP
+.B ENAMETOOLONG
+.RB ( DBG_FSCRASH )
+.I point
+is 16 bytes or longer.
+.RB ( DBG_PROFILE " 3)"
+The host path is 128 bytes or longer.
+.TP
+.B ENODEV
+.RB ( DBG_FSCRASH )
+There is no efs log to crash.
+.TP
+.B ENOMEM
+.RB ( DBG_PROFILE " 1)"
+No memory for the sample buffers.
+.TP
+.B EIO
+.RB ( DBG_PROFILE " 3)"
+The host file could not be written (QEMU was started without
+semihosting, for instance).
+.SH NOTES
+This is system call 502, Eunuchs's own (numbers 500 and up are not
+Linux's).
+.PP
+The same tools are in the monitor, and from the shell in
+.BR dbg (1)
+and
+.BR strace (1);
+see
+.BR dbg (3)
+for the library functions.
+.SH SEE ALSO
+.BR strace (1),
+.BR dbg (1),
+.BR dbg (3),
+.BR ptrace (2),
+.BR monitor (7),
+.BR eunuchs (7)
+.SH BUGS
+There are no permission checks: any process can stop the machine, arm a
+filesystem crash, and have the profiler write a file of its choice on the
+host.
+.PP
+A
+.B DBG_MARK
+message longer than 24 bytes is cut short without an error.

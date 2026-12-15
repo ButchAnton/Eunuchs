@@ -1,0 +1,84 @@
+.TH READLINK 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+readlink \- print the target of a symbolic link, or a canonical file name
+.SH SYNOPSIS
+.B readlink
+.RB [ \-f " | " \-e " | " \-m ]
+.RB [ \-n ]
+.RB [ \-q ]
+.RB [ \-s ]
+.IR file ...
+.SH DESCRIPTION
+For each
+.I file
+that is a symbolic link,
+.B readlink
+prints what the link contains, as
+.BR readlink (2)
+returns it, one per line.
+A
+.I file
+that is not a symbolic link prints nothing and makes the exit status 1;
+there is no message.
+.PP
+With
+.BR \-f ,
+.B \-e
+or
+.BR \-m ,
+it prints instead the canonical absolute name of each
+.IR file ,
+with every symbolic link resolved, like
+.BR realpath (1).
+.SH OPTIONS
+.TP
+.B \-f
+Canonical name; every component but the last must exist.
+.TP
+.B \-e
+Canonical name; every component must exist.
+.TP
+.B \-m
+Canonical name; no component need exist (a name that cannot be resolved
+is only tidied up: no
+.BR . ,
+.B ..
+or repeated slashes).
+.TP
+.B \-n
+Do not print a newline after each name.
+.TP
+.BR \-q ", " \-s
+Accepted for compatibility; there are never error messages anyway.
+.PP
+When more than one of
+.BR \-f ,
+.B \-e
+and
+.B \-m
+is given, the last one counts.
+.SH EXIT STATUS
+0 if a name was printed for every
+.IR file ;
+1 otherwise, or for wrong arguments.
+.SH EXAMPLES
+.EX
+$ ln \-s /usr/lib/libc.a libc
+$ readlink libc
+/usr/lib/libc.a
+$ readlink \-f /bin/../usr/./lib
+/usr/lib
+.EE
+.SH SEE ALSO
+.BR realpath (1),
+.BR ln (1),
+.BR ls (1),
+.BR readlink (2),
+.BR symlink (2),
+.BR realpath (3)
+.SH BUGS
+There is no
+.B \-v
+(failures are always silent), no
+.B \-z
+and there are no long options.

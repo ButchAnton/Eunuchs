@@ -1,0 +1,382 @@
+.TH MONITOR 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+monitor \- the kernel debug monitor
+.SH SYNOPSIS
+.B Ctrl\-]
+on the console
+.SH DESCRIPTION
+The monitor is a small command interpreter inside the kernel, in the style
+of kdb, for looking at a running or crashed system from the console.
+It is entered:
+.IP \(bu 2
+by typing
+.B Ctrl\-]
+on the console at any time, whatever is running and whatever the terminal
+mode;
+.B c
+continues;
+.IP \(bu 2
+on a panic or an exception in the kernel, to see what happened; it cannot
+continue from there
+.RB ( reboot
+or
+.BR halt ,
+or boot with
+.B panic=shutdown
+to stop QEMU instead);
+.IP \(bu 2
+at an
+.B ebreak
+in kernel code, and when a program asks with
+.B dbg break
+.RB ( dbg (1),
+.BR debug (2));
+.IP \(bu 2
+early in boot with the boot option
+.B break
+.RB ( bootparam (7)).
+.PP
+While it runs, the system is stopped: interrupts are off on the CPU it runs
+on, every other CPU is parked, and no thread runs until it continues.
+Time spent in it is not charged to the interrupted thread.
+It reads the console by polling, so it works even when the rest of the
+kernel is wedged.
+On entry it says why it was entered and where the CPU was stopped:
+.PP
+.EX
+=== Eunuchs debug monitor: console break (Ctrl\-]) ===
+stopped at 0xffffffc080203f2c <cpu_idle+0x1c>
+on cpu0; other CPUs stopped ('cpus', 'cpu <n>')
+type 'help' for commands, 'c' to continue
+mon>
+.EE
+.PP
+The prompt is
+.B mon>
+normally,
+.BI mon(cpu N )>
+while another CPU is being looked at
+.RB ( cpu ),
+and
+.BI mon[ N ]>
+when the monitor was entered again from inside itself (by a fault in a
+command, say).
+.SS Typing
+A line is a command name and up to seven arguments separated by spaces.
+DEL or backspace erases a character,
+.B ^U
+the line, and
+.B ^C
+cancels it; the up and down arrows recall the last 16 lines.
+.SS Addresses
+Where a command takes an address it may be a number (decimal, or
+hexadecimal with
+.BR 0x ),
+a kernel symbol with an optional offset
+.RB ( kmain ,
+.BR schedule+0x40 ),
+or a register of the interrupted context:
+.BR $pc " (or " $sepc ),
+.BR $stval ,
+and
+.BR $ra ,
+.BR $sp ,
+.BR $a0 ,
+\&... by their ABI names.
+Kernel virtual addresses are needed; use
+.B p2v
+for a physical one.
+.SH COMMANDS
+.SS General
+.TP
+.B help
+List the commands.
+.TP
+.BR c ", " continue
+Leave the monitor and let the system run again (refused after a panic).
+.TP
+.B reboot
+Restart the machine.
+.TP
+.BR halt " [\fIcode\fR]"
+Power off; QEMU exits with status
+.I code
+(default 0).
+.SS CPU and kernel state
+.TP
+.B regs
+The registers saved when the monitor was entered (from the trap), or of the
+CPU being looked at.
+.TP
+.B csr
+The supervisor control registers:
+.BR sstatus ,
+.BR sie ,
+.BR sip ,
+.BR stvec ,
+.BR sepc ,
+.BR scause ,
+.BR stval ,
+.BR satp ,
+.BR sscratch ,
+and the time.
+.TP
+.BR bt " [\fItid\fR]"
+A symbolized backtrace: of the interrupted code, of the CPU being looked at,
+or of kernel thread
+.IR tid .
+.TP
+.B cpus
+Every CPU: its state, the thread on it, where it was stopped, IPI counts.
+.TP
+.BI cpu " n"
+Look at CPU
+.IR n :
+.BR regs ,
+.B bt
+and
+.BI $ reg
+then refer to where it was stopped.
+.TP
+.B ps
+Every thread: state
+.RB ( R
+running,
+.B r
+runnable,
+.B S
+sleeping,
+.B D
+dead), CPU time, stack use, and what it waits for.
+.TP
+.B sched
+The run queue, the sleep queue, per-CPU counts, and the tick count.
+.TP
+.B irq
+Interrupt counts and handlers, per CPU and per device.
+.TP
+.B traps
+Counts of each kind of exception and interrupt.
+.TP
+.B locks
+Spinlocks and mutexes held, and threads blocked on them.
+.TP
+.B lockdep
+The lock classes and the lock-order dependencies seen so far.
+.TP
+.B plat
+The platform: memory, CPUs, devices found in the device tree, the command
+line.
+.TP
+.B dtb
+Dump the device tree.
+.SS Processes
+.TP
+.B procs
+Every user process.
+.TP
+.BI vm " pid" " \fR[\fIva\fR]"
+The process's memory map, or the page-table walk for one address.
+.TP
+.BI ubt " pid"
+The process's user-space backtrace, symbolized.
+.TP
+.BI strace " pid" " \fR[\fBon\fR|\fBoff\fR|\fBfollow\fR]"
+Log the process's system calls to the console
+.RB ( follow :
+its children too).
+.TP
+.BI files " pid"
+Its open files and current directory.
+.TP
+.BI kill " pid"
+Send it
+.BR SIGKILL ;
+it dies when it next runs.
+.SS Files and devices
+.TP
+.B mounts
+The mounted filesystems, their space and log statistics.
+.TP
+.B bcache
+The buffer cache and the buffers in use.
+.TP
+.B icache
+The inodes in memory, their references and lock holders.
+.TP
+.B tty
+The terminal: termios flags, foreground group, the line being edited and
+queued input
+.RB ( tty (4)).
+.TP
+.B pipes
+Every pipe: bytes buffered, open ends.
+.TP
+.B blk
+Disk statistics, the virtio devices, and the 9P shares.
+.SS Network
+.TP
+.B net
+The interfaces, the ARP table and protocol counters.
+.TP
+.B netstat
+TCP connections (windows, timeouts, retransmissions) and UDP sockets.
+.SS Memory
+.TP
+.B meminfo
+Physical memory.
+.TP
+.B vmstat
+Paging counters: faults, cache, swap, reclaim, ASIDs.
+.TP
+.B swap
+The swap space: slots used, pages in and out.
+.TP
+.B pagecache
+Cached file pages by file, and dirty pages.
+.TP
+.BR pt " [\fIva\fR]"
+Every mapping of the active page table, or the walk for one address.
+.TP
+.BI v2p " va"
+Translate a virtual address to a physical one.
+.TP
+.BI p2v " pa"
+The direct-map virtual address of a physical one.
+.TP
+.BI page " addr"
+The
+.B struct page
+of a frame: flags, references, where it was allocated and freed.
+.TP
+.BI mem " addr" " \fR[\fIlen\fR]"
+A hex dump of up to 4096 bytes (default 64); unmapped addresses are reported,
+not faulted on.
+.TP
+.BI poke " addr value" " \fR[\fIsize\fR]"
+Write
+.I value
+to memory, in 1, 2, 4 or 8 bytes (default 8).
+.TP
+.BI sym " addr\fR|\fIname"
+The symbol at an address, or the address of a symbol.
+.TP
+.BR slab " [\fBleaks\fR [\fIprefix\fR]]"
+The kernel allocator's caches, or its live allocations grouped by the place
+that made them (for finding leaks).
+.TP
+.B heapcheck
+Check every free page and slab object for corruption.
+.TP
+.BI kmalloc " size" "\fR, \fP" kfree " addr"
+Allocate and free kernel memory, for experiments.
+.SS Logs, tracing and profiling
+.TP
+.BR dmesg " [\fIlines\fR]"
+The kernel log, or its last
+.I lines
+lines.
+.TP
+.BR log " [\fIsubsys level\fR]"
+Show the log thresholds, or set one:
+.I subsys
+is a subsystem,
+.BR all ,
+or
+.B console
+(what reaches the console);
+.I level
+is
+.BR err ,
+.BR warn ,
+.BR info ,
+.B debug
+or
+.B trace
+(see
+.BR bootparam (7)).
+.TP
+.BR trace " [\fBshow\fR [\fIn\fR] | \fBclear\fR | \fBgroups\fR \fIlist\fR | \fBdump\fR [\fIpath\fR]]"
+The event trace: its status; the last
+.I n
+events (default 40); empty it; choose the groups recorded; or write it to a
+file on the Mac (default
+.IR build/trace.bin ,
+for
+.BR "make trace\-json" ).
+.TP
+.BR profile " [\fBstart\fR [\fIhz\fR] | \fBstop\fR | \fBreport\fR | \fBdump\fR [\fIpath\fR] | \fBclear\fR]"
+The sampling profiler: start it (sampling begins when the system runs
+again), stop it, show the report (the default), write the samples to the
+Mac (default
+.IR build/profile.bin ,
+for
+.BR "make flamegraph" ),
+or clear them.
+.SS Tests and experiments
+.TP
+.BR ktest " [\fIprefix\fR]"
+Run the kernel's unit tests.
+.TP
+.BI demo " what"
+Start demonstration threads to watch with
+.B ps
+and
+.BR "trace show" :
+.B pingpong
+.RI [ rounds ]
+(two threads taking turns),
+.B spin
+.RI [ ms ]
+(a thread that never yields), or
+.B deadlock
+(two threads that take two locks in opposite orders).
+They run when you continue.
+.TP
+.BI crash " kind"
+Make the kernel fail on purpose, to see how it reports it:
+.B null
+(read near address 0),
+.B store
+(write to an unmapped address),
+.B wx
+(write to kernel code),
+.B uaf
+(use freed memory),
+.B overflow
+(write past an allocation),
+.B stack
+(overflow the kernel stack),
+.B illegal
+(an illegal instruction),
+.BR ebreak ,
+.BR panic ,
+or
+.B assert
+(a failed assertion).
+.SH SEE ALSO
+.BR dmesg (1),
+.BR strace (1),
+.BR dbg (1),
+.BR debug (2),
+.BR proc (5),
+.BR bootparam (7),
+.BR eunuchs (7)
+.SH NOTES
+Most commands have a file in
+.I /proc
+that shows the same thing without stopping the system
+.RB ( proc (5)).
+The same state can be read from GDB with the
+.B eu\-*
+commands
+.RB ( "make debug" ,
+.BR "make gdb" ).
+.SH BUGS
+The time spent in the monitor after
+.B Ctrl\-]
+is counted in the console's interrupt handler time in
+.IR /proc/interrupts .
+.PP
+.B Ctrl\-]
+can never be typed to a program.

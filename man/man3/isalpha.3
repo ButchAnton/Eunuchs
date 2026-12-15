@@ -1,0 +1,96 @@
+.TH ISALPHA 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+isalpha, isdigit, isalnum, isxdigit, islower, isupper, isspace, isblank, iscntrl, isprint, isgraph, ispunct, isascii \- classify characters
+.SH SYNOPSIS
+.nf
+.B #include <ctype.h>
+.PP
+.BI "int isalpha(int " c );
+.BI "int isdigit(int " c );
+.BI "int isalnum(int " c );
+.BI "int isxdigit(int " c );
+.BI "int islower(int " c );
+.BI "int isupper(int " c );
+.BI "int isspace(int " c );
+.BI "int isblank(int " c );
+.BI "int iscntrl(int " c );
+.BI "int isprint(int " c );
+.BI "int isgraph(int " c );
+.BI "int ispunct(int " c );
+.BI "int isascii(int " c );
+.fi
+.SH DESCRIPTION
+These functions test whether
+.I c
+belongs to a class of ASCII characters (see
+.BR ascii (7)):
+.TP
+.B isalpha
+a letter,
+.BR A\-Z " or " a\-z ;
+.TP
+.B isdigit
+a digit,
+.BR 0\-9 ;
+.TP
+.B isalnum
+a letter or a digit;
+.TP
+.B isxdigit
+a hexadecimal digit,
+.BR 0\-9 ,
+.B A\-F
+or
+.BR a\-f ;
+.TP
+.B islower
+a lower-case letter;
+.TP
+.B isupper
+an upper-case letter;
+.TP
+.B isspace
+space, tab, newline, vertical tab, form feed or carriage return;
+.TP
+.B isblank
+space or tab;
+.TP
+.B iscntrl
+a control character, 0 to 31 or 127;
+.TP
+.B isprint
+a printing character, 32 (space) to 126;
+.TP
+.B isgraph
+a printing character other than space, 33 to 126;
+.TP
+.B ispunct
+a printing character that is not a letter, a digit or a space;
+.TP
+.B isascii
+a value from 0 to 127.
+.PP
+There is no locale: every byte from 128 to 255, and
+.BR EOF ,
+is in no class.
+.SH RETURN VALUE
+Non-zero if
+.I c
+is in the class, otherwise 0.
+.SH NOTES
+These are
+.B static inline
+functions in
+.IR <ctype.h> ,
+not macros or library functions, so they cannot be undefined and have
+no address in the library.
+Any
+.I int
+may be passed: there is no table to index out of bounds.
+.I char
+is unsigned on RISC-V, so a
+.I char
+can be passed directly.
+.SH SEE ALSO
+.BR toupper (3),
+.BR ascii (7)

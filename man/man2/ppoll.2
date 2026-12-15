@@ -1,0 +1,152 @@
+.TH PPOLL 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+poll, ppoll \- wait for some of several file descriptors to be ready
+.SH SYNOPSIS
+.nf
+.B #include <poll.h>
+.PP
+.BI "int poll(struct pollfd *" fds ", nfds_t " nfds ", int " timeout_ms );
+.PP
+/* no libc wrapper: */
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_ppoll, struct pollfd *" fds ", nfds_t " nfds ,
+.BI "               const struct timespec *" timeout ", const sigset_t *" sigmask ,
+.BI "               0, 0);"
+.fi
+.SH DESCRIPTION
+.B ppoll
+waits until one of the
+.I nfds
+descriptors described by the array
+.I fds
+is ready, the timeout passes, or a signal arrives.
+Each element is
+.PP
+.EX
+struct pollfd {
+    int fd;         /* the descriptor; negative: skipped */
+    short events;   /* what to wait for */
+    short revents;  /* filled in: what happened */
+};
+.EE
+.PP
+.I events
+is any of
+.B POLLIN
+(there is data to read, or a read would not wait) and
+.B POLLOUT
+(a write would not wait).
+.I revents
+gets the bits of
+.I events
+that are true, plus, whether asked for or not,
+.B POLLERR
+(an error: a pipe with no readers left, a failed connection),
+.B POLLHUP
+(the other end is gone: a pipe with no writers left, a closed connection)
+and
+.B POLLNVAL
+.RI ( fd
+is not an open descriptor).
+An element with a negative
+.I fd
+gets
+.I revents
+0.
+.PP
+What is ready depends on the file:
+.TP
+pipes
+.B POLLIN
+when there is data,
+.B POLLOUT
+when there is room in the buffer.
+.TP
+the console
+.B POLLIN
+when a read would return (a whole line in canonical mode);
+.B POLLOUT
+always.
+.TP
+sockets
+.B POLLIN
+when there is data, a connection to
+.BR accept (2),
+or the end of the stream;
+.B POLLOUT
+when a send would not wait or a non-blocking
+.BR connect (2)
+is over.
+.TP
+other files
+Regular files, directories and other devices are always ready:
+.B POLLIN
+if open for reading,
+.B POLLOUT
+if open for writing.
+.PP
+.I timeout
+is how long to wait at most, in milliseconds' precision (the nanoseconds
+are cut to whole milliseconds); a zero time does not wait at all, and a
+null
+.I timeout
+waits for ever.
+.I sigmask
+is ignored.
+.PP
+.B poll
+is
+.B ppoll
+with a timeout in milliseconds: negative waits for ever.
+.SH RETURN VALUE
+The number of elements whose
+.I revents
+is not 0 (0 if the time ran out), or \-1 with
+.I errno
+set.
+.B __syscall
+returns the count, or the negated error number (it does not set
+.IR errno ).
+.SH ERRORS
+.TP
+.B EINVAL
+.I nfds
+is more than 64.
+.TP
+.B EFAULT
+.I fds
+or
+.I timeout
+is not accessible memory of the process.
+.TP
+.B EINTR
+A signal arrived before any descriptor was ready.
+The call is never restarted, even after an
+.B SA_RESTART
+handler.
+.TP
+.B ENOMEM
+The kernel is out of memory.
+.SH NOTES
+.B ppoll
+is system call 73, as on Linux for RISC-V; there is no separate
+.B poll
+system call, as on Linux for RISC-V.
+.PP
+.B POLLPRI
+is defined but never reported.
+.SH SEE ALSO
+.BR select (2),
+.BR read (2),
+.BR write (2),
+.BR pipe (2),
+.BR socket (2),
+.BR tty (4)
+.SH BUGS
+The signal mask argument of
+.B ppoll
+is ignored, so it cannot be used to wait for a signal without a race.
+.PP
+At most 64 descriptors can be watched at once.

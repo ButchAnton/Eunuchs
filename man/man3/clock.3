@@ -1,0 +1,39 @@
+.TH CLOCK 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+clock \- processor time used by the program
+.SH SYNOPSIS
+.nf
+.B #include <time.h>
+.PP
+.B clock_t clock(void);
+.fi
+.SH DESCRIPTION
+.B clock
+returns the processor time the calling process has used, user and
+system time together, in units of
+.B CLOCKS_PER_SEC
+(1000000) per second, that is, microseconds.
+The value comes from
+.BR getrusage (2)
+with
+.BR RUSAGE_SELF ;
+it does not include the time of children.
+.SH RETURN VALUE
+The time used, or
+.B (clock_t)\-1
+if it cannot be found.
+.SH EXAMPLES
+.EX
+clock_t start = clock();
+work();
+printf("%.3f s\en", (double)(clock() \- start) / CLOCKS_PER_SEC);
+.EE
+.SH NOTES
+The kernel measures processor time with the time counter whenever the
+process enters or leaves the kernel, not by sampling at clock ticks, so
+short intervals are measured well; while the process is running in user
+mode, that stretch counts as system time until its next trap.
+.SH SEE ALSO
+.BR getrusage (2),
+.BR times (2),
+.BR time (3)

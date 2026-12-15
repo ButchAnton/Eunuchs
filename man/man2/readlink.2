@@ -1,0 +1,102 @@
+.TH READLINK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+readlink, readlinkat \- read a symbolic link
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "long readlink(const char *" path ", char *" buf ", size_t " size );
+.PP
+/* no libc wrapper: */
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_readlinkat, int " dirfd ", const char *" path ", char *" buf ,
+.BI "               size_t " size ", 0, 0);"
+.fi
+.SH DESCRIPTION
+.B readlink
+stores the text of the symbolic link
+.I path
+in
+.IR buf .
+It does not add a NUL, and if the text is longer than
+.I size
+bytes it is cut to
+.I size
+without notice.
+Directories in
+.I path
+may be symbolic links (they are followed); the last component is the one
+read.
+.PP
+.B readlinkat
+is the system call under
+.BR readlink ;
+.I dirfd
+must be
+.B AT_FDCWD
+unless
+.I path
+is absolute.
+.SH RETURN VALUE
+The number of bytes stored, or \-1 with
+.I errno
+set.
+.B __syscall
+returns the count or the negated error number.
+.SH ERRORS
+.TP
+.B EINVAL
+.I path
+is not a symbolic link, or
+.I size
+is 0; or
+.I dirfd
+is not
+.B AT_FDCWD
+and
+.I path
+is relative.
+.TP
+.B EFAULT
+.I path
+or
+.I buf
+is not accessible memory of the process.
+.TP
+.B EACCES
+Search permission is denied on a directory of
+.IR path .
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving the directories of
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, a component is longer than 59 bytes, or the
+link's text is 256 bytes or longer.
+.TP
+.B ENOENT
+.I path
+does not exist.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.SH NOTES
+.B readlinkat
+is system call 78, as on Linux for RISC-V; there is no
+.B readlink
+system call.
+.PP
+To tell whether the text was cut, compare the result with
+.I st_size
+from
+.BR lstat (2),
+the length of the text.
+.SH SEE ALSO
+.BR symlink (2),
+.BR stat (2),
+.BR path_resolution (7)

@@ -1,0 +1,92 @@
+.TH SELECT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+select, FD_ZERO, FD_SET, FD_CLR, FD_ISSET \- wait for descriptors to be ready
+.SH SYNOPSIS
+.nf
+.B #include <sys/select.h>
+.PP
+.BI "int select(int " nfds ", fd_set *" readfds ", fd_set *" writefds ,
+.BI "           fd_set *" exceptfds ", struct timeval *" timeout );
+.PP
+.BI "void FD_ZERO(fd_set *" set );
+.BI "void FD_SET(int " fd ", fd_set *" set );
+.BI "void FD_CLR(int " fd ", fd_set *" set );
+.BI "int FD_ISSET(int " fd ", fd_set *" set );
+.fi
+.SH DESCRIPTION
+.B select
+waits until one of the descriptors below
+.I nfds
+in the three sets is ready, the timeout passes, or a signal arrives.
+On return each set holds only the descriptors that are ready:
+.TP
+.I readfds
+for reading: data, a connection to accept, the end of the stream
+.RB ( POLLHUP ),
+or an error;
+.TP
+.I writefds
+for writing: room to write, or an error;
+.TP
+.I exceptfds
+an error
+.RB ( POLLERR ).
+.PP
+Any of the sets may be null.
+.I timeout
+is the longest time to wait (to the millisecond); a zero time does not
+wait, and a null
+.I timeout
+waits for ever.
+It is not changed.
+.PP
+An
+.B fd_set
+holds descriptors 0 to
+.B FD_SETSIZE
+\- 1 (64; a process has only 32).
+.B FD_ZERO
+empties a set,
+.B FD_SET
+and
+.B FD_CLR
+add and remove
+.IR fd ,
+and
+.B FD_ISSET
+tests whether it is in the set.
+.PP
+.B select
+is not a system call on Eunuchs: libc builds an array of
+.B struct pollfd
+from the sets and calls
+.BR ppoll (2),
+so what counts as ready is described there.
+.SH RETURN VALUE
+The number of descriptors in the three returned sets, counting a descriptor
+once per set it is in (0 if the time ran out), or \-1 with
+.I errno
+set (the sets are then unchanged).
+.SH ERRORS
+.TP
+.B EINTR
+A signal arrived before any descriptor was ready.
+.SH NOTES
+Linux's
+.B select
+is system call 72
+.RB ( pselect6 );
+Eunuchs has no such call.
+.I nfds
+greater than 64 is taken as 64.
+.SH SEE ALSO
+.BR ppoll (2),
+.BR read (2),
+.BR write (2),
+.BR socket (2)
+.SH BUGS
+A descriptor that is not open is not reported as an error
+.RB ( EBADF ):
+it makes
+.B select
+return at once with nothing ready, so a loop around it spins.

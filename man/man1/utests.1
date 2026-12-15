@@ -1,0 +1,127 @@
+.TH UTESTS 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+utests \- the user-space test suite
+.SH SYNOPSIS
+.B utests
+.br
+.B utests
+.I mode
+.SH DESCRIPTION
+Without arguments,
+.B utests
+runs 49 tests of the system as a program sees it: processes, exec,
+copy-on-write, memory mapping, faults and signals, pipes, files,
+directories, links, the terminal, permissions, time, sockets,
+.BR poll ,
+.BR ptrace ,
+the C library (formatted I/O, regular expressions, floating point) and
+the checking of bad system call arguments.
+Each test is printed as
+.PP
+.EX
+[ RUN      ] fork_wait_status
+[       OK ] fork_wait_status
+.EE
+.PP
+(or
+.BR "[\ \ FAILED\ \ ]" ,
+after the checks that failed, with their file and line), and each
+test's start is marked in the kernel trace with
+.BR dbg_mark ()
+.RB ( dbg (3)).
+At the end it writes
+.IR /persist.txt ,
+for the next boot to check, and prints the totals and
+.PP
+.EX
+UTEST RESULT: PASS
+.EE
+.PP
+or
+.BR FAIL .
+The tests use
+.BR exitcode (1),
+.BR hello (1)
+and
+.BR segv (1),
+and files in
+.IR /tmp .
+.PP
+With a
+.IR mode ,
+it runs one scenario of the test suite instead, and prints its
+.B "UTEST RESULT"
+line:
+.TP
+.B persist\-check
+.I /persist.txt
+must hold what the previous run wrote (it is then removed).
+.TP
+.BR crash\-commit\-write ", " crash\-log\-write
+Write a file, arm a crash point
+.RB ( "dbg fscrash" ,
+see
+.BR dbg (1))
+just after the commit or just after the log write, and append to the
+file, which stops the machine in the middle of the commit.
+.TP
+.BR crash\-commit\-check ", " crash\-log\-check
+After the reboot: the appended data must be there (the committed
+transaction was replayed) or not (the uncommitted one was discarded).
+.TP
+.BR stress [ :\fIseconds\fP ]
+Run
+.B "stress \-j 8 \-t"
+.I seconds
+(default 8); see
+.BR stress (1).
+.SH FILES
+.TP
+.I /persist.txt
+Written at the end of a full run; read and removed by
+.BR persist\-check .
+.SH EXIT STATUS
+0 if everything passed, 1 otherwise.
+.SH NOTES
+The test suite
+.RB ( "make test" ,
+.IR tools/run_tests.py )
+boots the kernel with
+.B utest
+or
+.BI utest= mode
+on the command line
+.RB ( bootparam (7)),
+which makes the kernel run
+.B "init \-1 /bin/utests"
+.RI [ mode ]
+instead of a shell, and power off with the result.
+The first boot also runs the kernel's own tests
+.RB ( ktest ).
+Between boots, the filesystem is checked from the host.
+.PP
+Run by hand,
+.B utests
+must be run as root (the
+.B permissions
+test checks that it is, and others change ids), and it writes files in
+.I /
+and
+.IR /tmp .
+.SH SEE ALSO
+.BR stress (1),
+.BR exitcode (1),
+.BR hello (1),
+.BR segv (1),
+.BR dbg (1),
+.BR bootparam (7),
+.BR init (8)
+.SH BUGS
+A test that hangs (for example waiting on a socket) hangs the whole
+suite; the test suite's time limit then fails the boot without saying
+which test it was (the last
+.B "[\ RUN\ \ \ \ \ \ ]"
+line says).
+An unknown
+.I mode
+is reported and fails.

@@ -1,0 +1,186 @@
+.TH OD 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+od \- dump files in octal and other formats
+.SH SYNOPSIS
+.B od
+.RB [ \-A
+.IR radix ]
+.RB [ \-t
+.IR type ]...
+.RB [ \-bcdox ]
+.RB [ \-j
+.IR skip ]
+.RB [ \-N
+.IR count ]
+.RB [ \-v ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B od
+writes the bytes of the
+.IR file s,
+read one after the other as a single stream (standard input if there are
+none, or for
+.BR \- ),
+16 to a line, in the formats chosen with
+.B \-t
+or the shorthand options; the default is
+.BR "\-t o2" .
+Each line starts with the offset of its first byte; with several formats,
+each format gets a line of its own, the later ones indented to line up
+under the first, and the columns of all of them are aligned.
+After the last line, the offset of the end is written on a line by
+itself.
+.PP
+A line that is the same as the one before is written as a single
+.B *
+(for any number of repeats), unless
+.BR \-v .
+.PP
+Multi-byte values are read in the machine's byte order, which on RISC-V
+is little-endian.
+A short last line is padded with zero bytes to complete its last value.
+.SH OPTIONS
+.TP
+.BI \-A " radix"
+How to write offsets:
+.B o
+octal (7 digits, the default),
+.B d
+decimal (7 digits),
+.B x
+hexadecimal (6 digits), or
+.B n
+not at all.
+.TP
+.BI \-t " type"
+Add an output format.
+.I type
+is one or more of:
+.RS
+.TP
+.BR o ", " x ", " d ", " u
+Octal, hexadecimal, signed decimal or unsigned decimal integers, of the
+size given by a following
+.B C
+(1 byte),
+.B S
+(2),
+.B I
+(4),
+.B L
+(8) or a number of bytes, 1, 2, 4 or 8; the default size is 4.
+Octal and hexadecimal values are written with leading zeros, decimal
+ones padded with spaces.
+.TP
+.B c
+Characters: printable ones as themselves,
+.BR \e0 ,
+.BR \ea ,
+.BR \eb ,
+.BR \ef ,
+.BR \en ,
+.BR \er ,
+.B \et
+and
+.B \ev
+for those, and any other byte as 3 octal digits.
+.TP
+.B a
+Named characters: the low 7 bits of each byte, with the control
+characters as their ASCII names
+.RB ( nul ,
+.BR soh ,
+\&...,
+.BR us ),
+.B sp
+for space and
+.B del
+for 127 (see
+.BR ascii (7)).
+.RE
+.IP
+Several formats can be given in one
+.B \-t
+(as
+.BR "\-t x1c" )
+or with several
+.BR \-t ;
+up to 8 in all.
+.TP
+.B \-b
+.BR "\-t o1" :
+octal bytes.
+.TP
+.B \-c
+.BR "\-t c" :
+characters.
+.TP
+.B \-d
+.BR "\-t u2" :
+unsigned decimal 2-byte values.
+.TP
+.B \-o
+.BR "\-t o2" :
+octal 2-byte values.
+.TP
+.B \-x
+.BR "\-t x2" :
+hexadecimal 2-byte values.
+.TP
+.BI \-j " skip"
+Skip the first
+.I skip
+bytes of the input; offsets still count from the start.
+.TP
+.BI \-N " count"
+Dump at most
+.I count
+bytes.
+.TP
+.B \-v
+Write repeated lines instead of
+.BR * .
+.PP
+.I skip
+and
+.I count
+may be written in decimal, in octal with a leading 0, or in hexadecimal
+with
+.BR 0x .
+.SH EXIT STATUS
+0, or 1 if a file could not be opened, 2 for a bad option or type.
+.SH EXAMPLES
+.EX
+od \-c file
+od \-A x \-t x1 \-N 64 /bin/ls
+od \-A d \-t u4 \-j 1024 \-N 16 disk.img
+.EE
+.SH SEE ALSO
+.BR xxd (1),
+.BR strings (1),
+.BR ascii (7)
+.SH BUGS
+There are no floating-point formats
+.RB ( \-t
+.BR f ),
+no
+.B z
+suffix (the text column of GNU
+.BR od ),
+no
+.BR \-w ,
+no
+.B b
+or
+.B k
+suffixes on
+.I skip
+and
+.IR count ,
+and no
+.BI + offset
+operand.
+.PP
+If a file cannot be opened,
+.B od
+stops there.

@@ -1,0 +1,41 @@
+.TH UMASK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+umask \- set the file creation mask
+.SH SYNOPSIS
+.nf
+.B #include <sys/stat.h>
+.PP
+.BI "int umask(int " mask );
+.fi
+.SH DESCRIPTION
+.B umask
+sets the process's file creation mask to
+.I mask
+and 0777.
+The permission bits in the mask are taken away from the
+.I mode
+given to
+.BR open (2)
+with
+.BR O_CREAT ,
+and to
+.BR mkdir (2):
+with a mask of 022, a file created with mode 0666 gets 0644.
+.PP
+The mask is inherited by
+.BR fork (2)
+and kept across
+.BR execve (2).
+The first process (init) starts with mask 022.
+.SH RETURN VALUE
+The previous mask.
+The call cannot fail.
+.SH NOTES
+This is system call 166, as on Linux for RISC-V.
+.PP
+Symbolic links are always made with mode 0777, whatever the mask.
+.SH SEE ALSO
+.BR open (2),
+.BR mkdir (2),
+.BR chmod (2),
+.BR sh (1)

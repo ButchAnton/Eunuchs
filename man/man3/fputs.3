@@ -1,0 +1,77 @@
+.TH FPUTS 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fputs, puts, fputc, putc, putchar \- write characters and strings to a stream
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int fputs(const char *" s ", FILE *" f );
+.BI "int puts(const char *" s );
+.BI "int fputc(int " c ", FILE *" f );
+.BI "int putc(int " c ", FILE *" f );
+.BI "int putchar(int " c );
+.fi
+.SH DESCRIPTION
+.B fputs
+writes the string
+.I s
+(without its NUL) to the stream
+.IR f .
+.B puts
+writes
+.I s
+and a newline to
+.IR stdout .
+.PP
+.B fputc
+writes the byte
+.I c
+(converted to
+.IR "unsigned char" )
+to
+.IR f .
+.B putc
+is the same function (not a macro), and
+.B putchar
+is
+.BR "putc(c, stdout)" .
+.PP
+The bytes go into the stream's buffer, which is written when it is full,
+for a line-buffered stream (such as
+.IR stdout )
+when it holds a newline, and at
+.BR fflush (3),
+.BR fclose (3)
+or
+.BR exit (3).
+A write that fails sets the stream's error indicator and drops what was
+in the buffer.
+.SH RETURN VALUE
+.B fputs
+and
+.B puts
+return 0;
+.BR fputc ,
+.B putc
+and
+.B putchar
+return the byte written.
+All return
+.B EOF
+on an error, with
+.I errno
+set.
+.SH ERRORS
+The errors of
+.BR write (2);
+.B EBADF
+for a stream not opened for writing.
+An interrupted write
+.RB ( EINTR )
+is retried.
+.SH SEE ALSO
+.BR printf (3),
+.BR fwrite (3),
+.BR fgets (3),
+.BR setvbuf (3),
+.BR stdio (3)

@@ -1,0 +1,105 @@
+.TH DUP 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+dup, dup2, dup3 \- duplicate a file descriptor
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int dup(int " oldfd );
+.BI "int dup2(int " oldfd ", int " newfd );
+.PP
+/* no libc wrapper: */
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_dup3, int " oldfd ", int " newfd ", int " flags ", 0, 0, 0);"
+.fi
+.SH DESCRIPTION
+.B dup
+makes a new descriptor, the lowest one free, that refers to the same open
+file as
+.IR oldfd .
+The two share the file offset and the file status flags
+.RB ( O_APPEND ,
+.BR O_NONBLOCK );
+the new descriptor's close-on-exec flag is clear.
+.PP
+.B dup2
+makes
+.I newfd
+refer to the open file of
+.IR oldfd ,
+closing what
+.I newfd
+referred to first.
+If the two are equal it does nothing and returns
+.I newfd
+(without checking that it is open).
+.PP
+.B dup3
+is
+.B dup2
+that fails with
+.B EINVAL
+if the two are equal, and sets close-on-exec on
+.I newfd
+if
+.I flags
+has
+.BR O_CLOEXEC .
+.PP
+A shell redirects a command's input or output by opening a file and
+moving it onto descriptor 0 or 1 with
+.BR dup2 .
+.BR fcntl (2)
+with
+.B F_DUPFD
+gives the lowest free descriptor from a given number up.
+.SH RETURN VALUE
+The new descriptor, or \-1 with
+.I errno
+set.
+.B __syscall
+returns the descriptor, or the negated error number.
+.SH ERRORS
+.TP
+.B EBADF
+.I oldfd
+is not an open descriptor, or
+.I newfd
+is not between 0 and 31.
+.TP
+.B EINVAL
+.RB ( dup3 )
+.I oldfd
+and
+.I newfd
+are equal.
+.TP
+.B EMFILE
+.RB ( dup )
+The process has 32 descriptors open already.
+.SH NOTES
+.B dup
+is system call 23 and
+.B dup3
+system call 24, as on Linux for RISC-V; there is no
+.B dup2
+system call, and libc's
+.B dup2
+calls
+.B dup3
+with
+.I flags
+0.
+.SH SEE ALSO
+.BR open (2),
+.BR close (2),
+.BR fcntl (2),
+.BR pipe (2),
+.BR sh (1)
+.SH BUGS
+.B dup3
+ignores flags other than
+.B O_CLOEXEC
+instead of failing with
+.BR EINVAL .

@@ -1,0 +1,403 @@
+.TH INTRO 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+intro \- introduction to the commands
+.SH DESCRIPTION
+Section 1 of the manual describes the commands any user can run; the
+commands for the administrator, and the daemons, are in section 8
+.RB ( intro (8)).
+Most are in
+.IR /bin ;
+several names may be one program (the
+.B eutils
+family, for instance, is a single binary that looks at the name it was
+run as).
+.PP
+Options follow the GNU and BSD versions of each command where they agree,
+and each page says where Eunuchs differs. Type
+.B man
+.I name
+for the page of any command below, or
+.B apropos
+.I word
+to search for one.
+.SS Getting help
+.TP
+.B man
+The on-line manual.
+.TP
+.B apropos
+See \fBman\fR(1).
+.TP
+.B whatis
+See \fBman\fR(1).
+.SS Files and directories
+.TP
+.B ls
+List directory contents.
+.TP
+.B cp
+Copy files and directories.
+.TP
+.B mv
+Rename a file.
+.TP
+.B rm
+Remove files and directories.
+.TP
+.B ln
+Make hard or symbolic links.
+.TP
+.B mkdir
+Make directories.
+.TP
+.B rmdir
+Remove empty directories.
+.TP
+.B touch
+Set a file's modification time to now, or create it.
+.TP
+.B stat
+Show a file's inode.
+.TP
+.B chmod
+Change the permission bits of files.
+.TP
+.B chown
+Change the owner of files.
+.TP
+.B chgrp
+Change the group of files.
+.TP
+.B find
+Search for files in a directory tree.
+.TP
+.B xargs
+Build and run command lines from standard input.
+.TP
+.B du
+Estimate the disk space used by files.
+.TP
+.B df
+Report free space on mounted file systems.
+.TP
+.B file
+Determine the type of files.
+.TP
+.B truncate
+Shrink or extend files to a given size.
+.TP
+.B sync
+Write cached data to the disk.
+.TP
+.B basename
+Strip the directory and suffix from file names.
+.TP
+.B dirname
+Strip the last component from file names.
+.TP
+.B realpath
+Print the canonical absolute name of a file.
+.TP
+.B readlink
+Print the target of a symbolic link, or a canonical file name.
+.TP
+.B mktemp
+Create a temporary file or directory with a unique name.
+.TP
+.B dd
+Copy and convert a file in blocks.
+.SS Looking at and changing text
+.TP
+.B cat
+Concatenate files to standard output.
+.TP
+.B more
+Page through text.
+.TP
+.B less
+See \fBmore\fR(1).
+.TP
+.B head
+The first lines of a file.
+.TP
+.B tail
+The last lines of a file.
+.TP
+.B tee
+Copy standard input to standard output and a file.
+.TP
+.B wc
+Count lines, words and bytes.
+.TP
+.B grep
+Print lines that match a pattern.
+.TP
+.B sed
+Stream editor.
+.TP
+.B awk
+Pattern scanning and processing language.
+.TP
+.B sort
+Sort lines of text.
+.TP
+.B uniq
+Report or drop repeated lines.
+.TP
+.B cut
+Select parts of each line.
+.TP
+.B tr
+Translate, squeeze or delete characters.
+.TP
+.B nl
+Number lines.
+.TP
+.B tac
+Write lines in reverse order.
+.TP
+.B rev
+Reverse the characters of each line.
+.TP
+.B paste
+Join lines of files side by side.
+.TP
+.B comm
+Compare two sorted files line by line.
+.TP
+.B cmp
+Compare two files byte by byte.
+.TP
+.B diff
+Compare files line by line.
+.TP
+.B fold
+Wrap long lines.
+.TP
+.B expand
+Convert tabs to spaces.
+.TP
+.B od
+Dump files in octal and other formats.
+.TP
+.B xxd
+Make a hex dump, or turn one back into bytes.
+.TP
+.B strings
+Find printable text in a file.
+.TP
+.B echo
+Write the arguments to standard output.
+.TP
+.B printf
+Format and print data.
+.TP
+.B seq
+Print a sequence of numbers.
+.TP
+.B yes
+Print a line over and over.
+.SS Archives and checksums
+.TP
+.B tar
+Create, list and extract tape archives.
+.TP
+.B gzip
+Compress or expand files.
+.TP
+.B gunzip
+See \fBgzip\fR(1).
+.TP
+.B zcat
+See \fBgzip\fR(1).
+.TP
+.B cksum
+Write a CRC checksum and byte count.
+.TP
+.B md5sum
+Compute and check MD5 or SHA-256 digests.
+.TP
+.B sha256sum
+See \fBmd5sum\fR(1).
+.TP
+.B crc32
+Print the CRC-32 and length of files.
+.SS Processes and jobs
+.TP
+.B ps
+Report the processes.
+.TP
+.B top
+Watch processes, CPUs, memory and paging.
+.TP
+.B pgrep
+Find or signal processes by name.
+.TP
+.B pkill
+See \fBpgrep\fR(1).
+.TP
+.B pidof
+Find the process IDs of running programs.
+.TP
+.B kill
+Send a signal to processes.
+.TP
+.B killall
+Signal processes by name.
+.TP
+.B nohup
+Run a command immune to hangups.
+.TP
+.B timeout
+Run a command with a time limit.
+.TP
+.B time
+Run a command and report the time it took.
+.TP
+.B watch
+Run a command repeatedly, showing its output full-screen.
+.TP
+.B sleep
+Wait for a while.
+.TP
+.B strace
+Trace the system calls of a command.
+.SS Users and the system
+.TP
+.B id
+Print the user and group ids of this process.
+.TP
+.B whoami
+Print the effective user name.
+.TP
+.B groups
+Print the groups a user is in.
+.TP
+.B su
+Run a shell as another user.
+.TP
+.B env
+Show the environment, or run a command in a changed one.
+.TP
+.B printenv
+Print the environment.
+.TP
+.B hostname
+Show or set the system's name.
+.TP
+.B uname
+Print the system's name.
+.TP
+.B uptime
+Tell how long the system has been running.
+.TP
+.B date
+Print the date and time.
+.TP
+.B cal
+Display a calendar.
+.TP
+.B tty
+Print the name of the terminal on standard input.
+.TP
+.B clear
+Clear the terminal screen.
+.TP
+.B dmesg
+Print the kernel's log.
+.TP
+.B free
+Show how memory and swap are used.
+.TP
+.B pmap
+Show a process's memory, mapping by mapping.
+.TP
+.B fincore
+How much of each file is in the page cache.
+.SS The shell and scripting
+.TP
+.B esh
+The Eunuchs shell, a zsh-like command interpreter.
+.TP
+.B sh
+See \fBesh\fR(1).
+.TP
+.B test
+Evaluate a condition.
+.TP
+.B expr
+Evaluate an expression.
+.TP
+.B true
+Do nothing, successfully or not.
+.TP
+.B false
+See \fBtrue\fR(1).
+.SS Editing and programming
+.TP
+.B edit
+Text editor with a vi and an emacs personality.
+.TP
+.B vi
+See \fBedit\fR(1).
+.TP
+.B view
+See \fBedit\fR(1).
+.TP
+.B emacs
+See \fBedit\fR(1).
+.TP
+.B em
+See \fBedit\fR(1).
+.TP
+.B tcc
+The Tiny C Compiler: compile, assemble and link C programs.
+.TP
+.B make
+Maintain programs by running commands for out-of-date files.
+.TP
+.B db
+Source-level debugger in the style of gdb.
+.TP
+.B bc
+Arbitrary-precision calculator language.
+.SS Networking
+.TP
+.B nc
+Read and write data across the network.
+.SS Kernel debugging and testing
+.TP
+.B dbg
+Kernel debugging hooks from the shell.
+.TP
+.B profile
+Control the kernel's sampling profiler.
+.TP
+.B utests
+The user-space test suite.
+.TP
+.B stress
+A parallel load that checks its own results.
+.TP
+.B spin
+Use the CPU for a while.
+.TP
+.B memhog
+Use a lot of memory and check every word of it.
+.TP
+.B segv
+Crash on purpose.
+.TP
+.B exitcode
+Exit with a given status (a test helper).
+.TP
+.B hello
+Print this process's id, its parent's and its arguments.
+.SH SEE ALSO
+.BR intro (8),
+.BR intro (2),
+.BR intro (3),
+.BR intro (7),
+.BR eunuchs (7),
+.BR hier (7),
+.BR man (1)

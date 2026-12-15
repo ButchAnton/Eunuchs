@@ -1,0 +1,35 @@
+.TH GETPID 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getpid, getppid \- get the process ID or the parent's
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.B pid_t getpid(void);
+.B pid_t getppid(void);
+.fi
+.SH DESCRIPTION
+.B getpid
+returns the caller's process ID.
+.B getppid
+returns its parent's: that of the process that created it with
+.BR fork (2),
+or 1
+.RB ( init (8))
+once that parent has exited.
+For init itself it returns 0.
+.SH RETURN VALUE
+The process ID.
+These calls cannot fail.
+.SH ERRORS
+None.
+.SH NOTES
+These are system calls 172 and 173, as on Linux for RISC-V.
+.PP
+Process IDs count up from 1 and are not reused.
+.SH SEE ALSO
+.BR fork (2),
+.BR kill (2),
+.BR setpgid (2),
+.BR setsid (2),
+.BR ps (1)

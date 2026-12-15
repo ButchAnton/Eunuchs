@@ -1,0 +1,33 @@
+.TH TTY 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+tty \- print the name of the terminal on standard input
+.SH SYNOPSIS
+.B tty
+.RB [ \-s ]
+.SH DESCRIPTION
+.B tty
+prints the name of the terminal its standard input is connected to, or
+.B not a tty
+if standard input is not a terminal.
+.SH OPTIONS
+.TP
+.B \-s
+Print nothing; only set the exit status.
+.SH EXIT STATUS
+0 if standard input is a terminal, 1 if it is not.
+.SH EXAMPLES
+.EX
+if tty \-s; then echo interactive; fi
+.EE
+.SH SEE ALSO
+.BR test (1),
+.BR isatty (3),
+.BR tty (4),
+.BR console (4)
+.SH BUGS
+The name always comes out as
+.IR /dev/console ,
+whatever terminal it is, because the C library's
+.B ttyname
+knows no other.
+Other arguments are ignored.

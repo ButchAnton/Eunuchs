@@ -1,0 +1,92 @@
+.TH UMOUNT2 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+umount2, umount \- unmount a filesystem
+.SH SYNOPSIS
+.nf
+.B #include <sys/mount.h>
+.PP
+.BI "int umount(const char *" target );
+.BI "int umount2(const char *" target ", int " flags );
+.fi
+.SH DESCRIPTION
+.B umount2
+detaches the filesystem mounted at the directory
+.IR target ,
+so that the directory's own contents show again.
+Only a process with effective user ID 0 may unmount.
+.PP
+First the filesystem's pages written through shared
+.BR mmap (2)
+mappings are written back and its log is committed, so everything written
+to it is on the disk.
+Then, if anything still uses the filesystem \(em an open file, a working
+directory, a mapping, or another filesystem mounted inside it \(em the call
+fails with
+.B EBUSY
+and the filesystem stays mounted.
+.PP
+.I flags
+is ignored:
+.B MNT_FORCE
+and
+.B MNT_DETACH
+are defined but have no effect.
+.B umount
+is
+.B umount2
+with
+.I flags
+0.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+The caller's effective user ID is not 0.
+.TP
+.B EINVAL
+.I target
+is not the root of a mounted filesystem.
+.TP
+.B EBUSY
+The filesystem is in use, or
+.I target
+is the root filesystem
+.RI ( / ).
+.TP
+.B ENOENT
+.I target
+does not exist.
+.TP
+.B EACCES
+Search permission is denied on a directory of
+.IR target .
+.TP
+.B ENOTDIR
+A component of
+.I target
+used as a directory is not one.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR target .
+.TP
+.B ENAMETOOLONG
+.I target
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B EFAULT
+.I target
+is not readable memory of the process.
+.SH NOTES
+.B umount2
+is system call 39, as on Linux for RISC-V; there is no
+.B umount
+system call.
+.SH SEE ALSO
+.BR mount (2),
+.BR sync (2),
+.BR umount (8),
+.BR mount (8)

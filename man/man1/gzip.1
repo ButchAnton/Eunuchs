@@ -1,0 +1,148 @@
+.TH GZIP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+gzip, gunzip, zcat \- compress or expand files
+.SH SYNOPSIS
+.B gzip
+.RB [ \-cdfklnNqtv19 ]
+.RI [ file ...]
+.br
+.B gunzip
+.RB [ \-cfklqtv ]
+.RI [ file ...]
+.br
+.B zcat
+.RI [ file ...]
+.SH DESCRIPTION
+.B gzip
+compresses each
+.I file
+with the deflate method (RFC 1951) in the gzip format (RFC 1952), the
+same format as GNU
+.BR gzip ,
+and replaces it with
+.IB file .gz\fR,
+which keeps the original's mode, modification time and (when the
+superuser runs it) owner.
+The name of the original is stored in the compressed file.
+.PP
+.B gunzip
+(or
+.BR "gzip \-d" )
+does the reverse: it expands
+.IB name .gz
+to
+.IR name ,
+and also accepts the suffixes
+.BR \-gz ,
+.B .z
+and
+.B .tgz
+(which becomes
+.BR .tar ).
+A file made of several gzip members one after another expands to all
+of them, joined; anything after the last member is ignored with a
+warning.
+.PP
+.B zcat
+(or
+.BR "gzip \-dc" )
+expands each
+.I file
+to standard output, whatever its name, and leaves the files alone.
+.PP
+Without a
+.IR file ,
+or for a
+.I file
+named
+.BR \- ,
+standard input is compressed or expanded to standard output.
+.B gzip
+will not write compressed data to a terminal unless
+.B \-f
+is given.
+.SH OPTIONS
+Options may be combined, as in
+.BR \-dc .
+.TP
+.BR \-c ", " \-\-stdout
+Write to standard output and keep the input files.
+.TP
+.BR \-d ", " \-\-decompress
+Expand instead of compressing.
+.TP
+.BR \-k ", " \-\-keep
+Keep the input files.
+.TP
+.BR \-f ", " \-\-force
+Overwrite an output file that exists, and write compressed data to a
+terminal.
+.TP
+.B \-l
+List each compressed file: its compressed and uncompressed sizes, the
+compression ratio and the name it would expand to.
+.TP
+.B \-t
+Test each compressed file: expand it, checking its CRC and length, and
+throw the result away.
+.TP
+.B \-v
+Report each file's compression ratio on standard error (with
+.BR \-t ,
+.B OK
+for each good file).
+.TP
+.B \-q
+Do not warn about trailing garbage.
+.TP
+.B \-n
+Do not store the original name and time when compressing.
+.TP
+.B \-N
+Store them (the default).
+.TP
+.BR \-1 " ... " \-9
+How hard to look for repeated strings: from
+.B \-1
+(fastest) to
+.B \-9
+(smallest output); the default is
+.BR \-6 .
+.SH EXIT STATUS
+0 on success; 1 if any file could not be read, written or expanded,
+was not in gzip format, had an unknown suffix, or would have
+overwritten a file; 1 also for a bad option.
+.SH EXAMPLES
+.EX
+gzip notes.txt                  # notes.txt.gz
+gzip \-9k big.log
+gunzip notes.txt.gz
+zcat log.gz | grep error
+tar \-cf \- src | gzip > src.tar.gz
+gzip \-l src.tar.gz
+.EE
+.SH SEE ALSO
+.BR tar (1),
+.BR cksum (1),
+.BR crc32 (1)
+.SH BUGS
+The original name and time stored in a compressed file are not used
+when expanding: the output is named from the input file's name and gets
+its mode and time.
+.PP
+There are no
+.BR \-r ,
+.BR \-S ,
+.BR \-\-best ,
+.B \-\-fast
+or
+.B \-h
+options, and
+.B "gunzip \-f"
+does not pass through data that is not compressed.
+A symbolic link is compressed as the file it points to (and the link
+removed), and files with several hard links are compressed like any
+other; GNU refuses both without
+.BR \-f .
+Errors give exit status 1, where GNU gives 1 for errors and 2 for
+warnings.

@@ -1,0 +1,72 @@
+.TH LSEEK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+lseek \- move a file descriptor's offset
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "long lseek(int " fd ", long " offset ", int " whence );
+.fi
+.SH DESCRIPTION
+.B lseek
+sets the offset of the open file
+.I fd
+(where the next
+.BR read (2)
+or
+.BR write (2)
+starts) to
+.I offset
+bytes from a point chosen by
+.IR whence :
+.TP
+.B SEEK_SET
+the start of the file;
+.TP
+.B SEEK_CUR
+the current offset;
+.TP
+.B SEEK_END
+the end of the file.
+.PP
+The offset may go past the end of the file: a write there leaves a hole
+that reads as zeros.
+For a directory the offset is a position in its entries, for
+.BR getdents64 (2).
+A file in
+.I /proc
+.RB ( proc (5))
+or
+.I /dev/kmsg
+.RB ( kmsg (4))
+is a snapshot made at open, and seeks within that snapshot, so seeking to
+0 reads the same text again.
+.SH RETURN VALUE
+The new offset, from the start of the file, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B EINVAL
+.I whence
+is not one of the three values, or the new offset would be negative.
+.TP
+.B ESPIPE
+.I fd
+is a pipe, a socket or a device other than a snapshot.
+.SH NOTES
+This is system call 62, as on Linux for RISC-V.
+.PP
+.B SEEK_DATA
+and
+.B SEEK_HOLE
+are not supported.
+.SH SEE ALSO
+.BR read (2),
+.BR write (2),
+.BR open (2),
+.BR dup (2)

@@ -1,0 +1,47 @@
+.TH TIME 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+time, uptime_ms \- the current time; the time since boot
+.SH SYNOPSIS
+.nf
+.B #include <time.h>
+.PP
+.BI "time_t time(time_t *" t );
+.PP
+.B #include <unistd.h>
+.PP
+.B unsigned long uptime_ms(void);
+.fi
+.SH DESCRIPTION
+.B time
+returns the current time as the number of seconds since 1970-01-01
+00:00:00 UTC, from
+.BR clock_gettime (2)
+with
+.BR CLOCK_REALTIME .
+If
+.I t
+is not NULL, the time is also stored in
+.IR *t .
+.PP
+.B uptime_ms
+is a Eunuchs addition: the number of milliseconds since the machine
+started, from the processor's time counter.
+It is a system call of its own, and cannot fail.
+.SH RETURN VALUE
+The time.
+.SH NOTES
+For finer resolution use
+.BR clock_gettime (2)
+or
+.BR gettimeofday (2);
+for measuring intervals,
+.B CLOCK_MONOTONIC
+or
+.BR uptime_ms .
+.SH SEE ALSO
+.BR clock_gettime (2),
+.BR gettimeofday (2),
+.BR ctime (3),
+.BR strftime (3),
+.BR clock (3),
+.BR date (1)

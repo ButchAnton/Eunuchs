@@ -1,0 +1,66 @@
+.TH SLEEP 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sleep, sleep_ms \- wait for a number of seconds or milliseconds
+.SH SYNOPSIS
+.nf
+.B #include <time.h>
+.PP
+.BI "unsigned sleep(unsigned " seconds );
+.PP
+.B #include <unistd.h>
+.PP
+.BI "unsigned sleep_ms(unsigned long " ms );
+.fi
+.SH DESCRIPTION
+.B sleep
+suspends the process for
+.I seconds
+seconds, or until a signal that is caught (or that ends the process)
+arrives.
+It is
+.BR nanosleep (2).
+.PP
+.B sleep_ms
+is a Eunuchs addition, a system call of its own: it suspends the process
+for
+.I ms
+milliseconds.
+.SH RETURN VALUE
+.B sleep
+returns 0, or, if a signal interrupted it, the number of whole seconds
+that were left.
+.PP
+.B sleep_ms
+returns 0, or
+.B (unsigned)\-1
+with
+.I errno
+set to
+.B EINTR
+if a signal is pending when it ends.
+.SH NOTES
+.B sleep
+is declared in
+.I <unistd.h>
+on other systems; on Eunuchs it is declared in
+.IR <time.h> ,
+which
+.I <unistd.h>
+does not include, so include
+.I <time.h>
+to use it.
+There is no
+.B alarm
+or interval timer, and
+.B sleep
+does not use
+.BR SIGALRM .
+.SH SEE ALSO
+.BR nanosleep (2),
+.BR usleep (3),
+.BR clock_gettime (2)
+.SH BUGS
+Because the number of seconds left is rounded down, a
+.B sleep
+interrupted with less than a second to go returns 0, as if it had
+finished.

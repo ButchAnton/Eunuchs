@@ -1,0 +1,37 @@
+.TH DATE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+date \- print the date and time
+.SH SYNOPSIS
+.B date
+.SH DESCRIPTION
+.B date
+prints the current date and time, in UTC, in the traditional form:
+.PP
+.EX
+Mon Dec 14 09:41:07 UTC 2026
+.EE
+.PP
+The time is the system's real-time clock
+.RB ( clock_gettime (2)
+.BR CLOCK_REALTIME ,
+read with
+.BR time ).
+Arguments are ignored.
+.SH EXIT STATUS
+Always 0.
+.SH SEE ALSO
+.BR cal (1),
+.BR uptime (1),
+.BR time (1),
+.BR clock_gettime (2),
+.BR ctime (3),
+.BR strftime (3)
+.SH BUGS
+There are no time zones: the time is always UTC.
+There is no
+.BI + format
+argument and no
+.B \-u
+or
+.B \-d
+option, and the date cannot be set.

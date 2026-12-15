@@ -1,0 +1,308 @@
+.TH REGEX 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+regex \- regular expressions
+.SH DESCRIPTION
+A regular expression is a pattern that matches strings.
+The C library's
+.BR regcomp
+and
+.B regexec
+.RB ( regex (3))
+understand the two POSIX kinds:
+.I basic
+regular expressions (BREs), the default, and
+.I extended
+ones (EREs), with
+.BR REG_EXTENDED ,
+plus some GNU additions.
+They differ mainly in which characters need a backslash to be special.
+Matching is by bytes; there are no locales and no multibyte characters.
+.SS What both have
+.TP
+.I c
+An ordinary character matches itself.
+A backslash before a special character makes it ordinary:
+.B \e.
+matches a dot,
+.B \e\e
+a backslash.
+.TP
+.B .
+Any character (except a newline, with
+.BR REG_NEWLINE ).
+.TP
+.BI [ list ]
+Any one character in
+.IR list ,
+which is made of characters, ranges such as
+.B a\-z
+(by byte value), and classes:
+.BR [:alpha:] ,
+.BR [:digit:] ,
+.BR [:alnum:] ,
+.BR [:upper:] ,
+.BR [:lower:] ,
+.BR [:space:] ,
+.BR [:blank:] ,
+.BR [:punct:] ,
+.BR [:print:] ,
+.BR [:graph:] ,
+.BR [:cntrl:] ,
+.BR [:xdigit:] .
+A
+.B ]
+first in the list is an ordinary character, as is a
+.B \-
+first or last.
+A backslash is an ordinary character inside brackets.
+.TP
+.BI [^ list ]
+Any one character not in
+.I list
+(nor a newline, with
+.BR REG_NEWLINE ).
+.TP
+.B ^
+The start of the string (or of a line, with
+.BR REG_NEWLINE ).
+.TP
+.B $
+The end of the string (or of a line, with
+.BR REG_NEWLINE ).
+.TP
+.IB r *
+Zero or more of
+.IR r ,
+as many as possible.
+.TP
+.BI \e n
+For
+.I n
+from 1 to 9: the same text that the
+.IR n th
+group matched (a back-reference).
+.SS Extended (ERE)
+.TP
+.IB r +
+One or more.
+.TP
+.IB r ?
+Zero or one.
+.TP
+\fIr\fB{\fIm\fB}\fR, \fIr\fB{\fIm\fB,}\fR, \fIr\fB{\fIm\fB,\fIn\fB}\fR
+Exactly
+.IR m ,
+at least
+.IR m ,
+or
+.I m
+to
+.I n
+of
+.IR r .
+A
+.B {
+not followed by a digit is an ordinary character.
+.TP
+.BI ( r )
+A group: one unit for repetition, and remembered for
+.BI \e n
+and for
+.BR regexec 's
+.IR pmatch .
+.TP
+.IB r1 | r2
+Either.
+.PP
+.BR ^
+and
+.B $
+are anchors anywhere.
+.BR * ,
+.BR + ,
+.B ?
+or
+.B {
+at the start of the expression is an error.
+.SS Basic (BRE)
+.TP
+.BI \e( r \e)
+A group.
+.TP
+.IB r \e{ m , n \e}
+Repetition, with the same forms as in an ERE.
+.TP
+.IB r \e+ ", " r \e? ", " r1 \e| r2
+One or more, zero or one, and either (GNU additions).
+.PP
+.BR + ,
+.BR ? ,
+.BR | ,
+.BR { ,
+.B (
+and
+.B )
+are ordinary characters.
+.B *
+at the start of the expression (or of a group or alternative) is an
+ordinary character;
+.B ^
+is an anchor only there, and
+.B $
+only at the end (or before
+.B \e)
+or
+.BR \e| ).
+.SS GNU additions, in both
+.TP
+.BR \e< ", " \e>
+The start and the end of a word (letters, digits and underscores).
+.TP
+.BR \eb ", " \eB
+A word boundary; not a word boundary.
+.TP
+.BR \ew ", " \eW
+A word character; any other.
+.TP
+.BR \es ", " \eS
+A space character; any other.
+.TP
+.BR \ed ", " \eD
+A digit; any other.
+.TP
+.BR \en ", " \et
+A newline; a tab.
+.PP
+A backslash before any other character makes it ordinary.
+.SS Which match is found
+The pattern is tried at each position of the string in turn, and the
+first match found there wins: the leftmost match, but not necessarily the
+longest one there, as POSIX asks.
+Repetitions take as much as they can and give back only as needed;
+alternatives are tried left to right.
+So
+.B a|ab
+matches only the
+.B a
+of
+.BR ab ,
+where POSIX's leftmost-longest rule would match
+.BR ab .
+.SS Flags
+.TP
+.B REG_ICASE
+Ignore case (for ASCII letters).
+.TP
+.B REG_NEWLINE
+The string is lines:
+.B .
+and
+.BI [^ list ]
+do not match a newline, and
+.B ^
+and
+.B $
+also match after and before one.
+.TP
+.B REG_NOSUB
+Report only whether it matched.
+.TP
+.BR REG_NOTBOL ", " REG_NOTEOL
+(to
+.BR regexec )
+The start (end) of the string is not the start (end) of a line, so
+.B ^
+.RB ( $ )
+does not match there.
+.TP
+.B REG_STARTEND
+(to
+.BR regexec )
+Match only within
+.IR pmatch [0],
+which gives the start and end offsets.
+.SS Which programs use which
+.TP
+.BR sed (1)
+BREs;
+.B \-E
+or
+.B \-r
+for EREs.
+.TP
+.BR awk (1)
+EREs.
+.TP
+.BR vi "(1), " emacs
+Searches and substitutions use BREs; with
+.BR ignorecase ,
+case is ignored unless the pattern has a capital
+.RB ( smartcase ).
+.TP
+.B expr
+.IB string " : " regex
+is a BRE anchored at the start of the string.
+.TP
+.BR pgrep ", " pkill
+EREs, ignoring case with
+.BR \-i ,
+and the whole name with
+.BR \-x .
+.TP
+.BR man " \-k, " apropos
+EREs, ignoring case.
+.PP
+Others have their own, smaller syntax.
+.BR grep (1)
+and the searches of
+.BR more (1)
+and
+.B less
+know only ordinary characters,
+.BR . ,
+.BR * ,
+.B ^
+and
+.BR $ .
+.BR find (1),
+.BR tar (1)
+and the shell match file names with wildcards, which are not regular
+expressions
+.RB ( glob (7)).
+.SH EXAMPLES
+.EX
+sed \-n '/^root:/p' /etc/passwd             # BRE
+sed 's/\e([a\-z]*\e):.*/\e1/' /etc/passwd      # BRE group
+sed \-E 's/([a\-z]+):.*/\e1/' /etc/passwd     # the same as an ERE
+awk '/^[a\-z]+:x:[0\-9]{4}:/' /etc/passwd    # interval
+expr hello.c : '\e(.*\e)\e.c'                 # prints hello
+man \-k '^(cat|tac)'
+.EE
+.SH SEE ALSO
+.BR regex (3),
+.BR glob (7),
+.BR fnmatch (3),
+.BR sed (1),
+.BR awk (1),
+.BR grep (1),
+.BR vi (1)
+.SH BUGS
+Matching is not leftmost-longest, and it backtracks: a pattern such as
+.B (a*)*b
+against a long string of
+.BR a s
+can take long.
+After 2,000,000 steps at one starting position the attempt is given up
+and counts as no match, without an error.
+.PP
+Only the first nine groups are reported in
+.IR pmatch .
+Collating elements
+.RB ( [.x.] )
+and equivalence classes
+.RB ( [=x=] )
+are not supported.
+.PP
+.BR grep (1)
+does not use these regular expressions (yet), and has no
+.BR \-E .

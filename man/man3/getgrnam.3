@@ -1,0 +1,72 @@
+.TH GETGRNAM 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getgrnam, getgrgid, getgrent, setgrent, endgrent \- look up groups in the group file
+.SH SYNOPSIS
+.nf
+.B #include <grp.h>
+.PP
+.BI "struct group *getgrnam(const char *" name );
+.BI "struct group *getgrgid(gid_t " gid );
+.B struct group *getgrent(void);
+.B void setgrent(void);
+.B void endgrent(void);
+.fi
+.SH DESCRIPTION
+These functions read
+.I /etc/group
+.RB ( group (5)),
+whose lines are
+.IP
+.IB name : password : gid : member , member ,...
+.PP
+and return a line split into a
+.IR "struct group" :
+.PP
+.EX
+struct group {
+    char *gr_name;      /* group name */
+    char *gr_passwd;    /* password field */
+    gid_t gr_gid;       /* group id */
+    char **gr_mem;      /* member names, NULL-terminated */
+};
+.EE
+.PP
+.B getgrnam
+returns the first entry whose name is
+.IR name ,
+and
+.B getgrgid
+the first whose group id is
+.IR gid ;
+each reads the file from the start and closes it.
+.PP
+.B getgrent
+returns the next entry of the file, opening it on the first call;
+.B setgrent
+goes back to the first entry, and
+.B endgrent
+closes the file.
+Lines with fewer than three fields are skipped; the member list may be
+missing or empty.
+.SH RETURN VALUE
+A pointer to the entry, or NULL if there is no such entry, the end of
+the file was reached, or the file cannot be opened.
+.PP
+The structure, its strings and the member array are static, and
+overwritten by the next call to any of these functions.
+.SH FILES
+.TP
+.I /etc/group
+the group database.
+.SH SEE ALSO
+.BR getpwnam (3),
+.BR group (5),
+.BR getuid (2)
+.SH BUGS
+At most 64 members are returned, and lines are read into a 1024-byte
+buffer.
+There is no
+.B getgrouplist
+or
+.BR initgroups :
+a process has a single group id.

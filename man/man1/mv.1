@@ -1,0 +1,57 @@
+.TH MV 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mv \- rename a file
+.SH SYNOPSIS
+.B mv
+.I old
+.I new
+.SH DESCRIPTION
+.B mv
+renames
+.I old
+to
+.I new
+with
+.BR rename (2).
+If
+.I new
+exists, it is replaced in one step, as
+.BR rename (2)
+describes (a directory can replace only an empty directory).
+Both names must be on the same filesystem.
+.PP
+.B mv
+takes exactly two arguments and no options.
+.SH EXIT STATUS
+0 on success, 1 if the rename failed, 2 for the wrong number of
+arguments.
+.SH SEE ALSO
+.BR cp (1),
+.BR ln (1),
+.BR rm (1),
+.BR rename (2)
+.SH BUGS
+A directory as
+.I new
+is not treated as the place to move
+.I old
+into:
+.B "mv file dir"
+tries to replace
+.I dir
+itself and fails.
+Several sources cannot be moved at once.
+.PP
+Across filesystems the rename fails with
+.B EXDEV
+(\(lqInvalid cross-device link\(rq); there is no fallback to copying and
+removing.
+.PP
+With the wrong number of arguments,
+.B mv
+prints
+.B "eutils: unknown tool 'mv'"
+instead of a usage message.
+An argument that looks like an option (such as
+.BR \-f )
+is taken as a file name.

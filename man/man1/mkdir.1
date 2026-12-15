@@ -1,0 +1,47 @@
+.TH MKDIR 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mkdir \- make directories
+.SH SYNOPSIS
+.B mkdir
+.RB [ \-p ]
+.IR dir ...
+.SH DESCRIPTION
+.B mkdir
+creates each
+.I dir
+with mode 0755, less the bits set in the process's
+.BR umask (2).
+An error for one directory is reported and the others are still made.
+.SH OPTIONS
+.TP
+.B \-p
+Create every missing directory on the way to each
+.IR dir ,
+and do not complain about a
+.I dir
+that already exists as a directory.
+.B \-p
+is recognized only as the first argument.
+.SH EXIT STATUS
+0 if every directory was made (or, with
+.BR \-p ,
+already existed), 1 otherwise.
+.SH EXAMPLES
+.EX
+mkdir /tmp/work
+mkdir \-p /tmp/a/b/c
+.EE
+.SH SEE ALSO
+.BR rmdir (1),
+.BR mkdir (2),
+.BR umask (2)
+.SH BUGS
+There is no
+.B \-m
+(mode) or
+.B \-v
+option, and no
+.B \-\-
+to end the options; an argument after the first that starts with
+.B \-
+is taken as a directory name.

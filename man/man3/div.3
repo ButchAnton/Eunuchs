@@ -1,0 +1,36 @@
+.TH DIV 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+div, ldiv, lldiv \- integer quotient and remainder
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "div_t div(int " a ", int " b );
+.BI "ldiv_t ldiv(long " a ", long " b );
+.BI "lldiv_t lldiv(long long " a ", long long " b );
+.fi
+.SH DESCRIPTION
+These functions divide
+.I a
+by
+.I b
+and return both the quotient and the remainder, in a structure with the
+members
+.I quot
+and
+.IR rem .
+The quotient is rounded toward zero, and the remainder has the sign of
+.IR a ,
+so
+.IR quot " * " b " + " rem
+is
+.IR a .
+.SH RETURN VALUE
+The structure.
+.SH NOTES
+On RISC-V, dividing by 0 does not trap: the quotient is all ones (\-1)
+and the remainder is
+.IR a .
+.SH SEE ALSO
+.BR abs (3),
+.BR math (3)

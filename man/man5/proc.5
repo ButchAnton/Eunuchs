@@ -1,0 +1,389 @@
+.TH PROC 5 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+proc \- the process and kernel information filesystem
+.SH SYNOPSIS
+.B /proc
+.SH DESCRIPTION
+.I /proc
+is a filesystem of text files that show the kernel's state.
+The kernel mounts it at boot; its files are not on any disk.
+Most of them are made by the same functions as the kernel debug monitor's
+commands
+.RB ( monitor (7)),
+so a file and the command of the same name show the same thing.
+.PP
+A file's text is made when the file is
+.BR open (2)ed:
+reads, and seeks, then work on that snapshot, so a reader sees one
+consistent picture however slowly it reads; open the file again for a new
+one.
+A snapshot is at most 64 KiB; anything beyond is cut off.
+.PP
+Files are mode 0444 and directories 0555, owned by root;
+.I drop_caches
+is 0644.
+Writing any other file fails with
+.BR EACCES .
+.SS Processes
+There is a directory
+.IR /proc/ pid
+for each process, listed in increasing order, and
+.I /proc/self
+is the directory of the process that looks it up (it is not a symbolic
+link, and it is not listed).
+A process's directory disappears when it has been reaped.
+Each holds:
+.TP
+.I status
+One field per line, name then value:
+.BR pid ,
+.BR ppid ,
+.BR name ,
+.B state
+(the thread state, or
+.BR zombie ),
+.BR tid ,
+.B waiting
+(what it is sleeping on, or
+.BR \- ),
+.B switches
+(context switches),
+.BR syscalls ,
+.BR rss_kib ,
+.B strace
+(0, 1, or 2 for follow), then
+.BR swap_kib ,
+.B min_flt
+and
+.B maj_flt
+(page faults without and with I/O) and
+.B cow
+(pages copied on write); a line
+.BI uid " u " euid " u " gid " g " egid " g " umask " m" ;
+then
+.BR pgid ,
+.BR sid ,
+.BR stopped ,
+.B sig_pending
+and
+.B sig_blocked
+(masks in hex, bit
+.I n
+for signal
+.IR n ),
+.B utime_ms
+and
+.B stime_ms
+(user and system CPU time),
+.B ustate
+(the state as one letter:
+.B R
+running or runnable,
+.B S
+sleeping,
+.B D
+in an uninterruptible sleep,
+.B T
+stopped,
+.B t
+stopped by a debugger,
+.B Z
+zombie),
+.B start_ms
+(start time, ms after boot),
+.B cpu_ms
+(CPU time),
+.B vsz_kib
+(virtual size),
+.B tty
+.RB ( console
+or
+.BR \- ),
+.B tpgid
+(the terminal's foreground group),
+.B psr
+(the CPU it last ran on), and
+.B sig_caught
+and
+.B sig_ignored
+(signal names).
+This is what
+.BR ps (1)
+and
+.BR top (1)
+read.
+.TP
+.I cmdline
+The arguments of its last
+.BR execve ,
+each followed by a NUL byte, as on Linux; at most 256 bytes.
+.TP
+.I maps
+Its memory map: each region (program segments, heap,
+.B mmap
+areas, stack) with its addresses, protection, kind, resident and swapped
+pages, pages shared copy-on-write and dirty pages, and for a file mapping
+whether it is shared or private, the offset and the file's path; then the
+totals: resident set, swapped pages, faults, copy-on-write copies and the
+program break.
+.TP
+.I fds
+A line
+.BI "cwd " path
+with its working directory, then a line per open descriptor: its number,
+.B r
+and
+.B w
+for the access,
+.B e
+if it is closed on
+.BR exec ,
+the kind
+.RB ( dir ,
+.BR file ,
+.B chr
+or
+.BR pipe ),
+the offset, the number of references, the inode number and the path.
+.TP
+.I stack
+The kernel backtrace of its thread, symbolized.
+.TP
+.I ustack
+Its user-space backtrace, from where it last entered the kernel,
+symbolized from the program's symbol table.
+.SS Memory
+.TP
+.I meminfo
+Physical memory: total, reserved, used and free pages, free blocks of each
+size, allocation counts and failures, kernel stacks, and the page cache,
+swap cache and swap.
+.B free
+shows the same.
+.TP
+.I vmstat
+Paging counters since boot:
+.BR faults ,
+.BR major_faults ,
+.BR cache_hits ,
+.BR cache_misses ,
+.BR swap_outs ,
+.BR swap_ins ,
+.BR swap_out_skipped ,
+.BR writebacks ,
+.BR scanned ,
+.BR unmapped ,
+.BR freed ,
+.BR kswapd_runs ,
+.BR direct_reclaims ,
+.BR alloc_stalls ,
+.BR oom ,
+and the free-memory marks;
+.BR vmstat (8)
+reads it
+.RB ( "vmstat \-s"
+explains each).
+.TP
+.I swaps
+The swap partition, its size, and the slots used now and at most.
+.TP
+.I pagecache
+The cached pages of each file (and the swap cache), dirty and mapped.
+.TP
+.I drop_caches
+Reading says how many pages are cached, dirty and in use.
+Writing anything (root only) writes dirty file pages back and drops every
+cached page that nobody maps, for timing with a cold cache.
+.B dropcache
+does it.
+.TP
+.I slabinfo
+The kernel's allocator caches: object size, objects per slab, objects in
+use and in all, slabs, allocations, frees and peak; and large allocations.
+.TP
+.I asids
+Per CPU, the address-space switches made with and without a TLB flush.
+.SS CPUs, threads and time
+.TP
+.I stat
+Lines of a name and a value, for
+.BR top (1)
+and
+.BR vmstat (8):
+.B uptime_ms
+and
+.BR cpus ,
+then for each CPU
+.BI cpu N " idle_ms " ms " switches " n ,
+then
+.BR procs ,
+.B procs_running
+(runnable or running) and
+.B procs_blocked
+(in an uninterruptible sleep).
+.TP
+.I uptime
+Seconds since boot, with two decimals.
+.TP
+.I loadavg
+The load averages over 1, 5 and 15 minutes, running and total threads,
+and the last process id, as on Linux:
+.PP
+.RS
+.EX
+0.12 0.05 0.01 1/23 42
+.EE
+.RE
+.IP
+The load counts threads running, runnable, or waiting uninterruptibly,
+kernel threads included, sampled every 5 seconds.
+.BR uptime ,
+.BR top (1)
+and
+.B getloadavg
+read it.
+.TP
+.I threads
+Every thread, kernel threads included: id, name, state, CPU, CPU time,
+stack use and what it waits for.
+.TP
+.I procs
+Every process: pid, parent, process group, session, name, state, thread,
+system calls, resident size, strace, pending and blocked signals, age.
+.TP
+.I sched
+The run queue, the sleep queue and per-CPU scheduling counts.
+.TP
+.I cpus
+Each CPU: online or stopped, the thread on it, and IPI counts.
+.TP
+.I interrupts
+Per CPU, timer, IPI and external interrupt counts; per device interrupt,
+the count, time spent in the handler and the handler's name; spurious
+claims.
+.TP
+.I lockdep
+The lock classes and the lock-order dependencies seen so far.
+.TP
+.I profile
+The sampling profiler's report, when it has run: idle, user and kernel
+time, time per process and the busiest kernel functions.
+.TP
+.I trace
+The last 200 events of the kernel's event trace, from every CPU, in time
+order.
+.SS Files and devices
+.TP
+.I mounts
+One line per mounted filesystem, as on Linux:
+.PP
+.RS
+.EX
+disk0p3 / efs rw 0 0
+devfs /dev devfs rw 0 0
+proc /proc proc rw 0 0
+.EE
+.RE
+.IP
+.BR mount (8)
+and
+.BR df (1)
+read it.
+.TP
+.I fsinfo
+Each mounted filesystem with its error count and, for efs, free blocks and
+inodes and log statistics (commits, blocks logged and absorbed,
+recoveries).
+.TP
+.I bcache
+The buffer cache: buffers valid, referenced and pinned, the hit rate, and
+every buffer in use with the place it was read from.
+.TP
+.I icache
+Every inode in memory: filesystem, number, references, type, links, size and
+who holds its lock.
+.TP
+.I pipes
+Every pipe: bytes buffered, readers, writers, bytes passed in all.
+.TP
+.I blk
+Every disk with its volumes
+.RB ( disk (4)):
+capacity, queue, interrupt, reads and writes, errors, average and longest
+latency, requests in flight.
+.TP
+.I virtio
+Every virtio device slot: address, interrupt, device type, version and
+status.
+.TP
+.I 9p
+Each shared host directory: its tag, requests, and bytes out and in.
+.TP
+.I tty
+The terminal
+.RB ( tty (4)):
+session, foreground process group, window size, the termios flags, the line
+being edited, queued input, and characters in, out and dropped and signals
+sent.
+.SS Network
+.TP
+.I net/dev
+Each interface: address, netmask, gateway, MAC address, packets, bytes and
+drops in each direction.
+.TP
+.I net/arp
+The ARP cache: address, MAC, interface, state, age, packets waiting.
+.TP
+.I net/tcp
+Every TCP connection: local and remote address, state, queued bytes, send
+window, congestion window, retransmission timeout, smoothed round trip,
+retransmissions, and whether a socket still owns it.
+.TP
+.I net/udp
+Datagram and raw sockets: addresses, queued packets, bytes received and
+sent, owner.
+.TP
+.I net/stats
+IP, ICMP, UDP, TCP and ARP counters, network buffers in use and injected
+drops.
+.BR netstat (8)
+shows these files.
+.SH FILES
+.TP
+.I /proc
+.SH EXAMPLES
+.EX
+cat /proc/meminfo
+cat /proc/self/status
+xxd /proc/1/cmdline
+grep ustate /proc/[0\-9]*/status
+.EE
+.SH SEE ALSO
+.BR ps (1),
+.BR top (1),
+.BR vmstat (8),
+.BR netstat (8),
+.BR mount (8),
+.BR dropcache (8),
+.BR monitor (7),
+.BR tty (4),
+.BR disk (4)
+.SH BUGS
+Output beyond 64 KiB is cut off without a sign, and all files are made one
+at a time under one lock.
+.PP
+A listing of
+.I /proc
+can skip or repeat processes that come and go while it is read.
+.PP
+Unlike Linux,
+.I /proc/self
+is not a symbolic link, there are no
+.I cwd
+or
+.I exe
+links in a process's directory, and the layouts of
+.I status
+and
+.I stat
+are Eunuchs' own.

@@ -1,0 +1,58 @@
+.TH UPTIME 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+uptime \- tell how long the system has been running
+.SH SYNOPSIS
+.B uptime
+.RB [ \-p " | " \-s ]
+.SH DESCRIPTION
+.B uptime
+prints one line: the time of day, how long the system has been up, the
+number of users and the load averages over the last 1, 5 and 15
+minutes:
+.PP
+.EX
+ 14:02:51 up 2 days,  3:07,  1 user,  load average: 0.08, 0.03, 0.01
+.EE
+.PP
+The time up is given as hours and minutes, or as
+.BI "" N " min"
+when it is less than an hour, after the number of days if there are any.
+.PP
+There is no record of logins, so the users counted are the sessions that
+have a terminal: processes that lead a session
+.RB ( sh (1)
+started by
+.BR init (8)
+or
+.BR rshd (8))
+and have a controlling terminal.
+The load averages come from
+.BR getloadavg (3):
+the number of threads running, ready to run or waiting uninterruptibly,
+sampled every five seconds and averaged as on Linux.
+.SH OPTIONS
+.TP
+.B \-p
+Print only the time up, in words:
+.BR "up 2 days, 3 hours, 7 minutes" .
+.TP
+.B \-s
+Print the time the system started, as
+.IR "YYYY-MM-DD HH:MM:SS" .
+.SH FILES
+.TP
+.IR /proc/ pid /status
+Read to count the users
+.RB ( proc (5)).
+.SH EXIT STATUS
+0 on success; 2 for a bad argument.
+.SH SEE ALSO
+.BR top (1),
+.BR ps (1),
+.BR date (1),
+.BR vmstat (8),
+.BR getloadavg (3),
+.BR proc (5)
+.SH BUGS
+The "users" are sessions, not people: two shells on the console count
+as two, and a session whose leader has gone counts as none.

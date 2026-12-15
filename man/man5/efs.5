@@ -1,0 +1,396 @@
+.TH EFS 5 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+efs \- the Eunuchs filesystem and disk layout
+.SH SYNOPSIS
+.nf
+.B #include <efs_format.h>
+.B #include <gpt_format.h>
+.B #include <swap_format.h>
+.fi
+.SH DESCRIPTION
+.B efs
+is the filesystem Eunuchs keeps its files in.
+It has 4 KiB blocks, inodes with a block map of twelve direct, one
+single-indirect and one double-indirect block, directories of fixed-size
+entries, symbolic links, and a write-ahead log that makes every change
+atomic: after a power failure at any moment, the filesystem is as it was
+before or after each change, never in between.
+.PP
+The structures are defined in
+.IR kernel/include/efs_format.h ,
+.I gpt_format.h
+and
+.IR swap_format.h ,
+shared by the kernel
+.RI ( kernel/fs/efs.c ,
+.IR log.c ),
+the boot loader
+.RI ( boot/eboot.c ),
+and the tools on the Mac
+.RB ( mkfs ,
+.BR fsck ,
+.BR eudisk ).
+Every number is little-endian.
+.SS The disk
+A disk image is one GUID partition table (GPT) disk, in 512-byte sectors:
+.TP
+.B sector 0
+A protective MBR.
+.TP
+.B sector 1
+The GPT header: the signature
+.BR "EFI PART" ,
+revision 1.0, the header's own CRC32, the usable range, and where the
+entries are.
+.TP
+.B sectors 2\(en33
+128 partition entries of 128 bytes: a type GUID (all zeros for an unused
+entry), a unique GUID, the first and last sector (inclusive), attributes,
+and a name of up to 36 UTF-16 characters.
+The entries carry a CRC32 in the header.
+.TP
+.B partitions
+Each starts on a 1 MiB boundary (sector 2048, 34816, ...).
+.TP
+.B the end
+A copy of the entries, then, in the last sector, the backup header.
+.PP
+An efs partition has the type GUID 53465545\-0000\-4e55\-8000\-45554e554348
+and swap space 57535545\-5041\-4e55\-8000\-45554e554348.
+The kernel reads the table at boot (the backup when the primary is damaged)
+and never writes it; macOS's
+.B diskutil
+and
+.B hdiutil
+read it too.
+A disk without a valid table can hold a single efs filesystem with no
+partitions (a bare image).
+.PP
+The Makefile's image has, in this order (sizes from
+.BR BOOT_MB ,
+.BR FS_MB ,
+.B HOME_MB
+and
+.BR SWAP_MB ):
+.TP
+.B boot
+16 MiB, efs labelled
+.BR boot :
+.I /kernel.elf
+is the kernel the boot loader starts.
+Mounted on
+.IR /boot .
+.TP
+.B boot.old
+16 MiB: the previous kernel, started if the first is missing or bad.
+Mounted on
+.IR /boot.old .
+.TP
+.B root
+64 MiB: the root filesystem.
+.TP
+.B home
+64 MiB: mounted on
+.IR /home ;
+.I /guest
+in it is
+.IR /home/guest .
+.TP
+.B swap
+128 MiB of swap space (below), not a filesystem.
+.PP
+The kernel mounts as
+.I /
+the volume whose partition name is
+.BR root ,
+else whose efs label is
+.BR root ,
+else the first efs volume that is not a boot slot; then the volumes named
+.BR home ,
+.B boot
+and
+.B boot.old
+on their directories.
+The boot loader picks the same root.
+.SS Blocks
+A filesystem is a sequence of 4096-byte blocks (8 sectors), numbered from 0
+from the start of its partition.
+Block numbers are 32 bits; block 0 never appears in a pointer, so 0 means
+"no block".
+.TP
+.B 0
+Unused (boot block).
+.TP
+.B 1
+The superblock.
+.TP
+.IB logstart " (2)"
+The log header, followed by its 64 data blocks.
+.TP
+.I inodestart
+The inode table, 32 inodes per block.
+.TP
+.I bmapstart
+The free-block bitmap: one bit per block of the whole filesystem, 1 for
+used, 32768 blocks per bitmap block; the blocks before
+.I datastart
+are marked used.
+.TP
+.I datastart
+Data blocks to the end: file contents, directories, indirect blocks.
+.PP
+In the default 64 MiB root filesystem (16384 blocks) the log is blocks
+2\(en66, the inode table (2048 inodes) 67\(en130, the bitmap 131, and the
+data 132\(en16383.
+mkfs gives one inode per 32 KiB of disk, at least 1024.
+.SS The superblock
+Block 1 starts with
+.PP
+.EX
+struct efs_super {
+    uint32_t magic;       /* 0x53465545, "EUFS" */
+    uint32_t version;     /* 1 */
+    uint32_t bsize;       /* 4096 */
+    uint32_t size;        /* blocks in the filesystem */
+    uint32_t ninodes;
+    uint32_t nlog;        /* log blocks, header included: 65 */
+    uint32_t logstart;
+    uint32_t inodestart;
+    uint32_t bmapstart;
+    uint32_t datastart;
+    uint64_t mkfs_time;   /* ns since the epoch */
+    char     label[16];   /* "root", "home"...; NUL-padded */
+};
+.EE
+.PP
+The kernel refuses to mount a filesystem whose magic, block size or version
+is wrong
+.RB ( EINVAL ).
+.SS Inodes
+Inode
+.I i
+is entry
+.I i
+mod 32 of block
+.I inodestart
++
+.IR i /32.
+Inode 0 is never used; the root directory is inode 1.
+Each is 128 bytes:
+.PP
+.EX
+struct efs_dinode {
+    uint16_t type;        /* 0 free, 1 directory, 2 file, 3 symlink */
+    uint16_t nlink;       /* directory entries naming it */
+    uint16_t mode;        /* permission bits, 07777 */
+    uint16_t uid;
+    uint16_t gid;
+    uint16_t reserved0;
+    uint32_t flags;       /* unused */
+    uint64_t size;        /* bytes */
+    uint64_t mtime;       /* ns since the epoch */
+    uint64_t ctime;
+    uint32_t addrs[14];   /* 12 direct, single-, double-indirect */
+    uint8_t  reserved[32];
+};
+.EE
+.PP
+The type of a file comes from
+.IR type ;
+.I mode
+holds only the permission bits, set-user-id and set-group-id included.
+A directory's
+.I nlink
+counts its entry in its parent, its own
+.BR . ,
+and the
+.B ..
+of each subdirectory.
+There is no access time.
+.PP
+File block
+.I n
+is found in
+.IR addrs [ n ]
+for
+.I n
+< 12; in the single-indirect block
+.IR addrs [12],
+a block of 1024 block numbers, for the next 1024 blocks (4 MiB); and through
+the double-indirect block
+.IR addrs [13]
+for the next 1024 \(mu 1024 (4 GiB).
+The largest file is (12 + 1024 + 1048576) \(mu 4096 bytes, about 4 GiB.
+A 0 in the map is a hole, which reads as zeros.
+.SS Directories
+A directory is a file of 64-byte entries, 64 to a block:
+.PP
+.EX
+struct efs_dirent {
+    uint32_t ino;         /* 0: a free slot */
+    char     name[60];    /* up to 59 bytes, NUL-terminated */
+};
+.EE
+.PP
+Every directory has
+.B .
+and
+.BR .. ;
+the root's
+.B ..
+is itself.
+A name is 1 to 59 bytes, any byte but
+.B /
+and NUL.
+New entries take the first free slot or go at the end; a directory never
+shrinks, and lookups read it from the start.
+.SS Symbolic links
+A symbolic link is an inode of type 3 whose data is the target path, without
+a terminating NUL, at most 255 bytes.
+Its mode is always 0777.
+How the kernel follows links is in
+.BR path_resolution (7).
+.SS The log
+Every change to a filesystem is made inside a transaction, and every block a
+transaction changes \(em file data as well as metadata \(em is written to
+the log before it is written in place.
+The log header (block
+.IR logstart )
+is
+.PP
+.EX
+struct efs_logheader {
+    uint32_t magic;       /* 0x474f4c45, "ELOG" */
+    uint32_t n;           /* committed blocks; 0: empty */
+    uint64_t seq;         /* transaction number */
+    uint32_t blocks[64];  /* where each log block belongs */
+};
+.EE
+.PP
+and log block
+.I i
+is block
+.I logstart
++ 1 +
+.IR i .
+A commit:
+.IP 1. 4
+writes the new contents of each changed block to the log blocks;
+.IP 2. 4
+writes the header with
+.I n
+and the home block numbers: this single-block write is the commit point;
+.IP 3. 4
+copies each log block to its home block;
+.IP 4. 4
+writes the header with
+.I n
+= 0.
+.PP
+When a filesystem is mounted, a header with
+.I n
+> 0 means a transaction committed but perhaps not installed: the kernel
+copies the log blocks home again (replaying is harmless if it was) and
+empties the log.
+A transaction that had not reached its commit point is simply not there.
+.PP
+A transaction holds at most 64 blocks.
+Each system call that changes the filesystem reserves 16, so up to four run
+at once and commit together when the last one ends; a
+.BR write (2)
+is split into transactions of 16 KiB, so a larger write is not atomic as a
+whole.
+.BR sync (1)
+and
+.B fsync
+wait for the commit.
+The boot option
+.B fs.crash=
+.RB ( bootparam (7))
+stops the machine at a chosen point of the next commit, to test recovery.
+.SS Allocation
+A new block is the first clear bit of the bitmap after the last block
+allocated, wrapping around; it is zeroed (through the log) before use, so
+old contents never show.
+A new inode is the first free one from inode 1.
+.SS Swap space
+The
+.B swap
+partition is not efs.
+Its first 4096-byte page is a header:
+.PP
+.EX
+struct swap_header {
+    char     magic[8];    /* "EUSWAP01", no NUL */
+    uint32_t version;     /* 1 */
+    uint32_t npages;      /* pages in the partition, header included */
+    char     label[16];
+};
+.EE
+.PP
+and the other pages are slots for one page of memory each.
+Nothing else is kept on disk: swap starts empty at every boot
+.RB ( swapon (8)).
+.SH FILES
+.TP
+.IR /dev/disk0 ", " /dev/disk0p1 " ..."
+The disks and partitions, readable by root
+.RB ( disk (4)).
+.TP
+.I /proc/fsinfo
+Each mounted filesystem with its error count, free blocks and inodes and log
+statistics
+.RB ( proc (5)).
+.TP
+.I /proc/mounts
+What is mounted where.
+.SH NOTES
+On the Mac,
+.B build/tools/eudisk
+makes the partitioned images, installs files and kernels into them, lists,
+reads and writes their files
+.RB ( "eudisk ls \-l disk.img:/etc" ),
+and checks them;
+.B make fsck
+checks every partition of the images, and
+.B make gui
+opens one in a window.
+.B build/tools/mkfs
+makes bare efs images.
+.PP
+.BR df (1)
+shows the space used and free, and
+.BR mount (8)
+mounts another efs volume.
+.SH SEE ALSO
+.BR disk (4),
+.BR mount (8),
+.BR swapon (8),
+.BR kinstall (8),
+.BR statfs (2),
+.BR symlink (2),
+.BR path_resolution (7),
+.BR hier (7),
+.BR bootparam (7)
+.SH BUGS
+Every changed block, data included, is written twice.
+There are no disk cache flushes: crash safety relies on each write being on
+the disk when the device says it is done, which holds for QEMU.
+.PP
+The inode count is fixed when the filesystem is made, ids are 16 bits,
+there are no access times, and
+.I ctime
+changes only when the inode is made (and by
+.BR utimensat ),
+not on
+.BR chmod ,
+.B chown
+or
+.BR link .
+.PP
+Mounting checks only the magic, block size and version; a damaged
+superblock is trusted.
+I/O errors are not passed back to the program that caused them.
+.PP
+Freeing a very large file (hundreds of MiB, on images much bigger than the
+default) in one transaction can exceed the 64-block log and panic.

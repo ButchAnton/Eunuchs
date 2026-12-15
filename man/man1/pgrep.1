@@ -1,0 +1,188 @@
+.TH PGREP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+pgrep, pkill \- find or signal processes by name
+.SH SYNOPSIS
+.B pgrep
+.RB [ \-flaxinovc ]
+.RB [ \-d
+.IR delim ]
+.RB [ \-u
+.IR user ]
+.RB [ \-P
+.IR ppid ]
+.I pattern
+.br
+.B pkill
+.RI [ \-signal ]
+.RB [ \-s
+.IR signal ]
+.RB [ \-fxinove ]
+.RB [ \-u
+.IR user ]
+.RB [ \-P
+.IR ppid ]
+.I pattern
+.SH DESCRIPTION
+.B pgrep
+prints the process IDs of the processes whose name matches
+.IR pattern ,
+an extended regular expression
+.RB ( regex (7))
+that may match any part of the name, one per line.
+The name of a process is the last component of the program file it is
+running, at most 15 characters, as in
+.IR /proc/ pid /status ;
+with
+.B \-f
+the pattern is matched against the whole command line instead.
+.PP
+.B pkill
+sends a signal,
+.B SIGTERM
+by default, to each process that matches, and prints nothing.
+.PP
+Neither matches itself, and
+.B pkill
+does not signal its parent (the shell that ran it).
+Zombies are never matched.
+The
+.I pattern
+may be left out if
+.B \-u
+or
+.B \-P
+is given; then those select the processes.
+.SH OPTIONS
+Options without a value may be combined, as in
+.BR \-lf .
+.TP
+.B \-f
+Match the full command line (the arguments joined with spaces, up to
+511 bytes) rather than the name.
+.TP
+.B \-x
+The pattern must match the whole name (or command line).
+.TP
+.B \-i
+Ignore case.
+.TP
+.B \-v
+Select the processes that do
+.I not
+match.
+.TP
+.B \-n
+Select only the newest matching process: the one with the highest
+process ID.
+.TP
+.B \-o
+Select only the oldest: the one with the lowest process ID.
+.TP
+.BI \-u " user"
+Only processes whose effective user is
+.IR user ,
+a name or a number.
+.TP
+.BI \-P " ppid"
+Only processes whose parent is
+.IR ppid .
+.TP
+.B \-l
+.RB ( pgrep )
+Print the name after each process ID.
+.TP
+.B \-a
+.RB ( pgrep )
+Print the whole command line after each process ID.
+.TP
+.B \-c
+.RB ( pgrep )
+Print only the number of matching processes.
+.TP
+.BI \-d " delim"
+.RB ( pgrep )
+Separate the process IDs with
+.I delim
+instead of a newline.
+.TP
+.BI \- signal "\fR, " "\fB\-s " signal
+.RB ( pkill )
+The signal to send: a number
+.RB ( \-9 )
+or a name in capitals, with or without
+.B SIG
+.RB ( \-HUP ,
+.BR \-SIGKILL );
+after
+.BR \-s ,
+a name in either case.
+.TP
+.B \-e
+.RB ( pkill )
+Print
+.IB name " killed (pid " pid )
+for each process signalled.
+.SH EXIT STATUS
+.TP
+.B 0
+At least one process matched.
+.TP
+.B 1
+None did.
+.TP
+.B 2
+Wrong arguments, a bad pattern or an unknown signal.
+.TP
+.B 3
+.I /proc
+could not be read.
+.SH EXAMPLES
+.EX
+pgrep sh
+pgrep \-l \-u guest .
+pgrep \-af httpd
+pgrep \-c \-x spin
+pkill \-HUP httpd
+pkill \-9 \-f "stress \-c"
+kill $(pgrep \-n esh)
+.EE
+.SH FILES
+.TP
+.IR /proc/ pid /status ", " /proc/ pid /cmdline
+Each process's name, parent, user and command line
+.RB ( proc (5)).
+.SH SEE ALSO
+.BR ps (1),
+.BR pidof (1),
+.BR killall (1),
+.BR kill (1),
+.BR top (1),
+.BR proc (5),
+.BR signal (7),
+.BR regex (7)
+.SH BUGS
+"Newest" and "oldest" go by process ID, not by starting time.
+.PP
+.B pkill \-c
+prints the count and signals nothing, where procps signals the
+processes too; the other
+.BR pgrep -only
+options are accepted by
+.B pkill
+and do nothing.
+.B pgrep
+accepts
+.B \-s
+and
+.B \-e
+and ignores them; procps's
+.B \-s
+(session),
+.BR \-g ,
+.BR \-t ,
+.B \-F
+and the long options are missing.
+.PP
+.B pkill
+exits 0 when processes matched even if signalling them failed (a
+message is printed).

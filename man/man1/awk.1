@@ -1,0 +1,1070 @@
+.TH AWK 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+awk \- pattern scanning and processing language
+.SH SYNOPSIS
+.B awk
+.RB [ \-F
+.IR fs ]
+.RB [ \-v
+.IB var = value\fR]...
+.I \(aqprogram\(aq
+.RI [ file " | " var = value ]...
+.br
+.B awk
+.RB [ \-F
+.IR fs ]
+.RB [ \-v
+.IB var = value\fR]...
+.BI \-f " progfile"
+.RB [ \-f
+.IR progfile ]...
+.RI [ file " | " var = value ]...
+.SH DESCRIPTION
+.B awk
+runs a program written in the awk language over its input.
+The input is read as a sequence of
+.I records
+(normally lines), each split into
+.I fields
+(normally words); for each record, every rule of the program whose
+pattern matches it is run, in the order of the program.
+The input is the
+.IR file s
+named on the command line, one after the other, or standard input if
+there are none.
+.PP
+This
+.B awk
+implements the language of POSIX, with the common extensions:
+.BR delete " of a whole array,"
+.BR length " of an array,"
+.BR nextfile ,
+.BR fflush ,
+.B **
+and
+.B **=
+for
+.B ^
+and
+.BR ^= ,
+.B func
+for
+.BR function ,
+and the special files
+.IR /dev/stdout ,
+.I /dev/stderr
+and
+.IR /dev/stdin .
+Where implementations disagree, it follows POSIX and GNU
+.BR awk .
+.SS Program structure
+A program is a list of rules and function definitions.
+A rule is
+.IP
+.IB pattern " { " action " }"
+.PP
+where either part may be left out: a rule with no pattern runs its action
+for every record, and a rule with no action prints the records its pattern
+matches.
+An action is a list of statements.
+.PP
+Rules, and statements within an action, are separated by newlines or
+semicolons.
+A
+.B #
+starts a comment that runs to the end of the line, and a backslash at the
+end of a line joins it to the next.
+A newline may also follow a comma, an opening brace,
+.BR && ,
+.BR || ,
+.BR do ,
+.BR else ,
+the closing parenthesis of an
+.BR if ,
+.B for
+or
+.BR while ,
+an assignment operator, and the
+.B ?
+and
+.B :
+of a conditional expression.
+.SS Patterns
+.TP
+.B BEGIN
+Runs before any input is read.
+If the program has only
+.B BEGIN
+rules (and functions), no input is read at all.
+.TP
+.B END
+Runs after the last record has been read; the last record is still in
+.B $0
+and
+.BR NF .
+.TP
+.I expression
+Matches when the expression is true (see
+.BR "Values and comparisons" ).
+.TP
+.BI / regex /
+Matches when the regular expression matches
+.BR $0 .
+.TP
+.IB pattern1 ", " pattern2
+A range: matches from a record that
+.I pattern1
+matches to the next record that
+.I pattern2
+matches, both included (one record, if both match it), and then starts
+looking for
+.I pattern1
+again.
+.PP
+There may be several
+.B BEGIN
+and
+.B END
+rules; they run in the order they are written.
+.B BEGIN
+and
+.B END
+need an action.
+.SS Records and fields
+A record ends at the record separator
+.BR RS ,
+a newline by default.
+Only the first character of
+.B RS
+is used.
+If
+.B RS
+is the empty string, records are separated by one or more empty lines
+(paragraph mode): newlines before the first record are skipped, and a
+newline always separates fields, whatever
+.B FS
+is.
+.PP
+The record is
+.BR $0 ,
+and its fields are
+.BR $1 ,
+.BR $2 ,
+\&... up to
+.BR $NF ;
+.BI $ expr
+is the field whose number is the value of
+.IR expr .
+How a record is split depends on the field separator
+.BR FS :
+.TP
+.B \(dq \(dq
+(a single space, the default) Fields are separated by runs of spaces,
+tabs and newlines; blanks at the start and the end of the record are
+ignored.
+.TP
+any other single character
+Fields are separated by that character, literally (even a character
+such as
+.B |
+or
+.BR . );
+two separators in a row make an empty field.
+A backslash followed by one character means that character, too.
+.TP
+.B \(dq\(dq
+Each character is a field.
+.TP
+anything longer
+An extended regular expression; each match separates two fields, and a
+match at the start makes the first field empty.
+.PP
+A record is split when it is read, with the
+.B FS
+in effect then: changing
+.B FS
+affects the next record, not the current one.
+Referring to a field after
+.B $NF
+gives the empty string.
+Assigning to a field after
+.B $NF
+makes
+.B NF
+that field's number, with empty fields between; assigning to
+.B NF
+adds empty fields or drops the last ones.
+Either way
+.B $0
+is rebuilt from the fields, separated by
+.BR OFS .
+Assigning to
+.B $0
+splits the new value at once.
+.SS Values and comparisons
+Every value is a number (a double), a string, or both.
+String constants, and the results of string operations, are strings.
+Numeric constants and the results of arithmetic are numbers.
+Text that comes from the input \(em fields,
+.B getline
+input, the elements made by
+.BR split ,
+.B ARGV
+and
+.B ENVIRON
+elements, and the values of
+.B \-v
+and command-line assignments \(em is a string, but if it looks like a
+decimal number (blanks around it, a sign, digits, a fraction and an
+exponent allowed; not hexadecimal) it is also a number, a
+.IR strnum .
+A variable that has never been set is uninitialized, which is both the
+empty string and 0.
+.PP
+A string used as a number is converted by reading the decimal number at
+its start (0 if there is none).
+A number used as a string is converted with the format
+.B CONVFMT
+(\fB%.6g\fP by default), and printed by
+.B print
+with
+.B OFMT
+(also
+.BR %.6g );
+but a number with an integral value (below 1e30) is always written as an
+integer, as in
+.B 100000000000000000000
+for 1e20.
+Infinities and NaNs are written
+.BR inf ,
+.BR \-inf ,
+.B nan
+and
+.BR \-nan .
+.PP
+A comparison is numeric when both sides are numbers, strnums or
+uninitialized; otherwise both sides are converted to strings and compared
+byte by byte.
+So
+.B $1 == 10
+is numeric when the field looks like a number, while
+.B \(dq10\(dq < \(dq9\(dq
+is a string comparison and true.
+.PP
+A value is true if it is a number other than 0, or a non-empty string;
+a strnum is true when its number is not 0, so a field
+.B 0
+or
+.B 0.0
+is false, while the string constant
+.B \(dq0\(dq
+is true.
+.SS Expressions
+Numeric constants are written in decimal, with an optional fraction and
+exponent
+.RB ( 12 ,
+.BR 3.5 ,
+.BR 1e\-3 ).
+String constants are written in double quotes, with the escapes
+.BR \e\(dq ,
+.BR \e\e ,
+.BR \e/ ,
+.BR \ea ,
+.BR \eb ,
+.BR \ef ,
+.BR \en ,
+.BR \er ,
+.BR \et ,
+.B \ev
+and
+.BI \e ooo
+(octal); a backslash before any other character is kept, with that
+character, so that
+.B \(dq\e.\(dq
+is a regular expression for a literal dot.
+A regular expression constant is written
+.BI / regex / \fR.\fP
+.PP
+Variables need no declaration.
+Arrays are associative: subscripts are strings (a number used as a
+subscript is converted with
+.BR CONVFMT ),
+and
+.IB a [ i , j ]
+stands for
+.IB a [ i " SUBSEP " j ]\fR.\fP
+Referring to an element creates it; use
+.B in
+to test without creating.
+.PP
+The operators, from the highest precedence to the lowest:
+.TP
+.BI ( expr )
+grouping
+.TP
+.BI $ expr
+field
+.TP
+.BR "++ \-\-"
+increment and decrement, before or after a variable
+.TP
+.BR "^ **"
+exponentiation (right to left;
+.B 2^\-1
+is allowed)
+.TP
+.BR "! + \-"
+logical not, unary plus and minus
+.TP
+.BR "* / %"
+multiplication, division, remainder (with the sign of the dividend)
+.TP
+.BR "+ \-"
+addition, subtraction
+.TP
+.I "expr expr"
+string concatenation (no operator)
+.TP
+.BR "< <= != == > >="
+comparison (not associative)
+.TP
+.BR "~ !~"
+regular expression match and non-match: the right side is a regex
+constant or any expression, whose string value is used as a regex
+.TP
+.B in
+array membership:
+.IB key " in " array
+or
+.BI ( i ", " j ") in " array
+.TP
+.B &&
+logical and (the right side is evaluated only if needed)
+.TP
+.B ||
+logical or (likewise)
+.TP
+.B ?:
+conditional (right to left)
+.TP
+.B "= += \-= *= /= %= ^= **="
+assignment (right to left)
+.PP
+Comparisons, matches, logical operators and
+.B in
+give 1 or 0.
+Division and remainder by zero are fatal errors.
+In a
+.B print
+or
+.B printf
+argument list, a
+.B >
+outside parentheses is taken as an output redirection.
+A regex constant on its own, outside a match or a function argument,
+means
+.IB $0 " ~ /" regex / \fR.\fP
+.SS Regular expressions
+Regular expressions are the extended ones of
+.BR regex (7),
+with back-references and the escapes
+.BR \e< ,
+.BR \e> ,
+.BR \eb ,
+.BR \eB ,
+.BR \ew ,
+.BR \eW ,
+.BR \es ,
+.BR \eS ,
+.B \ed
+and
+.BR \eD .
+In a regex constant,
+.B \e/
+is a slash, and
+.BR \en ,
+.BR \et ,
+.BR \er ,
+.BR \ef ,
+.B \ev
+and
+.B \ea
+are those characters.
+Any expression may be used where a regex is expected; its string value is
+compiled (once, then remembered) as a regex, after the string's own
+escapes have been processed.
+.SS Statements
+.TP
+.BI if " " ( expr ") " statement " " \fR[\fPelse " statement\fR]"
+Run the first
+.I statement
+if
+.I expr
+is true, otherwise the second, if there is one.
+The
+.B else
+may come after newlines or a semicolon.
+.TP
+.BI while " " ( expr ") " statement
+Run
+.I statement
+as long as
+.I expr
+is true.
+.TP
+.BI do " statement " while " " ( expr )
+Run
+.IR statement ,
+then again as long as
+.I expr
+is true.
+.TP
+.BI for " " ( init "; " cond "; " step ") " statement
+Any of the three parts may be empty; an empty
+.I cond
+is true.
+.TP
+.BI for " " ( var " in " array ") " statement
+Run
+.I statement
+with
+.I var
+set to each subscript of
+.IR array ,
+in no particular order.
+Elements deleted during the loop are skipped; elements added are not
+visited.
+.TP
+.BR break ", " continue
+Leave the innermost loop, or go on with its next iteration.
+.TP
+.B next
+Stop processing this record and go on with the next one.
+Not allowed in
+.B BEGIN
+or
+.BR END .
+.TP
+.B nextfile
+Stop processing this file and go on with the first record of the next.
+.TP
+.BR exit " [\fIexpr\fP]"
+In
+.B BEGIN
+or a main rule, stop reading input and run the
+.B END
+rules; in
+.BR END ,
+stop.
+The value of
+.I expr
+becomes the exit status.
+.TP
+.BR return " [\fIexpr\fP]"
+Return from a function, with the value of
+.I expr
+(uninitialized if there is none).
+.TP
+.BI delete " array" [ subscript ]
+.TP
+.BI delete " array"
+Remove one element, or all of them.
+.TP
+.BI { " statements " }
+Run the statements in order.
+.TP
+.BR print ", " printf ", " getline
+See below.
+.TP
+.I expression
+Any expression, evaluated for its effect.
+.PP
+A lone semicolon is an empty statement.
+.SS Output
+.TP
+.BR print " [\fIexpr-list\fP] [\fIredirection\fP]"
+Write the expressions, separated by
+.B OFS
+and followed by
+.BR ORS ;
+with no expressions, write
+.BR $0 .
+Numbers are written with
+.B OFMT
+(integers as integers).
+The list may be in parentheses.
+.TP
+.BI printf " format" "\fR[\fP, " expr-list "\fR] [\fIredirection\fR]"
+Write the expressions as
+.I format
+says (see
+.BR "printf formats" ).
+No
+.B ORS
+is added.
+.PP
+The output goes to standard output unless redirected:
+.TP
+.BI > " expr"
+to the file named by
+.IR expr ,
+which is created or truncated the first time it is written, and stays
+open, so that later writes add to it;
+.TP
+.BI >> " expr"
+to the file, appended to;
+.TP
+.BI | " expr"
+to the standard input of the command
+.IR expr ,
+run with
+.BR "/bin/sh \-c" ,
+started the first time and kept running.
+.PP
+The names
+.I /dev/stdout
+and
+.B \-
+mean standard output, and
+.I /dev/stderr
+standard error.
+Files and commands stay open until
+.B close
+is called with the same name, or
+.B awk
+ends, when every stream is closed and every command waited for.
+Output to files and commands is flushed after each
+.B print
+or
+.BR printf ;
+output to
+standard output is flushed after each
+.B print
+when it is a terminal.
+.SS Input with getline
+.B getline
+reads a record from the main input, a file or a command, and returns 1,
+0 at the end of the input, or \-1 if the file or command could not be
+opened.
+.TP
+.B getline
+sets
+.BR $0 ,
+.BR NF ,
+.BR NR ,
+.B FNR
+.TP
+.BI getline " var"
+sets
+.IR var ,
+.BR NR ,
+.B FNR
+.TP
+.BI "getline <" " file"
+sets
+.BR $0 ,
+.B NF
+.TP
+.BI "getline " var " <" " file"
+sets
+.I var
+.TP
+.IB cmd " | getline"
+sets
+.BR $0 ,
+.BR NF ,
+.B NR
+.TP
+.IB cmd " | getline " var
+sets
+.IR var ,
+.B NR
+.PP
+A
+.I file
+or
+.I cmd
+stays open, so that each
+.B getline
+reads its next record, until it is closed with
+.BR close .
+.I /dev/stdin
+and
+.B \-
+mean standard input.
+The file after
+.B <
+is a single operand, so a concatenation must be in parentheses:
+.BR "getline < (dir \(dq/\(dq name)" ;
+before
+.BR "| getline" ,
+a concatenation is taken whole as the command:
+.BR "\(dqwc \-l \(dq f | getline n" .
+.SS printf formats
+The format is written as it is, except for conversions, which each take
+the next argument:
+.TP
+.BR %d ", " %i
+a decimal integer (the value is truncated to an integer);
+.TP
+.BR %o ", " %u ", " %x ", " %X
+unsigned octal, decimal or hexadecimal;
+.TP
+.BR %e ", " %E ", " %f ", " %F ", " %g ", " %G ", " %a ", " %A
+floating point, as in
+.BR printf (3);
+.TP
+.B %c
+a character: for a number, the byte with that code; for a string (or a
+strnum), its first character;
+.TP
+.B %s
+a string;
+.TP
+.B %%
+a percent sign.
+.PP
+Between the
+.B %
+and the conversion letter there may be flags
+.RB ( \- ,
+.BR + ,
+space,
+.BR # ,
+.BR 0 ),
+a width and a
+.BI . precision\fR,\fP
+either of which may be
+.B *
+to take it from the next argument.
+Length modifiers
+.RB ( h ,
+.BR l ,
+.BR L ,
+.BR q )
+are ignored.
+A missing argument is taken as empty, and an unknown conversion is
+written as it is.
+.SS Built-in functions
+.TP
+.BR length " [" ( \fIs\fP )]
+The number of characters in
+.I s
+(or
+.B $0
+without an argument).
+.BI length( array )
+is the number of elements of an array.
+.TP
+.BI substr( s ", " m " \fR[\fP, " n \fR]\fP)
+The part of
+.I s
+from character
+.I m
+(counting from 1), up to
+.I n
+characters long, or to the end; both numbers are rounded, and the
+positions before 1 are dropped, so
+.B substr(\(dqhello\(dq, 0, 3)
+is
+.BR he .
+.TP
+.BI index( s ", " t )
+The position of the first
+.I t
+in
+.IR s ,
+or 0.
+.TP
+.BI split( s ", " a " \fR[\fP, " fs \fR]\fP)
+Split
+.I s
+into
+.IR a [1],
+.IR a [2],
+\&... as fields are split with
+.I fs
+(by default
+.BR FS ),
+after deleting all of
+.IR a ;
+return the number of elements.
+A regex constant
+.B / /
+splits on single spaces.
+.TP
+.BI sub( regex ", " repl " \fR[\fP, " target \fR]\fP)
+Replace the first match of
+.I regex
+in
+.I target
+(a variable, element or field;
+.B $0
+by default) by
+.IR repl ,
+in which
+.B &
+stands for the text matched,
+.B \e&
+for a literal
+.BR & ,
+and
+.B \e\e
+for a backslash.
+Return the number of replacements, 0 or 1.
+.TP
+.BI gsub( regex ", " repl " \fR[\fP, " target \fR]\fP)
+The same for every match; an empty match right after a match is not
+replaced.
+.TP
+.BI match( s ", " regex )
+Set
+.B RSTART
+to the position of the first match of
+.I regex
+in
+.I s
+(0 if none) and
+.B RLENGTH
+to its length (\-1 if none), and return
+.BR RSTART .
+.TP
+.BI sprintf( format ", " ... )
+The string
+.B printf
+would write.
+.TP
+.BI tolower( s )\fR,\fP " toupper(" s )
+.I s
+in lower or upper case (ASCII letters only).
+.TP
+.BI int( x )
+.I x
+truncated towards 0.
+.TP
+.BI sqrt( x )\fR,\fP " exp(" x ")\fR,\fP log(" x ")\fR,\fP sin(" x ")\fR,\fP cos(" x )
+The usual functions (angles in radians).
+.TP
+.BI atan2( y ", " x )
+The arc tangent of
+.IR y / x ,
+from \-pi to pi.
+.TP
+.B rand()
+A pseudo-random number, at least 0 and less than 1.
+The sequence is the same for every run until
+.B srand
+is called.
+.TP
+.BR srand( [\fIx\fP] )
+Seed the generator with
+.IR x ,
+or with the time of day; return the previous seed (initially 0).
+.TP
+.BI system( cmd )
+Flush all output, run
+.I cmd
+with
+.BR "/bin/sh \-c" ,
+and return its exit status (256 plus the signal number if it was killed
+by a signal).
+.TP
+.BI close( name )
+Close the file or command
+.I name
+(input and output streams of that name alike).
+Return 0, the command's exit status for a command, or \-1 if nothing of
+that name was open.
+.TP
+.BR fflush( [\fIname\fP] )
+Flush the output stream
+.IR name ,
+or every stream; return 0, or \-1 if there is no such stream.
+.SS User-defined functions
+.IP
+.BI function " name" ( params ") { " statements " }"
+.PP
+defines a function
+.RB ( func
+may be used for
+.BR function ),
+anywhere among the rules.
+In a call, the name must be followed directly by the opening
+parenthesis, with no blank between them.
+A call may give fewer arguments than there are parameters; the others
+are local variables, uninitialized at the start of each call, so local
+variables are written as extra parameters by convention:
+.IP
+.EX
+function max(a, b,    m) { m = a; if (b > m) m = b; return m }
+.EE
+.PP
+Scalars are passed by value, arrays by reference.
+An uninitialized variable passed to a function that uses it as an array
+becomes an array in the caller as well.
+Functions may be recursive, up to 1024 calls deep.
+A function name cannot be used as a variable.
+.SS Built-in variables
+.TP
+.B ARGC
+The number of elements in
+.BR ARGV .
+.TP
+.B ARGV
+The command-line operands:
+.B ARGV[0]
+is
+.BR awk ,
+then
+.B ARGV[1]
+to
+.BR ARGV[ARGC\-1] .
+.TP
+.B CONVFMT
+The format for converting numbers to strings
+.RB ( %.6g ).
+.TP
+.B ENVIRON
+The environment: one element per variable, subscripted by its name.
+.TP
+.B FILENAME
+The name of the current input file; empty in
+.B BEGIN
+and while reading standard input that was not named.
+.TP
+.B FNR
+The number of the current record in the current file.
+.TP
+.B FS
+The field separator (a space).
+.TP
+.B NF
+The number of fields in the current record.
+.TP
+.B NR
+The number of records read so far.
+.TP
+.B OFMT
+The format
+.B print
+uses for numbers
+.RB ( %.6g ).
+.TP
+.B OFS
+The output field separator (a space).
+.TP
+.B ORS
+The output record separator (a newline).
+.TP
+.B RLENGTH
+The length of the string matched by
+.BR match .
+.TP
+.B RS
+The record separator (a newline).
+.TP
+.B RSTART
+The position of the string matched by
+.BR match .
+.TP
+.B SUBSEP
+The separator of the subscripts in
+.IB a [ i , j ]
+(the character 034).
+.SS Operands
+The operands are taken from
+.B ARGV
+as the input is needed, so
+.B BEGIN
+may change
+.B ARGV
+and
+.B ARGC
+to choose other input.
+An operand of the form
+.IB var = value\fR,\fP
+where
+.I var
+is a valid name, is an assignment, made when it is reached: after
+.B BEGIN
+and before the file that follows it is read.
+Its
+.I value
+may hold the escapes of string constants.
+An empty operand is skipped, and
+.B \-
+or
+.I /dev/stdin
+means standard input.
+If no operand names a file, standard input is read.
+.SH OPTIONS
+Options must come before the program;
+.B \-\-
+ends them.
+.TP
+.BI \-F " fs"
+Set
+.B FS
+to
+.IR fs ,
+in which the escapes of string constants are processed;
+.B \-F t
+means a tab.
+.TP
+.BI \-v " var" = value
+Assign
+.I value
+(with the escapes of string constants processed) to
+.I var
+before the program starts, even before
+.BR BEGIN .
+.TP
+.BI \-f " progfile"
+Read the program from
+.I progfile
+.RB ( \-
+for standard input) instead of the command line.
+Several
+.B \-f
+options are joined in order.
+.TP
+.B \-\-version
+Print the version and exit.
+.SH ENVIRONMENT
+The environment is available in
+.BR ENVIRON ,
+and is passed to the commands that
+.BR system ,
+.B |
+and
+.B | getline
+run.
+.SH EXIT STATUS
+0, or the value given to
+.BR exit ;
+2 for a fatal error: a syntax error, an input file that cannot be opened,
+division by zero, an output file that cannot be written, or misuse of an
+array or function.
+.SH EXAMPLES
+Print the first field of each line, or the user names and home
+directories of users with an id of at least 1000:
+.IP
+.EX
+awk \(aq{ print $1 }\(aq file
+awk \-F: \(aq$3 >= 1000 { print $1, $6 }\(aq /etc/passwd
+.EE
+.PP
+Sum and average the last column; print lines longer than 72 characters;
+print lines 10 to 20; drop repeated lines:
+.IP
+.EX
+awk \(aq{ s += $NF } END { print s, s / NR }\(aq data
+awk \(aqlength > 72\(aq file
+awk \(aqNR == 10, NR == 20\(aq file
+awk \(aq!seen[$0]++\(aq file
+.EE
+.PP
+Print the fields of each line in reverse order:
+.IP
+.EX
+awk \(aq{ for (i = NF; i > 0; i\-\-) printf "%s%s", $i, (i > 1 ? OFS : ORS) }\(aq
+.EE
+.PP
+Count words, and show the commonest through
+.BR sort (1):
+.IP
+.EX
+awk \(aq{ for (i = 1; i <= NF; i++) n[tolower($i)]++ }
+     END { for (w in n) print n[w], w | "sort \-rn | head" }\(aq text
+.EE
+.PP
+Read a command's output, and use a function:
+.IP
+.EX
+awk \(aqBEGIN { while (("ls /bin" | getline f) > 0) n++; print n }\(aq
+awk \(aqfunction fact(n) { return n <= 1 ? 1 : n * fact(n \- 1) }
+     BEGIN { print fact(20) }\(aq
+.EE
+.SH NOTES
+Where awks disagree, this one does what POSIX and GNU
+.B awk
+do:
+.B substr
+counts positions before 1,
+.IB cmd " | getline"
+increments
+.BR NR ,
+and integral numbers print as integers however large.
+.B next
+and
+.B exit
+may be used inside a function called from a main rule.
+.PP
+Commands run through a pipe and
+.BR "/bin/sh \-c" ,
+since the C library has no
+.BR popen .
+.SH SEE ALSO
+.BR sed (1),
+.BR grep (1),
+.BR sort (1),
+.BR sh (1),
+.BR printf (3),
+.BR regex (7)
+.SH BUGS
+Only the first character of
+.B RS
+is used: there are no regular-expression or multi-character record
+separators.
+There is no
+.BR gensub ,
+.BR strftime ,
+.BR systime ,
+.BR IGNORECASE ,
+.B FIELDWIDTHS
+or
+.BR BEGINFILE ,
+and no
+.BR \-e ,
+.B \-\-posix
+or other long options.
+.PP
+Strings cannot hold NUL bytes.
+.B printf
+and
+.B sprintf
+with
+.B %c
+of 0 cut the output short at that point (the rest of the format is
+lost).
+.PP
+Characters are bytes:
+.BR length ,
+.BR substr ,
+.B index
+and
+.B %c
+count bytes, and
+.B tolower
+and
+.B toupper
+change only ASCII letters.
+Strings compare byte by byte, not by locale.
+.PP
+An input file that cannot be opened is a fatal error, not a warning.
+.PP
+Regular expressions match the leftmost-first alternative, not the
+leftmost-longest one, which can change what
+.BR match ,
+.B sub
+and
+.B gsub
+find (see
+.BR regex (7)).
+.PP
+Hexadecimal constants are not understood:
+.B 0x1A
+is 0 followed by the variable
+.BR x1A .
+.B %d
+of a value beyond 64 bits is undefined.

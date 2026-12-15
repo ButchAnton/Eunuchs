@@ -1,0 +1,104 @@
+.TH DU 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+du \- estimate the disk space used by files
+.SH SYNOPSIS
+.B du
+.RB [ \-ahsbck ]
+.RB [ \-d
+.IR depth ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B du
+adds up the space used by each
+.I file
+and, for a directory, by everything below it, and prints the total with
+the name.
+Without a
+.IR file ,
+it reports on the working directory.
+.PP
+By default each directory is printed with its total, after the
+directories inside it; ordinary files are printed only if they were
+named on the command line (or with
+.BR \-a ).
+Sizes are in units of 1024 bytes, counting the blocks the file holds on
+the disk (its
+.B st_blocks
+from
+.BR stat (2),
+in 512-byte blocks, halved and rounded up).
+.PP
+A file with several hard links is counted once, the first time it is
+met.
+Symbolic links named on the command line are followed; those found
+inside a directory are not, and count as the link itself.
+.SH OPTIONS
+.TP
+.B \-a
+Print every file, not only directories.
+.TP
+.B \-s
+Print only one total for each
+.IR file .
+.TP
+.B \-h
+Human-readable sizes: a number with a suffix
+.BR K ,
+.BR M ,
+.B G
+or
+.B T
+(powers of 1024), with one decimal place below 10.
+.TP
+.B \-k
+Sizes in units of 1024 bytes (the default); cancels an earlier
+.BR \-h .
+.TP
+.B \-b
+Apparent sizes in bytes: the files' lengths
+.RB ( st_size ),
+not the space they take on the disk.
+.TP
+.B \-c
+Print a grand total of all the
+.I file
+arguments at the end, labelled
+.BR total .
+.TP
+.BI \-d " depth"
+Print totals only for directories (and, with
+.BR \-a ,
+files) at most
+.I depth
+levels below a
+.IR file ;
+the deeper ones are still counted.
+.B \-d 0
+is like
+.BR \-s .
+.SH EXIT STATUS
+0 on success; 1 if a file could not be examined or a directory could not
+be read (the totals printed leave it out).
+.SH EXAMPLES
+.EX
+du \-sh /usr
+du \-h \-d 1 /
+du \-ac \-b *.c
+.EE
+.SH SEE ALSO
+.BR df (1),
+.BR ls (1),
+.BR find (1),
+.BR stat (2)
+.SH BUGS
+Only the first 4096 multiply-linked files are remembered; links to files
+beyond that are counted again.
+.PP
+There are no long options and none of GNU's
+.BR \-x ,
+.BR \-L ,
+.BR \-\-exclude
+or
+.BR \-\-apparent\-size
+(use
+.BR \-b ).

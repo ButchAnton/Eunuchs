@@ -1,0 +1,53 @@
+.TH COMM 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+comm \- compare two sorted files line by line
+.SH SYNOPSIS
+.B comm
+.RB [ \-123 ]
+.I file1 file2
+.SH DESCRIPTION
+.B comm
+reads two files that are sorted in byte order (as
+.BR sort (1)
+sorts them) and writes three columns: lines only in
+.IR file1 ,
+lines only in
+.IR file2 ,
+and lines in both.
+The second column is indented by one tab, the third by two.
+Either file may be
+.B \-
+for standard input.
+.SH OPTIONS
+.TP
+.B \-1
+Leave out column 1 (lines only in
+.IR file1 ).
+.TP
+.B \-2
+Leave out column 2 (lines only in
+.IR file2 ).
+.TP
+.B \-3
+Leave out column 3 (lines in both).
+.PP
+The options may be combined, as in
+.BR \-12 ;
+a column left out also takes away its tab from the columns after it.
+.SH EXIT STATUS
+0; 2 if a file could not be opened or the arguments were wrong.
+.SH EXAMPLES
+.EX
+comm \-12 a b          # lines in both
+comm \-23 a b          # lines only in a
+.EE
+.SH SEE ALSO
+.BR sort (1),
+.BR uniq (1),
+.BR diff (1)
+.SH BUGS
+It does not check that the input is sorted; unsorted input gives
+meaningless output.
+Options must come before the files, and
+.B \-\-
+is not understood.

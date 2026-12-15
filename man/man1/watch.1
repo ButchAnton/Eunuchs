@@ -1,0 +1,90 @@
+.TH WATCH 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+watch \- run a command repeatedly, showing its output full-screen
+.SH SYNOPSIS
+.B watch
+.RB [ \-t ]
+.RB [ \-g ]
+.RB [ \-n
+.IR secs ]
+.RB [ \-c
+.IR count ]
+.I command
+.RI [ argument ...]
+.SH DESCRIPTION
+.B watch
+runs
+.I command
+every two seconds and shows its output, standard output and standard
+error together, on a cleared screen under a title line:
+.PP
+.EX
+Every 2.0s: free    eunuchs: Mon Dec 14 14:02:51 2026
+.EE
+.PP
+The
+.I command
+and its
+.IR argument s
+are joined with spaces and run by
+.BR "sh \-c" ,
+so they may use pipes and other shell syntax if quoted.
+The output of each run is collected and then drawn all at once.
+Interrupt
+.RB ( ^C )
+to stop.
+.SH OPTIONS
+.TP
+.BI \-n " secs"
+Run every
+.I secs
+seconds instead of two; a fraction and a unit
+.RB ( s ,
+.BR m ,
+.BR h ,
+.BR d )
+are allowed, and the least is 0.1.
+The value may also be joined to the option
+.RB ( \-n5 ).
+.TP
+.B \-t
+Leave out the title line.
+.TP
+.B \-g
+Exit when the output changes from one run to the next.
+.TP
+.BI \-c " count"
+Stop after
+.I count
+runs.
+This is an Eunuchs addition: in procps
+.B \-c
+means colour.
+.SH EXIT STATUS
+0 when stopped by an interrupt,
+.BR \-g ,
+or
+.BR \-c ;
+1 for a bad interval; 2 for wrong arguments.
+.SH EXAMPLES
+.EX
+watch free
+watch \-n 1 \(aqps | grep stress\(aq
+watch \-g ls /tmp
+.EE
+.SH SEE ALSO
+.BR top (1),
+.BR vmstat (8),
+.BR sh (1),
+.BR clear (1)
+.SH BUGS
+Output longer than the screen is not cut off, so it scrolls.
+There is no
+.B \-d
+(highlight differences),
+.BR \-b ,
+.BR \-e ,
+.B \-x
+or
+.BR \-p ,
+and the command's exit status is ignored.

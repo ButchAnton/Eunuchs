@@ -1,0 +1,91 @@
+.TH NL 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+nl \- number lines
+.SH SYNOPSIS
+.B nl
+.RB [ \-b
+.IR style ]
+.RB [ \-n
+.IR format ]
+.RB [ \-w
+.IR width ]
+.RB [ \-s
+.IR sep ]
+.RB [ \-v
+.IR start ]
+.RB [ \-i
+.IR incr ]
+.RI [ file ]
+.SH DESCRIPTION
+.B nl
+copies
+.I file
+(standard input if it is left out or is
+.BR \- )
+to standard output with a line number in front of the lines it numbers.
+A number is written in a field of
+.I width
+columns followed by
+.IR sep ;
+a line that is not numbered is preceded by as many spaces instead.
+By default, non-empty lines are numbered from 1, right-aligned in 6
+columns, followed by a tab.
+.SH OPTIONS
+.TP
+.BI \-b " style"
+Which lines to number:
+.B a
+all,
+.B t
+only non-empty ones (the default),
+.B n
+none.
+.TP
+.BI \-n " format"
+How to write the number:
+.B rn
+right-aligned (the default),
+.B ln
+left-aligned,
+.B rz
+right-aligned with leading zeros.
+.TP
+.BI \-w " width"
+The width of the number field (default 6).
+.TP
+.BI \-s " sep"
+The string written after the number (default a tab).
+.TP
+.BI \-v " start"
+The first line number (default 1).
+.TP
+.BI \-i " incr"
+The step between line numbers (default 1).
+.PP
+Numbers may be written in decimal, in octal with a leading 0, or in
+hexadecimal with
+.BR 0x .
+.SH EXIT STATUS
+0, or 1 if the file could not be opened, 2 for a bad option.
+.SH EXAMPLES
+.EX
+nl \-ba program.c
+nl \-w3 \-s\(aq: \(aq notes
+.EE
+.SH SEE ALSO
+.BR cat (1),
+.BR wc (1)
+.SH BUGS
+Only one file is read; further arguments are ignored.
+There are no logical pages (the
+.B \e:\e:\e:
+delimiters) and so no
+.BR \-d ,
+.BR \-f ,
+.BR \-h ,
+.B \-p
+or
+.BR \-l ,
+and no
+.BI \-b p regex
+style.

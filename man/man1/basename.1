@@ -1,0 +1,75 @@
+.TH BASENAME 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+basename \- strip the directory and suffix from file names
+.SH SYNOPSIS
+.B basename
+.I name
+.RI [ suffix ]
+.br
+.B basename
+.B \-a
+.RB [ \-s
+.IR suffix ]
+.IR name ...
+.br
+.B basename
+.B \-s
+.I suffix
+.IR name ...
+.SH DESCRIPTION
+.B basename
+prints
+.I name
+with any trailing slashes and everything up to the last remaining slash
+removed:
+.B /usr/lib/libc.a
+gives
+.BR libc.a ,
+.B /usr/
+gives
+.BR usr ,
+and
+.B /
+stays
+.BR / .
+.PP
+If a
+.I suffix
+is given and the result ends with it, the suffix is removed too, unless
+that would leave nothing:
+.B basename hello.c .c
+prints
+.BR hello ,
+but
+.B basename .c .c
+prints
+.BR .c .
+.PP
+Only the name is looked at; the file need not exist.
+.SH OPTIONS
+.TP
+.B \-a
+Treat every argument as a
+.IR name ,
+printing each result on its own line.
+.TP
+.BI \-s " suffix"
+Remove
+.I suffix
+from each result; implies
+.BR \-a .
+.SH EXIT STATUS
+0 on success; 1 for wrong arguments.
+.SH EXAMPLES
+.EX
+basename /bin/ls             # ls
+basename src/main.c .c       # main
+basename \-s .c a.c b.c       # a, then b
+.EE
+.SH SEE ALSO
+.BR dirname (1),
+.BR realpath (1)
+.SH BUGS
+There is no
+.B \-z
+option and there are no long options.

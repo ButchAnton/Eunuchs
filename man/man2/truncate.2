@@ -1,0 +1,100 @@
+.TH TRUNCATE 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+truncate, ftruncate \- set a file's length
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int truncate(const char *" path ", long " length );
+.BI "int ftruncate(int " fd ", long " length );
+.fi
+.SH DESCRIPTION
+.B truncate
+makes the regular file
+.I path
+(following symbolic links)
+.I length
+bytes long.
+If it was longer, the data past
+.I length
+is thrown away and its blocks freed; if it was shorter, it grows by a
+hole that reads as zeros and takes no disk space until written.
+Cached pages of the file past the new end are dropped.
+The modification and status change times are set to now.
+.B truncate
+needs write permission on the file.
+.PP
+.B ftruncate
+does the same to the open file
+.IR fd ,
+which must be open for writing.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I length
+is negative; or the file is a device; or
+.RB ( ftruncate )
+.I fd
+is not open for writing, or is a pipe, socket or device.
+.TP
+.B EISDIR
+The file is a directory.
+.TP
+.B EFBIG
+.I length
+is more than efs allows (about 4\~GiB).
+.TP
+.B EBADF
+.RB ( ftruncate )
+.I fd
+is not an open descriptor.
+.TP
+.B EACCES
+.RB ( truncate )
+Write permission is denied on the file, or search permission on a
+directory of
+.IR path .
+.TP
+.B EPERM
+The file is on a filesystem whose files cannot be changed
+.RI ( /dev ,
+.IR /proc ).
+.TP
+.B EFAULT
+.I path
+is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A component of
+.I path
+does not exist.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.TP
+.B EIO
+The disk could not be read or written.
+.SH NOTES
+.B truncate
+is system call 45 and
+.B ftruncate
+system call 46, as on Linux for RISC-V.
+.SH SEE ALSO
+.BR open (2),
+.BR write (2),
+.BR stat (2),
+.BR mmap (2)

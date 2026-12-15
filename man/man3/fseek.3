@@ -1,0 +1,86 @@
+.TH FSEEK 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fseek, ftell, rewind, fgetpos, fsetpos \- reposition a stream
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int fseek(FILE *" f ", long " off ", int " whence );
+.BI "long ftell(FILE *" f );
+.BI "void rewind(FILE *" f );
+.BI "int fgetpos(FILE *" f ", fpos_t *" pos );
+.BI "int fsetpos(FILE *" f ", const fpos_t *" pos );
+.fi
+.SH DESCRIPTION
+.B fseek
+moves the position of the stream
+.I f
+to
+.I off
+bytes from the start of the file
+.RB ( SEEK_SET ),
+the current position
+.RB ( SEEK_CUR )
+or the end
+.RB ( SEEK_END ).
+It writes pending output first, discards read-ahead and a character
+pushed back with
+.BR ungetc (3)
+(taking both into account for
+.BR SEEK_CUR ),
+and clears the end-of-file indicator.
+.PP
+.B ftell
+returns the current position of the stream, as the program sees it:
+the descriptor's offset, less what has been read ahead, plus what is
+waiting to be written.
+.PP
+.B rewind
+is
+.B fseek(f, 0, SEEK_SET)
+followed by
+.BR clearerr (3).
+.PP
+.B fgetpos
+stores the position from
+.B ftell
+in
+.IR *pos ,
+and
+.B fsetpos
+goes back to it;
+.I fpos_t
+is a
+.IR long .
+.PP
+A stream opened for reading and writing needs an
+.B fseek
+(or
+.BR rewind )
+between reading and writing.
+.SH RETURN VALUE
+.BR fseek ,
+.B fgetpos
+and
+.B fsetpos
+return 0, or \-1 with
+.I errno
+set.
+.B ftell
+returns the position, or \-1.
+.SH ERRORS
+The errors of
+.BR lseek (2),
+in particular
+.B ESPIPE
+for a pipe or a terminal, and
+.B EINVAL
+for a bad
+.I whence
+or a position before the start; and those of
+.BR write (2)
+when pending output cannot be written.
+.SH SEE ALSO
+.BR lseek (2),
+.BR fopen (3),
+.BR stdio (3)

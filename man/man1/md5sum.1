@@ -1,0 +1,93 @@
+.TH MD5SUM 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+md5sum, sha256sum \- compute and check MD5 or SHA-256 digests
+.SH SYNOPSIS
+.B md5sum
+.RB [ \-b ]
+.RI [ file ...]
+.br
+.B md5sum \-c
+.RI [ list ...]
+.br
+.B sha256sum
+.RB [ \-b ]
+.RI [ file ...]
+.br
+.B sha256sum \-c
+.RI [ list ...]
+.SH DESCRIPTION
+.B md5sum
+writes the MD5 digest (128 bits) of each
+.IR file ,
+and
+.B sha256sum
+its SHA-256 digest (256 bits), as lower-case hexadecimal, two spaces and
+the name:
+.IP
+.EX
+900150983cd24fb0d6963f7d28e17f72  abc.txt
+.EE
+.PP
+With no
+.IR file ,
+or for
+.BR \- ,
+standard input is read, and its name is written as
+.BR \- .
+The output is in the format that
+.B \-c
+reads, and that other systems'
+.B md5sum
+and
+.B sha256sum
+write.
+.PP
+MD5 is broken as protection against deliberate tampering; use
+.B sha256sum
+for that.
+.SH OPTIONS
+.TP
+.B \-c
+Check: read lists of digests in the format above (from the
+.IR list s,
+or standard input) and check each file named in them.
+A
+.B *
+in place of the second space is also accepted, and hexadecimal digits
+may be of either case; lines in any other form are skipped silently.
+For each file, writes
+.IB name ": OK" \fR,\fP
+.IB name ": FAILED"
+or
+.IB name ": FAILED open or read" \fR;\fP
+if any failed, a warning with their number goes to standard error.
+.TP
+.B \-b
+Accepted for compatibility; files are always read as binary.
+.SH EXIT STATUS
+0; 1 if a file could not be read or, with
+.BR \-c ,
+if any check failed; 2 for a bad option.
+.SH EXAMPLES
+.EX
+sha256sum *.tar.gz > SUMS
+sha256sum \-c SUMS
+echo \-n abc | md5sum
+.EE
+.SH SEE ALSO
+.BR cksum (1),
+.BR crc32 (1)
+.SH BUGS
+There are no
+.BR \-\-quiet ,
+.BR \-\-status ,
+.BR \-\-strict ,
+.B \-t
+or
+.B \-z
+options, and badly formatted lines in a
+.B \-c
+list are not reported.
+A file that cannot be opened during
+.B \-c
+is counted among those that did not match.

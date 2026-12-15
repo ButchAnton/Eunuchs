@@ -1,0 +1,115 @@
+.TH DBG 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+dbg, dbg_mark, dbg_break, dbg_strace, dbg_ps, dbg_files, dbg_vm, dbg_fscrash, dbg_profile \- Eunuchs debugging hooks
+.SH SYNOPSIS
+.nf
+.B #include <eunuchs.h>
+.PP
+.BI "void dbg_mark(const char *" msg );
+.B void dbg_break(void);
+.BI "void dbg_strace(int " mode );
+.B void dbg_ps(void);
+.B void dbg_files(void);
+.B void dbg_vm(void);
+.BI "int dbg_fscrash(const char *" point );
+.BI "int dbg_profile(int " op ", long " arg );
+.fi
+.SH DESCRIPTION
+These functions are wrappers for the operations of the Eunuchs
+.BR debug (2)
+system call (number 502), which let a program use the kernel's
+debugging tools on itself.
+Their output goes to the console and the kernel log, not to the
+program's standard output.
+.TP
+.B dbg_mark
+Records a trace event and writes a log line
+.BI "[" "pid name" "] mark: " msg\fR,
+with the first 24 bytes of
+.IR msg ,
+to mark a point of interest in the trace.
+.BR malloc (3)
+marks its aborts this way.
+.TP
+.B dbg_break
+Stops the machine in the kernel's debug monitor with the calling process
+current; the monitor's
+.B c
+command continues it.
+.TP
+.B dbg_strace
+Traces the process's system calls, one line each on the console: 0
+turns tracing off, 1 on (kept across
+.BR execve (2)),
+2 on and also for children made by
+.BR fork (2).
+It is what the
+.B strace
+command uses.
+.TP
+.BR dbg_ps ", " dbg_files ", " dbg_vm
+Print the process table, the calling process's open files, or its
+memory map, on the console.
+.TP
+.B dbg_fscrash
+For testing the file system's crash safety: stops the machine at
+.I point
+of the next file system commit, one of
+.BR after\-log ,
+.B after\-commit
+or
+.BR mid\-install .
+.TP
+.B dbg_profile
+Controls the kernel's sampling profiler:
+.I op
+0 stops it, 1 starts it sampling
+.I arg
+times a second (0 for the default), 2 clears the samples, and 3 writes
+them to the file named by the string
+.I arg
+on the host (through semihosting).
+The
+.B profile
+command is the easy way to use it.
+.SH RETURN VALUE
+.B dbg_fscrash
+and
+.B dbg_profile
+return 0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+An unknown
+.I op
+or crash
+.IR point .
+.TP
+.B ENOMEM
+The profiler could not allocate its buffer.
+.TP
+.B EIO
+The profile could not be written.
+.TP
+.B EFAULT
+A string argument is not readable memory.
+.SH EXAMPLES
+.EX
+#include <eunuchs.h>
+\&...
+dbg_mark("before parse");
+dbg_strace(1);
+parse(input);           /* every system call is logged */
+dbg_strace(0);
+.EE
+.SH NOTES
+These functions exist only on Eunuchs; guard them with
+.B #ifdef
+in portable code.
+.SH SEE ALSO
+.BR debug (2),
+.BR db (1),
+.BR proc (5),
+.BR eunuchs (7)

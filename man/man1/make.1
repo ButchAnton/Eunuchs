@@ -1,0 +1,530 @@
+.TH MAKE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+make \- maintain programs by running commands for out-of-date files
+.SH SYNOPSIS
+.B make
+.RB [ \-f
+.IR makefile ]
+.RB [ \-C
+.IR dir ]
+.RB [ \-nsikBpqd ]
+.RI [ var = value ...]
+.RI [ target ...]
+.SH DESCRIPTION
+.B make
+reads a makefile describing which files are made from which, and how,
+and brings each
+.I target
+up to date: a file is remade, by running its recipe, if it does not
+exist or if one of its prerequisites is newer than it (or was remade).
+Prerequisites are brought up to date first, recursively.
+Without a
+.IR target ,
+it makes the first target of the makefile (one not starting with a dot
+and not a pattern), or the value of
+.B .DEFAULT_GOAL
+if the makefile sets it.
+.PP
+It is a small make in the POSIX style, with much of GNU make's syntax and
+functions, written to build C programs on Eunuchs with
+.BR tcc (1).
+Modification times are compared to the nanosecond.
+.PP
+Without
+.BR \-f ,
+the makefile is the first of
+.IR GNUmakefile ,
+.I makefile
+and
+.I Makefile
+that exists.
+.SH OPTIONS
+Options without a value may be combined, as in
+.BR \-ns .
+.TP
+.BI \-f " makefile"
+Read
+.I makefile
+.RB ( \-
+for standard input).
+Up to eight may be given; they are read in order.
+.TP
+.BI \-C " dir"
+Change to
+.I dir
+(and say so) before reading the makefile.
+.TP
+.B \-n
+Print the commands that would be run, without running them (except
+recipe lines starting with
+.BR + ).
+.TP
+.B \-s
+Do not print the commands as they are run.
+.TP
+.B \-i
+Ignore errors from commands.
+.TP
+.B \-k
+Keep going after an error: make the other targets that do not depend on
+the one that failed.
+.TP
+.B \-B
+Remake every target, whether it is out of date or not.
+.TP
+.B \-q
+Run nothing; exit with status 1 if some target needs remaking, 0 if
+not.
+.TP
+.B \-p
+Print the variables, rules and pattern rules after reading the
+makefiles.
+.TP
+.B \-d
+Say on standard error why each target is remade (it does not exist, it
+is phony, or which prerequisite is newer).
+.TP
+.BR \-j " [\fIn\fR]"
+Accepted and ignored: commands are always run one at a time.
+.TP
+.B \-\-version
+Print the version and exit.
+.PP
+An argument
+.IB var = value
+sets a variable, overriding any assignment to it in the makefile.
+.SH MAKEFILES
+.SS Rules
+.EX
+\fItargets\fP : \fIprerequisites\fP [| \fIorder-only prerequisites\fP]
+	\fIrecipe line\fP
+	...
+.EE
+.PP
+A rule says that each of the
+.I targets
+depends on the
+.IR prerequisites ;
+the recipe lines, each starting with a tab, are the commands that make
+them.
+The recipe may also follow a
+.B ;
+on the rule's line.
+A target may appear in several rules; the prerequisites add up.
+Order-only prerequisites, after
+.BR | ,
+are made first but do not make the target out of date.
+.PP
+Each recipe line is expanded and run on its own with
+.BR "$(SHELL) \-c" ,
+after being printed.
+A line may start with
+.B @
+(do not print it),
+.B \-
+(ignore its failure) or
+.B +
+(run it even with
+.BR \-n ).
+If a line fails,
+.B make
+stops (unless
+.B \-k
+or
+.BR \-i ),
+and deletes the target if the recipe had changed it, unless it is
+.B .PHONY
+or
+.BR .PRECIOUS .
+.PP
+A line ending in a backslash goes on to the next: in a recipe the
+backslash and newline are passed to the shell; elsewhere they become a
+space.
+.B #
+starts a comment outside recipes
+.RB ( \e#
+is a literal
+.BR # );
+in a recipe it goes to the shell.
+.SS Pattern and suffix rules
+A rule whose target contains
+.B %
+is a pattern rule:
+.B %.o: %.c
+says how to make any
+.IB name .o
+from
+.IB name .c\fR,
+the part matched by
+.B %
+(the stem) being the same in both.
+It is used for a target that has no recipe of its own, if its
+prerequisites exist or can be made.
+The makefile's pattern rules are tried before the built-in ones.
+.PP
+Old-style suffix rules,
+.B .c.o:
+and
+.BR .c: ,
+are read as
+.B %.o: %.c
+and
+.BR "%: %.c" ,
+when both suffixes are in
+.BR .SUFFIXES .
+.SS Built-in rules and variables
+.EX
+%.o: %.c        $(COMPILE.c) \-o $@ $<
+%: %.c          $(LINK.c) \-o $@ $^ $(LDLIBS)
+%: %.o          $(LINK.o) \-o $@ $^ $(LDLIBS)
+%.o: %.S        $(CC) $(CPPFLAGS) \-c \-o $@ $<
+%.o: %.s        $(CC) \-c \-o $@ $<
+.EE
+.PP
+with
+.BR "CC = tcc" ,
+.BR "COMPILE.c = $(CC) $(CFLAGS) $(CPPFLAGS) \-c" ,
+.BR "LINK.c = $(CC) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS)" ,
+.BR "LINK.o = $(CC) $(LDFLAGS)" ,
+.BR CFLAGS ,
+.BR CPPFLAGS ,
+.B LDFLAGS
+and
+.B LDLIBS
+empty,
+.BR "AR = tcc \-ar" ,
+.BR "ARFLAGS = rcs" ,
+.BR "RM = rm \-f" ,
+.B "SHELL = /bin/sh"
+and
+.BR "MAKE = make" .
+So with no makefile at all,
+.B make hello
+compiles
+.I hello.c
+into
+.IR hello .
+The rules making a program
+.RB ( % )
+are not used for names with a suffix.
+.B .SUFFIXES
+starts as
+.BR ".out .a .o .c .h .s .S" .
+.SS Variables
+.TP
+.IB var " = " value
+A recursive variable: its value is expanded each time it is used.
+.TP
+.IB var " := " value\fR, " \fIvar\fB ::= \fIvalue
+A simple variable: the value is expanded once, now.
+.TP
+.IB var " += " value
+Append, with a space, keeping the variable's kind.
+.TP
+.IB var " ?= " value
+Set only if the variable is not set at all.
+.TP
+.IB var " != " command
+Run
+.I command
+with the shell and set the variable to its output, newlines turned into
+spaces.
+.PP
+Values are used as
+.BR $( \fIvar\fP ) ,
+.BR ${ \fIvar\fP }
+or, for a one-letter name,
+.BI $ v\fR;
+.B $$
+is a dollar sign.
+.BI $( var : a = b )
+is the value with each word's ending
+.I a
+replaced by
+.IR b ,
+or, if
+.I a
+contains
+.BR % ,
+as
+.B patsubst
+would do it.
+.PP
+The environment's variables are variables too (except
+.B SHELL
+and
+.BR MAKEFLAGS ),
+but assignments in the makefile override them; variables set on the
+command line override the makefile, unless it uses
+.BR override .
+.PP
+In a recipe,
+.B $@
+is the target,
+.B $<
+the first prerequisite,
+.B $^
+all the prerequisites,
+.B $+
+the same,
+.B $?
+those newer than the target, and
+.B $*
+the stem (for an explicit rule, the target without a known suffix);
+.BR $(@D) ,
+.BR $(@F) ,
+.B $(<D)
+and
+.B $(<F)
+(and the same for the others) are their directory and file parts.
+.PP
+.B make
+sets
+.B CURDIR
+(the working directory),
+.B MAKEFILE_LIST
+(the makefiles named or found at the start) and
+.B MAKEFLAGS
+(the letters of
+.BR \-n ,
+.BR \-s ,
+.BR \-i ,
+.B \-k
+and
+.BR \-B ,
+also exported to the environment).
+.SS Functions
+.BI $( function " " arguments )
+calls a function; arguments are separated by commas.
+.TP
+.BI wildcard " patterns"
+The existing files matching the shell patterns
+.RB ( * ,
+.BR ? ,
+.BR [ ... ] ),
+sorted.
+.TP
+.BI patsubst " pattern" , replacement , text
+Words of
+.I text
+matching
+.I pattern
+(with one
+.BR % )
+replaced.
+.TP
+.BI subst " from" , to , text
+Every
+.I from
+in
+.I text
+replaced by
+.IR to .
+.TP
+.BI strip " text\fR, " "\fBfindstring \fIfind\fB,\fIin"
+Blanks squeezed; or
+.I find
+if it is in
+.IR in .
+.TP
+.BI filter " patterns" , text "\fR, " "\fBfilter\-out \fIpatterns\fB,\fItext"
+The words that match, or do not match, any of the patterns.
+.TP
+.BI sort " list"
+Sorted, without duplicates.
+.TP
+.BI dir " names\fR, " "\fBnotdir \fInames\fR, " "\fBsuffix \fInames\fR, " "\fBbasename \fInames"
+The directory parts (with the slash;
+.B ./
+for none), the rest, the suffixes, or the names without their suffixes.
+.TP
+.BI addprefix " prefix" , names "\fR, " "\fBaddsuffix \fIsuffix\fB,\fInames"
+Each name with the prefix or suffix added.
+.TP
+.BI join " list1" , list2
+The words joined pairwise.
+.TP
+.BI word " n" , text "\fR, " "\fBwords \fItext\fR, " "\fBfirstword \fItext\fR, " "\fBlastword \fItext"
+The
+.IR n th
+word, the number of words, the first, the last.
+.TP
+.BI foreach " var" , list , text
+.I text
+expanded for each word of
+.I list
+in
+.IR var .
+.TP
+.BI if " condition" , then\fR[\fB, \fIelse\fR]
+.I then
+if
+.I condition
+is not empty, else
+.IR else .
+.TP
+.BI or " a" , b ", ...\fR, " "\fBand \fIa\fB,\fIb\fB,..."
+.B or
+gives the first argument that is not empty;
+.B and
+gives the last if none is empty, otherwise nothing.
+.TP
+.BI shell " command"
+The output of
+.IR command ,
+newlines turned into spaces.
+.TP
+.BI origin " var"
+Where
+.I var
+came from:
+.BR default ,
+.BR environment ,
+.BR file ,
+.BR "command line" ,
+.B automatic
+or
+.BR undefined .
+.TP
+.BI error " text\fR, " "\fBwarning \fItext\fR, " "\fBinfo \fItext"
+Stop with
+.IR text ;
+print it on standard error with the file and line; print it on
+standard output.
+.SS Directives
+.TP
+.BI include " files\fR, " "\fB\-include \fIfiles\fR, " "\fBsinclude \fIfiles"
+Read other makefiles here (with
+.B \-include
+or
+.BR sinclude ,
+those that do not exist are skipped).
+.TP
+.BI ifeq " (a,b)\fR, " "\fBifeq \fR\(dq\fIa\fR\(dq \(dq\fIb\fR\(dq, " "\fBifneq \fR..., " "\fBifdef \fIvar\fR, " "\fBifndef \fIvar"
+Read the lines up to
+.B else
+or
+.B endif
+only if the expanded strings are equal (or not), or if
+.I var
+has a non-empty value (or not).
+.B else ifeq
+\&... chains conditions.
+.TP
+.BI export " var\fR, " "\fBexport \fIvar \fB= \fIvalue"
+Put the variable, with its value at that point, in the environment of
+the commands.
+.TP
+.BI override " var \fB= \fIvalue"
+Set the variable even if it was set on the command line.
+.TP
+.BR unexport ", " vpath
+Accepted and ignored.
+.SS Special targets
+.TP
+.B .PHONY
+Its prerequisites are not files: they are always remade, and never
+deleted.
+.TP
+.B .PRECIOUS
+Its prerequisites are not deleted when their recipe fails.
+.TP
+.B .SILENT
+With no prerequisites, the same as
+.BR \-s .
+.TP
+.B .IGNORE
+With no prerequisites, the same as
+.BR \-i .
+.TP
+.B .SUFFIXES
+Its prerequisites are added to the known suffixes; with none, the list
+is emptied.
+.SH ENVIRONMENT
+Every environment variable but
+.B SHELL
+and
+.B MAKEFLAGS
+is a
+.B make
+variable.
+.B MAKEFLAGS
+is set for the commands.
+.SH EXIT STATUS
+.TP
+.B 0
+Everything is up to date (or was made).
+.TP
+.B 1
+With
+.BR \-q ,
+some target is out of date.
+.TP
+.B 2
+A command failed, a target could not be made, or the makefile has an
+error.
+.SH EXAMPLES
+A makefile for a program in two files (the indented lines start with a
+tab):
+.PP
+.EX
+CFLAGS = \-Wall \-g
+OBJS = main.o util.o
+
+prog: $(OBJS)
+	$(CC) $(LDFLAGS) \-o $@ $^
+
+main.o util.o: util.h
+
+\&.PHONY: clean
+clean:
+	$(RM) prog $(OBJS)
+.EE
+.PP
+Rebuild the Eunuchs programs from their sources:
+.PP
+.EX
+cd /usr/src && make
+make \-n bin/ls
+make CFLAGS=\-g bin/esh
+.EE
+.SH SEE ALSO
+.BR tcc (1),
+.BR sh (1),
+.BR db (1)
+.SH BUGS
+There is no
+.BR define / endef ,
+no
+.BR call ,
+.BR eval ,
+.BR value ,
+.B abspath
+or
+.B realpath
+function, no target-specific or pattern-specific variables, no
+.B .DEFAULT
+(a target nobody can make is an error), and no
+.BR \-t ,
+.BR \-e ,
+.B \-r
+or
+.BR \-W .
+.PP
+Double-colon rules are read as ordinary rules, and when several rules
+for one target have recipes, the recipes are run one after the other
+instead of the last replacing the others.
+A prerequisite listed twice is kept once, so
+.B $+
+is the same as
+.BR $^ .
+.PP
+.B MAKEFLAGS
+is put in the environment but not read from it, and variables set on
+the command line are not passed on, so a recursive
+.B $(MAKE)
+does not inherit the options or the variables.
+.PP
+Pattern rules are chained only through rules whose prerequisites exist
+or can themselves be made by a rule, at most a few levels deep, and never
+through the match-anything rules.

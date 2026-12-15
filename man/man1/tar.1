@@ -1,0 +1,244 @@
+.TH TAR 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+tar \- create, list and extract tape archives
+.SH SYNOPSIS
+.B tar \-c
+.RB [ \-zvh ]
+.RB [ \-f
+.IR archive ]
+.RB [ \-C
+.IR dir ]
+.RB [ \-\-exclude
+.IR pattern ]
+.IR file ...
+.br
+.B tar \-x
+.RB [ \-zvkmpO ]
+.RB [ \-f
+.IR archive ]
+.RB [ \-C
+.IR dir ]
+.RI [ member ...]
+.br
+.B tar \-t
+.RB [ \-zv ]
+.RB [ \-f
+.IR archive ]
+.RI [ member ...]
+.SH DESCRIPTION
+.B tar
+stores files, with their names, modes, owners and times, in one archive
+file in the POSIX
+.B ustar
+format, lists what is in an archive, and extracts files from one.
+Exactly one of
+.BR \-c ,
+.B \-x
+and
+.B \-t
+must be given.
+.PP
+The options may also be given the old way, as a first argument without a
+dash, with the values of
+.B f
+and
+.B C
+following in the same order:
+.B tar czvf src.tgz src
+is
+.BR "tar \-c \-z \-v \-f src.tgz src" .
+All options must come before the first
+.I file
+or
+.IR member .
+.PP
+Without
+.BR \-f ,
+or with
+.BR "\-f \-" ,
+the archive is written to standard output or read from standard input;
+.B tar
+will not write an archive to a terminal.
+.SS Creating
+.B tar \-c
+adds each
+.I file
+to the archive, and everything below it if it is a directory.
+Leading slashes, and leading
+.BR ./ ,
+are taken off the names stored (with a warning for slashes), so the
+archive always extracts below the working directory.
+.PP
+Regular files, directories, symbolic links (as links, unless
+.BR \-h ),
+character devices and fifos are stored; other files are skipped with a
+message.
+A file with several hard links is stored once, and as a link to the
+first name after that.
+The archive itself is not added.
+Names longer than ustar allows (100 characters, or 155 for the
+directory part plus 100) are stored with GNU
+.B ././@LongLink
+entries, which GNU
+.BR tar ,
+bsdtar and this
+.B tar
+read.
+The archive is padded to a multiple of 10240 bytes, as is traditional.
+.SS Extracting
+.B tar \-x
+creates the files in the archive below the working directory (or
+.IR dir ),
+making the directories they need.
+With
+.I member
+arguments, only the members with those names, below those directories,
+or matching those shell patterns are extracted; a
+.I member
+that matches nothing is reported.
+.PP
+An existing file is removed before a member of the same name is
+written, unless
+.B \-k
+is given.
+Modes and modification times are restored (for directories, at the
+end); owners are restored only when the superuser extracts, by name if
+the name exists here, otherwise by number.
+Leading slashes are taken off names, and a member whose name has a
+.B ..
+component is skipped with a message.
+.PP
+Besides its own archives,
+.B tar
+reads GNU long names and the
+.B path
+and
+.B linkpath
+of POSIX pax headers.
+.SS Listing
+.B tar \-t
+prints the name of each member (or of those named).
+With
+.BR \-v ,
+each line also gives the type and permissions, the owner and group, the
+size, and the modification time in local time, with
+.BI \-> " target"
+for a symbolic link and
+.BI "link to " name
+for a hard link:
+.PP
+.EX
+drwxr\-xr\-x root/root        0 2026\-12\-14 09:12 src/
+\-rw\-r\-\-r\-\- root/root     4021 2026\-12\-14 09:10 src/main.c
+.EE
+.SH OPTIONS
+.TP
+.B \-c
+Create an archive.
+.TP
+.B \-x
+Extract from an archive.
+.TP
+.B \-t
+List an archive.
+.TP
+.BI \-f " archive"
+The archive file;
+.B \-
+is standard input or output.
+When creating, it is made with mode 0644 (less the umask).
+.TP
+.BI \-C " dir"
+Change to
+.I dir
+after opening the archive and before adding or extracting files.
+.TP
+.BR \-z ", " \-\-gzip
+Compress the archive (when creating) or decompress it, by running it
+through
+.BR gzip (1).
+When reading an archive file, a gzip-compressed one is recognised
+without
+.BR \-z ;
+from standard input,
+.B \-z
+is needed.
+.TP
+.BR \-v ", " \-\-verbose
+Name each file as it is added (on standard error) or extracted (on
+standard output); with
+.BR \-t ,
+the long listing.
+.TP
+.B \-h
+Store what symbolic links point to, rather than the links.
+.TP
+.BI \-\-exclude " pattern\fR, " \-\-exclude= pattern
+Do not add files whose name, or last component, matches the shell
+.IR pattern ,
+nor what is below them.
+May be given up to 32 times.
+.TP
+.B \-k
+Do not replace existing files: report them and go on.
+.TP
+.B \-m
+Do not restore modification times; extracted files get the current
+time.
+.TP
+.B \-p
+Accepted for compatibility: modes are always restored.
+.TP
+.B \-O
+Write the contents of the regular files extracted to standard output,
+one after another, instead of creating files.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+A file shrank while it was being added (it was padded with zeros).
+.TP
+.B 2
+Wrong arguments, a file that could not be read or written, a damaged
+archive, a member not found, or
+.B gzip
+failed.
+.SH EXAMPLES
+.EX
+tar \-czf home.tgz \-C /home guest
+tar \-tvf home.tgz
+tar \-xzf home.tgz \-C /tmp
+tar xf src.tar src/main.c \(aq*.h\(aq
+tar \-cf \- src | (cd /mnt/host && tar \-xf \-)
+tar \-xOf src.tar src/README | more
+.EE
+.SH SEE ALSO
+.BR gzip (1),
+.BR cp (1),
+.BR find (1),
+.BR ls (1)
+.SH BUGS
+There are no
+.B \-r
+or
+.B \-u
+(append),
+.BR \-A ,
+.BR \-j ,
+.BR \-J ,
+.BR \-T ,
+.BR \-X ,
+.B \-\-strip\-components
+or most other GNU long options, and no pax headers are written.
+.PP
+Character devices and fifos are stored but cannot be extracted (they
+are skipped with a message).
+A damaged header stops the extraction: there is no search for the next
+good one.
+Only the first 1024 multiply-linked files are remembered when creating.
+.PP
+Set-user-ID and set-group-ID bits are restored even for an ordinary
+user, and nothing stops a member from being written through a symbolic
+link extracted before it; extract only archives you trust.

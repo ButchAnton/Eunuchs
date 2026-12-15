@@ -1,0 +1,51 @@
+.TH CLOSE 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+close \- close a file descriptor
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int close(int " fd );
+.fi
+.SH DESCRIPTION
+.B close
+frees the descriptor
+.I fd
+for reuse.
+The open file it referred to stays open while other descriptors (made by
+.BR dup (2)
+or
+.BR fork (2))
+still refer to it; when the last one is closed the file is released:
+a pipe end is closed (readers then see the end of the file, writers get
+.BR EPIPE ),
+a socket is closed (a TCP connection is shut down), and a file that has
+been removed with
+.BR unlink (2)
+is freed once nothing else uses it.
+.PP
+Closing does not wait for data to reach the disk; see
+.BR sync (2).
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.SH NOTES
+This is system call 57, as on Linux for RISC-V.
+.PP
+All descriptors are closed when a process exits, and those with
+.B FD_CLOEXEC
+set when it calls
+.BR execve (2).
+.SH SEE ALSO
+.BR open (2),
+.BR dup (2),
+.BR fcntl (2),
+.BR pipe (2),
+.BR socket (2),
+.BR shutdown (2)

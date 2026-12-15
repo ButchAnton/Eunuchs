@@ -1,0 +1,55 @@
+.TH CHMOD 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+chmod \- change the permission bits of files
+.SH SYNOPSIS
+.B chmod
+.I octal-mode
+.IR file ...
+.SH DESCRIPTION
+.B chmod
+sets the mode of each
+.I file
+to
+.IR octal-mode ,
+with
+.BR chmod (2).
+The mode is an octal number: the permission bits (owner, group and
+others: 4 read, 2 write, 1 execute), with optionally a fourth digit in
+front for the set-user-id (4), set-group-id (2) and sticky (1) bits.
+Only the file's owner and root may change its mode.
+.PP
+A symbolic link is followed: its target's mode is changed.
+.SH EXIT STATUS
+0 if every file was changed, 1 if any could not be, 2 for fewer than
+two arguments.
+.SH EXAMPLES
+.EX
+chmod 755 /tmp/script
+chmod 600 /home/guest/secret
+chmod 4755 /tmp/prog
+.EE
+.SH SEE ALSO
+.BR chown (1),
+.BR chgrp (1),
+.BR ls (1),
+.BR chmod (2),
+.BR umask (2)
+.SH BUGS
+Symbolic modes such as
+.B u+x
+or
+.B go\-w
+are not understood, and they are not rejected either: the argument is
+read as an octal number as far as it goes, so
+.B "chmod u+x file"
+sets the mode to 0000, and
+.B 75x
+means 075.
+.PP
+There is no
+.BR \-R .
+With fewer than two arguments,
+.B chmod
+prints
+.B "eutils: unknown tool 'chmod'"
+instead of a usage message.

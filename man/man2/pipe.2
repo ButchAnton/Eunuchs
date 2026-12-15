@@ -1,0 +1,106 @@
+.TH PIPE 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+pipe, pipe2 \- create a pipe
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int pipe(int " fds [2]);
+.BI "int pipe2(int " fds "[2], int " flags );
+.fi
+.SH DESCRIPTION
+.B pipe
+creates a pipe, a one-way channel of bytes, and stores two new file
+descriptors in
+.IR fds :
+.I fds[0]
+is the read end and
+.I fds[1]
+the write end.
+What is written to the write end is read, in order, from the read end.
+.PP
+A pipe holds up to 4\~KiB.
+.BR read (2)
+waits while the pipe is empty, then returns what there is; it returns 0
+(end of file) once every descriptor for the write end is closed and the
+pipe is empty.
+.BR write (2)
+waits while the pipe is full and returns once everything is written; if
+every descriptor for the read end is closed, the writer is sent
+.B SIGPIPE
+and the write fails with
+.BR EPIPE .
+Both waits can be interrupted by a signal.
+.BR ppoll (2)
+reports the read end with
+.B POLLIN
+when it holds data and
+.B POLLHUP
+when it has no writers, and the write end with
+.B POLLOUT
+when there is room and
+.B POLLERR
+when it has no readers.
+.PP
+The descriptors are the two lowest free ones.
+They are shared with children made by
+.BR fork (2),
+which is how a shell connects two commands.
+.PP
+.B pipe2
+takes
+.IR flags :
+.B O_CLOEXEC
+sets close-on-exec on both descriptors.
+Other flags are ignored.
+.B pipe
+is
+.B pipe2
+with
+.I flags
+0.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EFAULT
+.I fds
+is not writable memory of the process.
+.TP
+.B EMFILE
+The process does not have two free descriptors.
+.TP
+.B ENOMEM
+The kernel could not allocate the pipe.
+.SH NOTES
+.B pipe2
+is system call 59, as on Linux for RISC-V; there is no
+.B pipe
+system call.
+.PP
+.BR fstat (2)
+of either end reports
+.B S_IFIFO
+with mode 0600 and nothing else.
+The pipes in use are listed in
+.I /proc/pipes
+.RB ( proc (5)).
+.SH SEE ALSO
+.BR read (2),
+.BR write (2),
+.BR close (2),
+.BR dup (2),
+.BR fork (2),
+.BR ppoll (2),
+.BR sh (1)
+.SH BUGS
+.B O_NONBLOCK
+is ignored, in
+.I flags
+and when set later with
+.BR fcntl (2):
+reads and writes always wait.
+.PP
+There are no named pipes (FIFOs in the filesystem).

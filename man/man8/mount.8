@@ -1,0 +1,186 @@
+.TH MOUNT 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mount \- mount a filesystem, or list the mounted ones
+.SH SYNOPSIS
+.B mount
+.br
+.B mount
+.RB [ \-t
+.IR type ]
+.RB [ \-o
+.IR options ]
+.I source directory
+.SH DESCRIPTION
+Without arguments,
+.B mount
+lists every mounted filesystem, one per line, in the order they were
+mounted, from
+.I /proc/mounts
+.RB ( proc (5)):
+.PP
+.EX
+disk0p3 on / type efs (rw)
+disk0p4 on /home type efs (rw)
+disk0p1 on /boot type efs (rw)
+disk0p2 on /boot.old type efs (rw)
+devfs on /dev type devfs (rw)
+proc on /proc type proc (rw)
+host on /mnt/host type 9p (rw)
+.EE
+.PP
+With a
+.I source
+and a
+.IR directory ,
+it mounts the filesystem
+.I source
+on
+.IR directory ,
+which must exist, be a directory, and have nothing mounted on it already;
+its contents are hidden until the filesystem is unmounted with
+.BR umount (8).
+Only root may mount.
+.PP
+The
+.I type
+says what
+.I source
+is:
+.TP
+.B efs
+The default.
+.I source
+is a disk volume
+.RB ( disk (4)):
+its name, such as
+.B disk0p4
+or
+.BR /dev/disk0p4 ,
+or its GPT partition name, such as
+.BR home .
+It must hold an efs filesystem
+.RB ( efs (5)),
+and must not be mounted already or be the swap space.
+.TP
+.B devfs
+The devices
+.RB ( /dev ).
+.I source
+is ignored; a
+.I source
+of
+.B devfs
+chooses this type without
+.BR \-t .
+.TP
+.BR proc " (or " procfs )
+The kernel's process and status files
+.RB ( proc (5)).
+.I source
+is ignored; a
+.I source
+of
+.B proc
+chooses this type without
+.BR \-t .
+.TP
+.B 9p
+A directory of the host shared through QEMU (virtio-9p).
+.I source
+is the share's tag, such as
+.BR host .
+.PP
+At boot the kernel mounts the root volume on
+.IR / ,
+the volumes named
+.BR home ,
+.B boot
+and
+.B boot.old
+on
+.IR /home ,
+.I /boot
+and
+.IR /boot.old ,
+devfs on
+.IR /dev ,
+proc on
+.IR /proc ,
+and each 9P share on
+.BI /mnt/ tag
+(the one
+.B make run
+gives is
+.IR /mnt/host ).
+.SH OPTIONS
+.TP
+.BI \-t " type"
+The filesystem type:
+.BR efs ,
+.BR devfs ,
+.B proc
+or
+.BR 9p .
+.TP
+.BI \-o " options"
+Accepted and ignored: every filesystem is mounted read-write.
+.SH FILES
+.TP
+.I /proc/mounts
+The mounted filesystems: source, directory, type, options.
+.SH EXIT STATUS
+0 on success; 1 if the filesystem cannot be mounted or for a usage
+error.
+.SH EXAMPLES
+.EX
+mount
+umount /boot.old
+mount boot.old /mnt
+mkdir /tmp/p; mount proc /tmp/p
+.EE
+.SH NOTES
+An error is reported on the standard error with the
+.I source
+and the
+.IR directory ;
+the usual reasons are:
+.TP
+.B no such volume or filesystem type
+There is no volume or share called
+.IR source ,
+or
+.I type
+is not one of the four.
+.TP
+.B Device or resource busy
+The volume is mounted already or is the swap space, or something is
+mounted on
+.I directory
+already.
+.TP
+.B Invalid argument
+The volume does not hold an efs filesystem.
+.TP
+.B Operation not permitted
+The caller is not root.
+.SH SEE ALSO
+.BR umount (8),
+.BR df (1),
+.BR mount (2),
+.BR disk (4),
+.BR efs (5),
+.BR proc (5),
+.BR hier (7)
+.SH BUGS
+There is no
+.I /etc/fstab
+and no
+.BR \-a :
+filesystems mounted by hand are not mounted again after a reboot.
+There are no mount options: no read-only mounts, no
+.BR nosuid .
+.PP
+A
+.I directory
+whose full path name is 64 characters or longer cannot be used
+.RB ( ENAMETOOLONG ).

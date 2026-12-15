@@ -1,0 +1,145 @@
+.TH DISK 4 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+disk \- disks and their volumes
+.SH SYNOPSIS
+.B /dev/disk0
+.br
+.B /dev/disk1
+.br
+.BI /dev/disk N p M
+.SH DESCRIPTION
+Eunuchs finds up to four virtio block devices (disks), numbered from 0 in the
+order of QEMU's virtio-mmio slots, which need not be the order of the
+.B \-drive
+options on QEMU's command line.
+.B make run
+attaches one,
+.IR disk.img ;
+.BR "make test"
+attaches
+.IR build/fs.img .
+.PP
+At boot the kernel reads each disk's GUID partition table (GPT) and makes
+every partition in it a
+.IR volume :
+.BI disk N p M
+is partition
+.I M
+of disk
+.IR N ,
+numbered by its place in the table from 1 (so an unused entry leaves a
+gap).
+A disk without a valid table is one volume, the whole disk, called
+.BI disk N .
+If the primary table is damaged the backup copy at the end of the disk is
+used; the kernel never writes a partition table.
+At most 16 volumes are used in all.
+.PP
+Each volume is named by its GPT partition name.
+The disk image made by the Makefile has five partitions on disk 0:
+.TP
+.BR disk0p1 " boot"
+16 MiB, efs, mounted on
+.IR /boot :
+the kernel the boot loader starts.
+.TP
+.BR disk0p2 " boot.old"
+16 MiB, efs, mounted on
+.IR /boot.old :
+the previous kernel, booted if the first one is missing or bad.
+.TP
+.BR disk0p3 " root"
+64 MiB, efs, mounted on
+.IR / .
+.TP
+.BR disk0p4 " home"
+64 MiB, efs, mounted on
+.IR /home .
+.TP
+.BR disk0p5 " swap"
+128 MiB of swap space, not a filesystem
+.RB ( swapon (8)).
+.PP
+The root filesystem is the volume whose partition name (or else efs label)
+is
+.BR root ;
+failing that, the first efs volume that is not a boot slot.
+The filesystem format and the partition table are described in
+.BR efs (5).
+.SS Device files
+.I /dev/disk0
+and
+.I /dev/disk1
+are whole disks (each exists only if that disk is attached), and
+.I /dev/disk0p1
+and so on are the partitions.
+A whole-disk volume has no node of its own: it is its disk's node.
+They are character devices of mode 0440 owned by root, so only root can
+read them, and they are read-only: opening one for writing fails with
+.BR EACCES .
+.BR stat (2)
+reports the size in bytes.
+.PP
+Reads return the bytes of the disk or partition, from the start, in order;
+the devices cannot be seeked
+.RB ( lseek
+fails with
+.BR ESPIPE ),
+so to look at the middle, read up to it
+.RB ( dd (1)
+with
+.B skip=
+does).
+.PP
+Volumes are also what
+.BR mount (8)
+takes as a source, by name
+.RB ( disk0p4
+or
+.BR /dev/disk0p4 )
+or by partition name
+.RB ( home ).
+.SH FILES
+.TP
+.I /dev/disk0 /dev/disk1
+Whole disks.
+.TP
+.I /dev/disk0p1 ...
+Partitions.
+.TP
+.I /proc/blk
+Every disk with its volumes, sizes and I/O statistics
+.RB ( proc (5)).
+.SH EXAMPLES
+The GPT header in sector 1:
+.PP
+.EX
+dd if=/dev/disk0 bs=512 skip=1 count=1 | xxd | head \-2
+.EE
+.PP
+The efs superblock of the root partition (block 1):
+.PP
+.EX
+dd if=/dev/disk0p3 bs=4096 skip=1 count=1 | od \-A x \-t x4 | head \-4
+.EE
+.SH SEE ALSO
+.BR dd (1),
+.BR efs (5),
+.BR mount (8),
+.BR swapon (8),
+.BR proc (5),
+.BR hier (7)
+.SH BUGS
+The disks cannot be written through
+.IR /dev ,
+not even by root, and cannot be seeked.
+.PP
+Disks 2 and 3, which the driver supports, have no whole-disk node (their
+partitions do).
+.PP
+A failed copy to the caller's buffer before any byte was read is reported
+as
+.B EIO
+rather than
+.BR EFAULT ,
+and so is a zero-length read.

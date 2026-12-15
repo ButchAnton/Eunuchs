@@ -1,0 +1,513 @@
+.TH CURSES 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+curses, initscr, endwin, newwin, delwin, cbreak, raw, noecho, keypad, nodelay, timeout, refresh, wrefresh, erase, clear, move, addch, addstr, printw, mvprintw, wprintw, mvwprintw, attron, attroff, init_pair, start_color, box, getch, wgetch \- full-screen terminal programs
+.SH SYNOPSIS
+.nf
+.B #include <curses.h>
+.PP
+.B WINDOW *initscr(void);
+.B int endwin(void);
+.B bool isendwin(void);
+.BI "WINDOW *newwin(int " rows ", int " cols ", int " y ", int " x );
+.BI "int delwin(WINDOW *" w );
+.PP
+.B int cbreak(void);
+.B int nocbreak(void);
+.B int raw(void);
+.B int noraw(void);
+.B int echo(void);
+.B int noecho(void);
+.BI "int keypad(WINDOW *" w ", bool " on );
+.BI "int nodelay(WINDOW *" w ", bool " on );
+.BI "void timeout(int " ms );
+.BI "void wtimeout(WINDOW *" w ", int " ms );
+.BI "int curs_set(int " visibility );
+.BI "int napms(int " ms );
+.B int beep(void);
+.B int flushinp(void);
+.PP
+.B int start_color(void);
+.B bool has_colors(void);
+.B int use_default_colors(void);
+.BI "int init_pair(short " pair ", short " fg ", short " bg );
+.PP
+.B int refresh(void);
+.BI "int wrefresh(WINDOW *" w );
+.B int doupdate(void);
+.B int erase(void);
+.BI "int werase(WINDOW *" w );
+.B int clear(void);
+.BI "int wclear(WINDOW *" w );
+.BI "int clearok(WINDOW *" w ", bool " on );
+.B int clrtoeol(void);
+.BI "int wclrtoeol(WINDOW *" w );
+.B int clrtobot(void);
+.BI "int wclrtobot(WINDOW *" w );
+.PP
+.BI "int move(int " y ", int " x );
+.BI "int wmove(WINDOW *" w ", int " y ", int " x );
+.BI "int addch(chtype " c );
+.BI "int waddch(WINDOW *" w ", chtype " c );
+.BI "int mvaddch(int " y ", int " x ", chtype " c );
+.BI "int mvwaddch(WINDOW *" w ", int " y ", int " x ", chtype " c );
+.BI "int addstr(const char *" s );
+.BI "int addnstr(const char *" s ", int " n );
+.BI "int waddstr(WINDOW *" w ", const char *" s );
+.BI "int waddnstr(WINDOW *" w ", const char *" s ", int " n );
+.BI "int mvaddstr(int " y ", int " x ", const char *" s );
+.BI "int mvaddnstr(int " y ", int " x ", const char *" s ", int " n );
+.BI "int mvwaddstr(WINDOW *" w ", int " y ", int " x ", const char *" s );
+.BI "int printw(const char *" fmt ", ...);"
+.BI "int wprintw(WINDOW *" w ", const char *" fmt ", ...);"
+.BI "int mvprintw(int " y ", int " x ", const char *" fmt ", ...);"
+.BI "int mvwprintw(WINDOW *" w ", int " y ", int " x ", const char *" fmt ", ...);"
+.BI "int vw_printw(WINDOW *" w ", const char *" fmt ", va_list " ap );
+.BI "int hline(chtype " c ", int " n );
+.BI "int whline(WINDOW *" w ", chtype " c ", int " n );
+.BI "int mvhline(int " y ", int " x ", chtype " c ", int " n );
+.BI "int wvline(WINDOW *" w ", chtype " c ", int " n );
+.BI "int mvvline(int " y ", int " x ", chtype " c ", int " n );
+.BI "int box(WINDOW *" w ", chtype " v ", chtype " h );
+.PP
+.BI "int attron(attr_t " a );
+.BI "int attroff(attr_t " a );
+.BI "int attrset(attr_t " a );
+.BI "int wattron(WINDOW *" w ", attr_t " a );
+.BI "int wattroff(WINDOW *" w ", attr_t " a );
+.BI "int wattrset(WINDOW *" w ", attr_t " a );
+.B int standout(void);
+.B int standend(void);
+.BI "int wbkgdset_attr(WINDOW *" w ", attr_t " a );
+.PP
+.B int getch(void);
+.BI "int wgetch(WINDOW *" w );
+.BI "int ungetch(int " c );
+.PP
+.BI "getyx(" w ", " y ", " x );
+.BI "getmaxyx(" w ", " y ", " x );
+.BI "getbegyx(" w ", " y ", " x );
+.PP
+.B extern WINDOW *stdscr;
+.B extern int LINES, COLS, COLORS, COLOR_PAIRS;
+.fi
+.SH DESCRIPTION
+This is a small subset of the curses library, written for
+.BR top ,
+that drives the terminal with ANSI (VT100 and xterm) escape sequences.
+There is no terminfo: every terminal is assumed to understand them.
+Only programs that call these functions link them in.
+.SS The screen and windows
+.B initscr
+starts curses: it saves the terminal's settings, switches to the
+terminal's alternate screen (so the shell's text is back after
+.BR endwin ),
+finds the screen size, and creates
+.IR stdscr ,
+a window covering the whole screen.
+It does not change the input mode: call
+.B cbreak
+or
+.B raw
+and
+.B noecho
+yourself.
+If standard input is not a terminal,
+.B initscr
+prints a message and exits with status 1.
+.PP
+.B endwin
+puts the cursor on the last line, leaves the alternate screen, and
+restores the saved settings (discarding typed-ahead input).
+It is also called at
+.BR exit (3)
+if the program did not call it.
+Call
+.B initscr
+again to resume.
+.PP
+The size comes from the terminal
+.RB ( TIOCGWINSZ ;
+the shell measures the serial console), overridden by the
+.B LINES
+and
+.B COLUMNS
+environment variables, else 24 by 80; it is at most 300 by 500.
+.B LINES
+and
+.B COLS
+hold it.
+.PP
+There is one virtual screen.
+A window is a rectangle of it: drawing in a window changes the virtual
+screen directly.
+.B newwin
+makes a window of
+.I rows
+by
+.I cols
+at line
+.I y
+and column
+.I x
+(a 0 size reaches the bottom or right edge);
+.B delwin
+frees it.
+Windows do not keep their own contents, so overlapping windows overwrite
+each other.
+.PP
+.B refresh
+(and
+.B wrefresh
+of any window, and
+.BR doupdate )
+compares the virtual screen with what the terminal shows, sends only the
+cells that changed, in one
+.BR write (2),
+and leaves the cursor at the cursor position of
+.IR stdscr .
+.B clear
+erases
+.I stdscr
+and makes the next refresh repaint the whole terminal;
+.B clearok
+with a true
+.I on
+forces that repaint too.
+.SS Drawing
+Each window has a cursor.
+.B move
+and
+.B wmove
+set it (0, 0 is the top left of the window); they fail if the position
+is outside the window.
+.B getyx
+stores it in
+.I y
+and
+.IR x ,
+.B getmaxyx
+the window's size, and
+.B getbegyx
+its position on the screen (these three are macros, so pass the
+variables, not their addresses).
+.PP
+.B addch
+puts a character at the cursor and moves the cursor on; at the right
+edge it goes to the start of the next line, and at the bottom right it
+stays there (windows never scroll).
+A newline clears the rest of the line and goes to the start of the next;
+a tab advances to the next multiple of 8 columns; other control
+characters are shown as
+.BR ? .
+.B addstr
+puts a string, which is UTF-8;
+.B addnstr
+at most
+.I n
+characters of it (all if
+.I n
+is negative).
+.B printw
+formats with
+.BR printf (3)
+(up to 1023 bytes) and adds the result.
+The
+.B mv
+forms move first, and do nothing if the move fails; the
+.B w
+forms take a window, the others use
+.IR stdscr .
+.PP
+.B erase
+fills the window with blanks and moves the cursor home;
+.B clrtoeol
+and
+.B clrtobot
+blank from the cursor to the end of the line or of the window.
+.B hline
+and
+.B vline
+draw
+.I n
+copies of
+.I c
+to the right of or below the cursor without moving it;
+.B box
+draws a border around the window's edge.
+For all three, a
+.I c
+(or
+.I v
+or
+.IR h )
+of 0 means the line-drawing character.
+.SS Characters and attributes
+A
+.I chtype
+is an
+.IR "unsigned long" :
+a Unicode code point in the low 32 bits, the attributes
+.BR A_BOLD ,
+.BR A_DIM ,
+.BR A_UNDERLINE ,
+.BR A_REVERSE ,
+.BR A_BLINK ,
+.B A_ITALIC
+and
+.B A_STANDOUT
+(reverse and bold) above them, and a color pair,
+.BI COLOR_PAIR( n )\fR,
+in bits 40 to 47
+.RB ( A_CHARTEXT ,
+.B A_ATTRIBUTES
+and
+.B A_COLOR
+are the masks).
+.B attron
+turns attributes on for what is drawn next,
+.B attroff
+off, and
+.B attrset
+sets them all;
+.B standout
+and
+.B standend
+turn standout on and everything off.
+.B wbkgdset_attr
+(a Eunuchs name) sets the attributes used to blank cells when erasing.
+.PP
+.BR ACS_HLINE ,
+.BR ACS_VLINE ,
+.BR ACS_ULCORNER ,
+.BR ACS_URCORNER ,
+.BR ACS_LLCORNER ,
+.BR ACS_LRCORNER ,
+.BR ACS_LTEE ,
+.BR ACS_RTEE ,
+.BR ACS_TTEE ,
+.BR ACS_BTEE ,
+.BR ACS_PLUS ,
+.B ACS_BLOCK
+(a full block, for bars),
+.B ACS_CKBOARD
+(a shaded block) and
+.B ACS_BULLET
+are Unicode box-drawing characters, or ASCII ones if the environment
+variable
+.B CURSES_ASCII
+is set when
+.B initscr
+is called.
+.SS Colors
+.B start_color
+enables colors.
+.B init_pair
+defines pair
+.I pair
+(1 to 63) as foreground
+.I fg
+on background
+.IR bg ,
+each one of
+.BR COLOR_BLACK ,
+.BR COLOR_RED ,
+.BR COLOR_GREEN ,
+.BR COLOR_YELLOW ,
+.BR COLOR_BLUE ,
+.BR COLOR_MAGENTA ,
+.BR COLOR_CYAN ,
+.B COLOR_WHITE
+(0 to 7), 8 to 15 for their bright versions, or \-1 for the terminal's
+default color.
+Pair 0 is the terminal's default colors.
+.B COLORS
+is 16 and
+.B COLOR_PAIRS
+64.
+.B has_colors
+is true unless
+.B TERM
+is
+.BR dumb ;
+.B use_default_colors
+does nothing (\-1 always works).
+.SS Input
+.B cbreak
+turns off line editing, so each key is available at once;
+.B raw
+also turns off the signal keys (Ctrl-C, Ctrl-Z), flow control and the
+translation of carriage return.
+.B echo
+and
+.B noecho
+turn the terminal's echo on and off.
+.B nocbreak
+and
+.B noraw
+undo them.
+.PP
+.B getch
+reads a key.
+By default it waits;
+.B nodelay
+makes it return
+.B ERR
+at once if no key is waiting, and
+.BI timeout( ms )
+makes it wait at most
+.I ms
+milliseconds (\-1 to wait for ever, 0 like
+.BR nodelay ).
+With
+.B keypad
+on, it decodes the escape sequences of special keys into
+.BR KEY_UP ,
+.BR KEY_DOWN ,
+.BR KEY_LEFT ,
+.BR KEY_RIGHT ,
+.BR KEY_HOME ,
+.BR KEY_END ,
+.BR KEY_PPAGE ,
+.BR KEY_NPAGE ,
+.BR KEY_IC ,
+.B KEY_DC
+and
+.BI KEY_F( n )
+for F1 to F12, returns
+.B KEY_BACKSPACE
+for Delete and Backspace, and
+.B \(aq\en\(aq
+for Enter when carriage return is not translated.
+It waits 60 ms after an Escape to tell a lone Escape (returned as 27)
+from a sequence; Alt with a key gives the key's code plus 0x200.
+.PP
+While it waits,
+.B getch
+checks the terminal size every half second; when it has changed, it
+makes a new blank screen of the new size, updates
+.B LINES
+and
+.BR COLS ,
+and returns
+.BR KEY_RESIZE ,
+and the program should redraw everything.
+.B ungetch
+pushes back one key for the next
+.BR getch ;
+.B flushinp
+discards typed-ahead input.
+.PP
+.B curs_set
+hides (0) or shows (1) the cursor and returns the previous setting;
+.B napms
+sleeps for
+.I ms
+milliseconds;
+.B beep
+rings the bell.
+.SS Job control
+On Ctrl-Z
+.RB ( SIGTSTP ),
+the terminal is restored before the process stops; when it continues,
+the screen is set up again and
+.B KEY_RESIZE
+is returned by the next
+.BR getch ,
+so the program redraws.
+.SH RETURN VALUE
+Most functions return
+.B OK
+(0), or
+.B ERR
+(\-1) if, for example, a position is outside the window.
+.B getch
+returns the key, or
+.B ERR
+if none came in time.
+.B initscr
+and
+.B newwin
+return the window (NULL if
+.B newwin
+has no memory).
+.SH ENVIRONMENT
+.TP
+.BR LINES ", " COLUMNS
+override the terminal's size.
+.TP
+.B CURSES_ASCII
+draw lines and blocks with ASCII characters.
+.TP
+.B TERM
+if
+.BR dumb ,
+.B has_colors
+is false.
+.SH EXAMPLES
+.EX
+#include <curses.h>
+
+int main(void)
+{
+    initscr();
+    cbreak();
+    noecho();
+    keypad(stdscr, true);
+    timeout(1000);
+    for (int n = 0;; n++) {
+        erase();
+        box(stdscr, 0, 0);
+        mvprintw(1, 2, "tick %d (q quits)", n);
+        refresh();
+        int c = getch();
+        if (c == \(aqq\(aq)
+            break;
+    }
+    endwin();
+    return 0;
+}
+.EE
+.SH SEE ALSO
+.BR termios (3),
+.BR tty (4),
+.BR console (4)
+.SH BUGS
+This is not ncurses.
+Missing, among much else: scrolling
+.RB ( scrollok ,
+.BR scroll ),
+sub-windows and pads, windows that keep their own contents,
+.B getstr
+and other input of strings,
+.BR wbkgd ,
+.BR mvwin ,
+.BR touchwin ,
+.BR attr_get ,
+.B color_content
+and
+.BR init_color ,
+mouse input,
+.BR halfdelay ,
+.BR KEY_ENTER
+(defined, never returned), and soft labels.
+.PP
+.B getch
+does not refresh the screen first, as other curses do: call
+.B refresh
+before reading.
+.B refresh
+after
+.B endwin
+does nothing rather than resuming.
+.B wrefresh
+and
+.B doupdate
+redraw the whole screen, not one window, and the terminal's cursor is
+always left at
+.IR stdscr 's
+cursor.
+.B echo
+is the terminal's echo, not curses echoing into the window.
+The drawing functions return
+.B OK
+even when the text did not fit.

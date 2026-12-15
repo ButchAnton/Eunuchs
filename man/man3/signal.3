@@ -1,0 +1,96 @@
+.TH SIGNAL 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+signal \- set what a signal does
+.SH SYNOPSIS
+.nf
+.B #include <signal.h>
+.PP
+.B typedef void (*sighandler_t)(int);
+.PP
+.BI "sighandler_t signal(int " sig ", sighandler_t " handler );
+.fi
+.SH DESCRIPTION
+.B signal
+sets the action for the signal
+.I sig
+(see
+.BR signal (7)
+for the list) to
+.IR handler :
+.B SIG_DFL
+for the default action,
+.B SIG_IGN
+to ignore the signal, or a function to call with the signal number when
+it arrives.
+.PP
+It is
+.BR sigaction (2)
+with an empty
+.I sa_mask
+and no flags.
+So, as on System V and unlike glibc and BSD,
+.B SA_RESTART
+is not set: a slow system call (such as a
+.BR read (2)
+from a terminal or pipe) interrupted by the handler fails with
+.BR EINTR .
+The handler stays installed after it is called, and the signal is
+blocked while it runs.
+Use
+.BR sigaction (2)
+for any other behaviour.
+.PP
+The library installs every handler with its own return trampoline
+.RB ( sa_restorer ),
+which the kernel requires; so set handlers through
+.B signal
+or the library's
+.BR sigaction ,
+not with a raw system call.
+.SH RETURN VALUE
+The previous handler, or
+.B SIG_ERR
+with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I sig
+is not a valid signal, or is
+.B SIGKILL
+or
+.BR SIGSTOP .
+.SH EXAMPLES
+.EX
+static volatile int stop;
+static void on_term(int sig) { stop = 1; }
+\&...
+signal(SIGTERM, on_term);
+signal(SIGPIPE, SIG_IGN);
+while (!stop)
+    work();
+.EE
+.SH NOTES
+A handler may use floating point; the kernel saves and restores the
+floating-point registers around it.
+It should save and restore
+.I errno
+if it makes calls that can change it, and should not call
+.BR malloc (3)
+or stdio functions that the interrupted code may be in the middle of.
+.SH SEE ALSO
+.BR sigaction (2),
+.BR sigprocmask (2),
+.BR kill (2),
+.BR raise (3),
+.BR sigsetops (3),
+.BR strsignal (3),
+.BR signal (7)
+.SH BUGS
+.I <signal.h>
+does not define
+.IR sig_atomic_t ;
+use a
+.B volatile int
+for flags set by handlers.

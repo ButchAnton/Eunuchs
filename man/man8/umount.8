@@ -1,0 +1,76 @@
+.TH UMOUNT 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+umount \- unmount filesystems
+.SH SYNOPSIS
+.B umount
+.RI { directory | source }...
+.SH DESCRIPTION
+.B umount
+unmounts each filesystem named, so that the directory it was mounted on
+shows its own contents again.
+Each argument is either the
+.I directory
+a filesystem is mounted on, or, if it does not start with
+.BR / ,
+the
+.I source
+it was mounted from, as
+.BR mount (8)
+lists it (a volume such as
+.BR disk0p4 ,
+.BR proc ,
+.BR devfs ,
+or a 9P tag).
+An argument that is neither is taken as a directory relative to the
+working directory.
+Only root may unmount.
+.PP
+The kernel first writes the filesystem's changed pages back and syncs it,
+so nothing written to it is lost.
+It refuses
+.RB ( EBUSY )
+while anything still uses the filesystem: an open file, a process's
+working directory, a memory mapping, or another filesystem mounted inside
+it.
+The root filesystem cannot be unmounted.
+.PP
+The arguments are handled in order, and an error with one does not stop
+the others.
+.SH EXIT STATUS
+0 if every filesystem was unmounted; 1 otherwise, or for a usage error
+(no arguments).
+.SH EXAMPLES
+.EX
+umount /home
+umount disk0p4
+.EE
+.SH NOTES
+An error is reported on the standard error with the argument; the usual
+reasons are
+.B target is busy
+(something still uses it, or it is
+.IR / ),
+.B not mounted
+(the directory is not the top of a mounted filesystem), and
+.B Operation not permitted
+(the caller is not root).
+.SH SEE ALSO
+.BR mount (8),
+.BR umount2 (2),
+.BR proc (5)
+.SH BUGS
+There are no options: no
+.B \-f
+to force it, no
+.B \-l
+to detach a busy filesystem, no
+.BR \-a .
+Nothing says which process keeps a filesystem busy; look through
+.BI /proc/ pid /fds
+.RB ( proc (5)).
+.PP
+If several mounts have the same
+.I source
+(two
+.B proc
+mounts, say), the one mounted last is unmounted.

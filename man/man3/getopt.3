@@ -1,0 +1,119 @@
+.TH GETOPT 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getopt, optarg, optind, opterr, optopt \- parse command-line options
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int getopt(int " argc ", char *const " argv "[], const char *" optstring );
+.PP
+.B extern char *optarg;
+.B extern int optind, opterr, optopt;
+.fi
+.SH DESCRIPTION
+.B getopt
+returns the program's options one at a time.
+.I argc
+and
+.I argv
+are
+.BR main 's;
+.I optstring
+lists the option letters, each followed by
+.B :
+if the option takes an argument.
+.PP
+Options are arguments that start with
+.B \-
+(but are not just
+.BR \- ).
+Several can share one argument
+.RB ( "\-ab"
+is
+.BR "\-a \-b" ).
+An option's argument is the rest of its word
+.RB ( \-ofile )
+or, if that is empty, the next word
+.RB ( "\-o file" );
+.B getopt
+sets
+.I optarg
+to it.
+.PP
+.I optind
+is the index of the next element of
+.I argv
+to look at; it starts at 1.
+.B getopt
+stops at the first argument that is not an option, or after
+.B \-\-
+(which it skips), and returns \-1; the remaining operands then start at
+.IR argv [ optind ].
+Setting
+.I optind
+to 0 restarts the parse from the beginning.
+.PP
+For a letter not in
+.IR optstring ,
+or an option whose argument is missing,
+.B getopt
+sets
+.I optopt
+to the letter, prints a message on standard error such as
+.IP
+.B "prog: unknown option \-\- \(aqx\(aq"
+.br
+.B "prog: option requires an argument \-\- \(aqo\(aq"
+.PP
+and returns
+.BR ? .
+Setting
+.I opterr
+to 0 suppresses the messages.
+If
+.I optstring
+starts with
+.BR : ,
+the messages are suppressed too, and a missing argument returns
+.B :
+instead of
+.BR ? .
+.SH RETURN VALUE
+The option letter,
+.B ?
+or
+.B :
+as above, or \-1 when there are no more options.
+.SH EXAMPLES
+.EX
+int c, verbose = 0;
+const char *out = "a.out";
+while ((c = getopt(argc, argv, "vo:")) != \-1) {
+    switch (c) {
+    case \(aqv\(aq: verbose = 1; break;
+    case \(aqo\(aq: out = optarg; break;
+    default:
+        fprintf(stderr, "usage: %s [\-v] [\-o file] file...\en", argv[0]);
+        exit(2);
+    }
+}
+argc \-= optind;
+argv += optind;
+.EE
+.SH NOTES
+This is POSIX behaviour: arguments are not reordered, so options after
+the first operand are taken as operands, as on BSD (GNU's
+.B getopt
+moves them to the front).
+There is no
+.B ::
+for an optional argument, no
+.B +
+or
+.B \-
+at the start of
+.IR optstring ,
+and no
+.BR getopt_long .
+.SH SEE ALSO
+.BR intro (1)

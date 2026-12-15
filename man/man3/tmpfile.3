@@ -1,0 +1,54 @@
+.TH TMPFILE 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+tmpfile, tmpnam \- temporary files
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.B FILE *tmpfile(void);
+.BI "char *tmpnam(char *" s );
+.fi
+.SH DESCRIPTION
+.B tmpfile
+creates a new file in
+.I /tmp
+(mode 0600, with
+.BR O_EXCL ),
+removes its name at once, and returns a stream open for reading and
+writing on it.
+The file disappears when the stream is closed or the process ends.
+.PP
+.B tmpnam
+makes a file name that is probably not in use,
+.BI /tmp/tmp pid . n
+where
+.I n
+counts up with each call.
+It stores the name in
+.IR s ,
+which must have room for
+.B L_tmpnam
+(32) bytes, or, if
+.I s
+is NULL, in a static buffer that the next call overwrites.
+.SH RETURN VALUE
+.B tmpfile
+returns the stream, or NULL if no file could be created after 100 names
+were tried.
+.B tmpnam
+returns the name.
+.SH FILES
+.TP
+.I /tmp
+where the files are made.
+.SH NOTES
+A name from
+.B tmpnam
+can be taken by another process before it is used; prefer
+.B tmpfile
+or
+.BR mkstemp (3).
+.SH SEE ALSO
+.BR mkstemp (3),
+.BR fopen (3),
+.BR stdio (3)

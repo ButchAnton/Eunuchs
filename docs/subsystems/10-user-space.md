@@ -373,6 +373,14 @@ Both keep what they have read in memory, so they scroll backward as well as forw
 
 **Not available:** regular expressions beyond grep's subset, following a growing file (`F`), an editor (`v`), and the alternate screen: after `less` quits, its last screen stays visible, as with `less -X`.
 
+### The manual: man, apropos, whatis
+
+The image has a manual in `/usr/share/man/manN/NAME.N`: a page for every command in `/bin` (sections 1 and 8), every system call (2), the C library (3), the devices in `/dev` (4), file formats such as `/etc/passwd`, efs and `/proc` (5), and overviews (7: `eunuchs`, `hier`, `signal`, `regex`, `bootparam`, `monitor`, `selfhost`, `path_resolution`, `man`, ...). Each section has an `intro` page listing it. The sources are in `man/manN/` of the tree (the Makefile's `MAN_PAGES` installs them); `man/README.md` is the style guide.
+
+**`man`** (`user/bin/man.c`; `apropos` and `whatis` are links to it) finds `NAME.N` in each `MANPATH` directory (default `/usr/share/man`), trying the sections in the order 1 8 2 3 4 5 7 unless one is given (`man 2 read`), and follows a page that is only `.so manN/OTHER.N` (the aliases: `gunzip.1`, `fstat.2`, `fprintf.3`, ...). The formatter takes man(7) roff, the macros and escapes in `man(7)` (`.TH .SH .SS .PP .TP .TQ .IP .RS/.RE`, the font requests, `.nf/.fi`, `.EX/.EE`, `\f`, `\(xx`, ...): it fills and wraps text to the terminal's width (`TIOCGWINSZ`, at most 100 columns; `MANWIDTH` overrides), sets a `.TP` body beside its tag when the tag is short enough, and puts the `.TH` title and footer lines at the top and bottom. On a terminal, bold is `ESC[1m` and italics underlined `ESC[4m`, and the output goes through `$MANPAGER`, `$PAGER` or `less -R`; into a pipe it is plain text. `-a` shows every page of that name, `-w` prints paths, `-l` formats files. `apropos` (`man -k`) and `whatis` (`man -f`) read the NAME line (`names \- description`) of every page each time (there is no database): `apropos` matches an extended regex, case-blind, against names and descriptions; `whatis` an exact name.
+
+The pages are standard man(7), so they also render with the Mac's `man -l` and `mandoc`. `tools/manlint.py` (in `make test-host`) checks each page's title, NAME line and sections, that it uses only the macros and special characters `man.c` knows, that aliases resolve and cross-references (`.BR name (N)`) point to pages that exist, that `mandoc -T lint` reports no warnings, and that every program in `/bin` has a page.
+
 ### The `ls` command
 
 `ls` (`user/bin/ls.c`) behaves like GNU coreutils' `ls`, and BSD's where the letters agree. `ls --help` lists every option.
@@ -708,6 +716,7 @@ Standalone programs (each `user/bin/NAME.c` → `/bin/NAME`):
 | `grep` | `grep [-v] [-n] [-i] [-c] PATTERN [FILE...]` | Kernighan & Pike matcher: `c . ^ $ *`. Reads one byte per syscall; lines longer than 1023 bytes are truncated. Exit 0 if any match, 1 if none, 2 for usage errors. |
 | `ps` | `ps [options]` | procps-style: dashed options are System V (`-ef`, `-lf`, `-ejH`, `-o pid,args`), undashed are BSD (`aux`, `axjf`), and they mix. See [The `ps` command](#the-ps-command). |
 | `more`, `less` | `more [-NiRsFEd] [-NUM] [+NUM \| +/PAT] [FILE...]` | Pager; see [The `more` and `less` pager](#the-more-and-less-pager). |
+| `man`, `apropos`, `whatis` | `man [-a] [-w] [SECTION] NAME...`, `man -l FILE...`, `man -k REGEX...`, `man -f NAME...` | The manual; see [The manual](#the-manual-man-apropos-whatis). |
 | `vi`, `view` | `vi [-R] [+N \| + \| +/PAT] [FILE...]` | The editor's vi personality; `view` is read-only. See [The editor](#the-editor-vi-and-emacs). |
 | `emacs`, `em`, `edit` | `emacs [+N] [FILE...]` | The same program's emacs personality. |
 | `tcc` | `tcc [-c] [-o OUT] [-I DIR] [-D X] [-L DIR] [-l LIB] FILE...`, `tcc -run FILE.c [ARGS]` | TinyCC: compiles, assembles and links C for Eunuchs; see [13](13-toolchain.md). |
@@ -876,6 +885,8 @@ Standalone (Tier 2):
 | `/dev/`, `/proc/` | empty mount points |
 | `/tmp/` | mode 0777 |
 | `/www/`, `/www/index.html` | `user/www/index.html` |
+| `/usr/share/man/manN/` | `man/manN/*` (`MAN_PAGES`) |
+| `/bin/apropos`, `/bin/whatis` | hard links to `/bin/man` |
 | `/home/`, `/home/guest/` | mount point, and the directory used when no home partition is mounted |
 | `/boot/`, `/boot.old/` | mount points for the boot partitions |
 
@@ -894,6 +905,7 @@ guest:x:1000:1000:guest:/home/guest:/bin/esh
 1. Create `user/bin/foo.c` with `int main(int argc, char **argv)`. Include only headers from `user/include` (and `uapi/`).
 2. Run `make`. The wildcard in `UPROGS` builds `build/user/bin/foo`, strips it, and `FS_FILES` puts it at `/bin/foo`.
 3. Keep stacks small (8 MiB total), and flush stdio before `fork` or `_exit`. Floating point is fine.
+4. Write its manual page, `man/man1/foo.1` (or section 8 for administration), following `man/README.md`; `make test-host` fails while a program in `/bin` has no page.
 
 **A new eutils applet:**
 1. Add a `if (!strcmp(prog, "foo")) { ... }` branch in `eutils.c` `main`, before the final `else` chain, or as a helper function like `head`/`tail`.
@@ -966,7 +978,6 @@ Commands:
   - Macros, `.` and `:normal` cannot drive the `:` and `/` prompts (the prompt reads the terminal directly), so a recorded `:s///` waits for the user on replay. `N.` repeats the whole previous command N times (`3dd` then `2.` deletes six lines). `f`, `t` and `r` take one byte, not one UTF-8 character.
   - Registers `"1`–`"9`, `"_`, `"-` and appending with `"A` are not implemented; any other register name means the unnamed one. Marks do not move when lines are inserted or deleted above them.
   - In emacs, undoing back to the saved text does not clear the modified flag.
-- **Missing commands**: there is no `basename` or `dirname` (in esh use `${f##*/}` and `${f%/*}`, or the `:t` and `:h` modifiers), and no `find`, `xargs`, `sed`, `sort`, `diff` or `cmp`.
 - **`lookup_user` reads only 1023 bytes** of `/etc/passwd` (so does `ps`'s user and group lookup, with 2047).
 - **`httpd`**: files over 64 KiB are truncated; `HEAD` replies say `Content-Length: 0`. The directory-listing loop stops only when `len` reaches `sizeof(body) - 300`, but one entry can add almost 400 bytes, so a listing that long could make `sizeof(body) - len` wrap and overflow `body`. An empty path (`GET  HTTP/1.0`) reads `path[-1]`.
 - **`echod`'s header comment** says it logs every connection and datagram; the code logs nothing after start-up. **`eutils.c`'s header comment** omits `crc32` and `profile`.

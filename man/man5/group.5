@@ -1,0 +1,85 @@
+.TH GROUP 5 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+group \- the groups file
+.SH SYNOPSIS
+.B /etc/group
+.SH DESCRIPTION
+.I /etc/group
+names the groups, one per line, with four fields separated by colons:
+.PP
+.EX
+name:password:gid:member,member,...
+.EE
+.TP
+.I name
+The group name, as shown by
+.BR ls (1)
+.B \-l
+and
+.BR ps (1).
+.TP
+.I password
+Not used.
+.TP
+.I gid
+The numeric group id (0 to 65535).
+.TP
+.I members
+User names, separated by commas, that also belong to the group.
+Only
+.B groups
+reads this field.
+.PP
+A user's own group is the
+.I gid
+field of its line in
+.BR passwd (5),
+not this file.
+Lines with fewer than three fields are skipped.
+.SS The shipped file
+.EX
+root:x:0:
+guest:x:1000:
+.EE
+.SS Who reads it
+The C library's
+.BR getgrnam ,
+.B getgrgid
+and
+.B getgrent
+.RB ( getgrnam (3)),
+which
+.BR find (1)
+.RB ( \-group ,
+.BR \-nogroup ),
+.BR tar (1),
+.BR chgrp (1)
+and
+.B groups
+use;
+.BR ls (1)
+and
+.BR ps (1)
+read it directly to turn gids into names.
+.SH FILES
+.TP
+.I /etc/group
+.SH NOTES
+The file is a configuration file of the disk image: when
+.B make
+updates
+.I disk.img
+and you have edited it, your version stays and the new one is written as
+.IR /etc/group.new .
+.SH SEE ALSO
+.BR passwd (5),
+.BR getgrnam (3),
+.BR id (1),
+.BR ls (1),
+.BR chgrp (1)
+.SH BUGS
+Membership listed here gives no rights: the kernel has no supplementary
+groups, so a process is in exactly one group, its effective gid.
+.PP
+The C library reads lines of at most 1023 bytes and keeps at most 64
+members of a group.

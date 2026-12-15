@@ -448,7 +448,7 @@ ABI: `ecall` with `a7` = number, `a0`–`a5` = arguments; result in `a0`, `-errn
 | 64 | `write` | `kernel/fs/file.c: do_write` | |
 | 73 | `ppoll` | `kernel/fs/poll.c: do_ppoll` | Up to 64 fds (`POLL_MAX_FDS`); the signal-mask argument is not used; interrupted → `EINTR`. |
 | 78 | `readlinkat` | `kernel/fs/file.c: do_readlinkat` → `vfs.c: vfs_readlink` | No NUL; cut to the buffer. |
-| 79 | `fstatat` | `kernel/fs/file.c: do_fstatat` | Flags ignored. |
+| 79 | `fstatat` | `kernel/fs/file.c: do_fstatat` | `AT_SYMLINK_NOFOLLOW` (lstat); other flags ignored. |
 | 80 | `fstat` | `kernel/fs/file.c: do_fstat` | Pipes report `S_IFIFO`. |
 | 81 | `sync` | `kernel/fs/file.c: do_sync` | `vfs_sync_all`: waits for every filesystem's next log commit (efs `log_sync`). |
 | 82 | `fsync` | `kernel/fs/file.c: do_fsync` | `vfs_sync` of the file's filesystem (`EBADF` for a bad fd). |

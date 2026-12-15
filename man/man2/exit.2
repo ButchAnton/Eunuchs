@@ -1,0 +1,69 @@
+.TH EXIT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+_exit, exit \- end the calling process
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "void _exit(int " status );
+.fi
+.SH DESCRIPTION
+.B _exit
+ends the calling process at once, without running anything of the
+program's: no
+.B atexit
+functions, and buffered
+.B stdio
+output is not flushed (that is what
+.BR exit (3)
+does before it calls
+.BR _exit ).
+.PP
+The kernel:
+.IP \(bu 3
+records the low 8 bits of
+.I status
+as the exit status, which the parent reads with
+.BR wait4 (2)
+.RB ( WEXITSTATUS );
+.IP \(bu 3
+frees the address space and closes every file descriptor (the last close
+of a pipe's write end lets its readers see the end of file; of a socket,
+closes the connection);
+.IP \(bu 3
+gives the process's children to
+.BR init (8)
+(process 1), which collects their exit statuses;
+.IP \(bu 3
+if the process traced others
+.RB ( ptrace (2)),
+lets them run on untraced;
+.IP \(bu 3
+makes the process a zombie, sends
+.B SIGCHLD
+to the parent and wakes it if it is waiting.
+.PP
+The zombie keeps its process ID, exit status and resource use until the
+parent collects them with
+.BR wait4 (2).
+.SH RETURN VALUE
+.B _exit
+does not return.
+.SH ERRORS
+None.
+.SH NOTES
+This is system call 93, as on Linux for RISC-V.
+There is no
+.B exit_group
+(94): a process has one thread.
+.PP
+strace shows the call with the result
+.BR ? .
+.PP
+If init itself exits, the kernel panics.
+.SH SEE ALSO
+.BR fork (2),
+.BR wait4 (2),
+.BR kill (2),
+.BR exit (3),
+.BR init (8)

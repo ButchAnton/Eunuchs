@@ -1,0 +1,54 @@
+.TH WC 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+wc \- count lines, words and bytes
+.SH SYNOPSIS
+.B wc
+.RB [ \-lwc ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B wc
+counts the newlines, words and bytes in each
+.IR file ,
+or in standard input if there is none, and prints one line per file with
+the counts in that order, each right-aligned in seven columns.
+A word is a run of characters other than space, tab and newline.
+.PP
+The output has only the numbers: no file name follows them, and there is
+no total line for several files.
+.SH OPTIONS
+The options select which counts are printed (in the fixed order lines,
+words, bytes, whatever the order of the letters).
+They must all be in the first argument, as in
+.BR \-lw .
+.TP
+.B \-l
+Lines (newline characters).
+.TP
+.B \-w
+Words.
+.TP
+.B \-c
+Bytes.
+.SH EXIT STATUS
+0, or 1 if a file could not be opened.
+.SH EXAMPLES
+.EX
+$ wc /etc/passwd
+      2       2      72
+$ echo one two | wc \-w
+       2
+.EE
+.SH SEE ALSO
+.BR cat (1),
+.BR grep (1)
+.SH BUGS
+No file names and no total, unlike every other
+.BR wc .
+There is no
+.B \-m
+or
+.BR \-L ;
+unknown letters in the option argument are ignored, so
+.B "wc \-m"
+prints an empty line.
+Carriage returns, form feeds and vertical tabs do not separate words.

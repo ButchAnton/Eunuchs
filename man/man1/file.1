@@ -1,0 +1,90 @@
+.TH FILE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+file \- determine the type of files
+.SH SYNOPSIS
+.B file
+.IR file ...
+.SH DESCRIPTION
+For each
+.IR file ,
+.B file
+prints the name, a colon and a description of what is in it:
+.PP
+.EX
+$ file /bin/ls /etc/passwd /usr/include
+/bin/ls: ELF 64\-bit LSB executable, UCB RISC\-V, statically linked, stripped
+/etc/passwd: ASCII text
+/usr/include: directory
+.EE
+.PP
+The tests are made in this order:
+.IP \(bu 3
+A symbolic link is described as
+.BI "symbolic link to " target\fR,
+or
+.B broken symbolic link to
+when the target does not exist; it is not followed.
+.IP \(bu 3
+A directory, character special file, block special file or fifo is named
+as such; a file of length 0 is
+.BR empty .
+.IP \(bu 3
+An ELF file gives its class (32- or 64-bit), byte order, type
+(relocatable, executable, shared object, core file) and machine; for a
+64-bit little-endian file also whether an executable is statically or
+dynamically linked, whether it has
+.B debug_info
+and whether it is stripped (has no symbol table).
+.IP \(bu 3
+Files starting with a known signature: gzip, POSIX tar, Zip, bzip2 and
+XZ data, PNG, JPEG and GIF images, PDF documents and
+.B ar
+archives.
+.IP \(bu 3
+Otherwise, if the first 4096 bytes hold only printable characters and
+the usual control characters, the file is
+.B ASCII text
+(or
+.B UTF\-8 Unicode text
+if there are valid UTF-8 sequences), described further as a script
+(from its
+.B #!
+line, as in
+.BR "sh script, ASCII text executable" ),
+C source (a name ending in
+.B .c
+or
+.BR .h ),
+assembler source
+.RB ( .s ,
+.BR .S )
+or an HTML document, and ending
+.B with CRLF line terminators
+when it has them.
+.IP \(bu 3
+Anything else is
+.BR data .
+.PP
+A file that cannot be read is reported as
+.BI "cannot open `" file "' (" reason )
+on standard output.
+.SH EXIT STATUS
+0 if every file could be examined; 1 otherwise, or if no
+.I file
+is given.
+.SH SEE ALSO
+.BR ls (1),
+.BR stat (1),
+.BR od (1),
+.BR xxd (1),
+.BR strings (1)
+.SH BUGS
+The tests are built in: there is no magic file and no
+.BR \-b ,
+.BR \-i ,
+.BR \-L ,
+.B \-z
+or other options.
+Many formats are not recognized and come out as
+.B data
+or text.

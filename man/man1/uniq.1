@@ -1,0 +1,76 @@
+.TH UNIQ 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+uniq \- report or drop repeated lines
+.SH SYNOPSIS
+.B uniq
+.RB [ \-cdui ]
+.RB [ \-f
+.IR fields ]
+.RB [ \-s
+.IR chars ]
+.RI [ input
+.RI [ output ]]
+.SH DESCRIPTION
+.B uniq
+reads
+.I input
+(standard input if it is left out or is
+.BR \- )
+and writes one copy of each run of adjacent identical lines to
+.I output
+(standard output if it is left out).
+Only neighbours are compared, so repeated lines that are not next to each
+other are all kept; sort the input first to find every repeat.
+.SH OPTIONS
+.TP
+.B \-c
+Precede each line with the number of times it occurred, right-aligned in
+7 columns and followed by a space.
+.TP
+.B \-d
+Write only lines that were repeated (one copy of each).
+.TP
+.B \-u
+Write only lines that were not repeated.
+.TP
+.B \-i
+Ignore case when comparing.
+.TP
+.BI \-f " fields"
+Skip the first
+.I fields
+fields of each line when comparing; a field is a run of blanks followed
+by non-blanks.
+.TP
+.BI \-s " chars"
+Skip
+.I chars
+more characters (after the fields skipped with
+.BR \-f )
+when comparing.
+.PP
+The lines written are the first of each run, as read.
+Numbers may be written in decimal, in octal with a leading 0, or in
+hexadecimal with
+.BR 0x .
+.SH EXIT STATUS
+0, or 1 if a file could not be opened, 2 for a bad option.
+.SH EXAMPLES
+.EX
+sort words | uniq \-c | sort \-rn | head
+sort list | uniq \-d
+.EE
+.SH SEE ALSO
+.BR sort (1),
+.BR comm (1)
+.SH BUGS
+.B \-d
+and
+.B \-u
+together write every line, not none.
+There are no
+.B \-z
+or
+.B \-w
+options and no long options.
+A line holding a NUL byte is compared only up to the NUL.

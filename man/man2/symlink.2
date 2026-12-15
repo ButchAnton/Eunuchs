@@ -1,0 +1,122 @@
+.TH SYMLINK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+symlink, symlinkat \- make a symbolic link
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int symlink(const char *" target ", const char *" path );
+.PP
+/* no libc wrapper: */
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_symlinkat, const char *" target ", int " dirfd ,
+.BI "               const char *" path ", 0, 0, 0);"
+.fi
+.SH DESCRIPTION
+.B symlink
+creates
+.I path
+as a symbolic link holding the text
+.IR target .
+When a path being resolved meets the link, its text takes the link's
+place: a
+.I target
+starting with
+.B /
+starts again from the root, any other is taken relative to the directory
+holding the link (see
+.BR path_resolution (7)).
+.I target
+need not exist.
+.PP
+The link is owned by the caller's effective user and group IDs and has
+mode 0777, which means nothing: access is checked on what it points to.
+Creating it needs write and search permission on the directory of
+.IR path .
+Symbolic links can only be made on efs filesystems.
+.PP
+.B symlinkat
+is the system call under
+.BR symlink ;
+.I dirfd
+must be
+.B AT_FDCWD
+unless
+.I path
+is absolute.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EEXIST
+.I path
+exists already.
+.TP
+.B ENOENT
+.I target
+is empty, or a directory of
+.I path
+does not exist.
+.TP
+.B EACCES
+Write or search permission is denied on the directory of
+.IR path ,
+or search permission on a directory above it.
+.TP
+.B EPERM
+The directory of
+.I path
+is not on an efs filesystem
+.RI ( /dev ,
+.IR /proc ,
+a 9p share).
+.TP
+.B ENAMETOOLONG
+.I target
+or
+.I path
+is 256 bytes or longer, or a component of
+.I path
+is longer than 59 bytes.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.TP
+.B EINVAL
+.I dirfd
+is not
+.B AT_FDCWD
+and
+.I path
+is relative.
+.TP
+.B EFAULT
+.I target
+or
+.I path
+is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving the directories of
+.IR path .
+.TP
+.B ENOSPC
+The filesystem has no free inode or block.
+.SH NOTES
+.B symlinkat
+is system call 36, as on Linux for RISC-V; there is no
+.B symlink
+system call.
+.SH SEE ALSO
+.BR readlink (2),
+.BR link (2),
+.BR unlink (2),
+.BR stat (2),
+.BR path_resolution (7)

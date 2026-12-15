@@ -1,0 +1,80 @@
+.TH MKSTEMP 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mkstemp, mkdtemp, mktemp \- create a unique temporary file or directory
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "int mkstemp(char *" tmpl );
+.BI "char *mkdtemp(char *" tmpl );
+.BI "char *mktemp(char *" tmpl );
+.fi
+.SH DESCRIPTION
+The template
+.I tmpl
+is a path ending in at least six
+.BR X s,
+such as
+.BR /tmp/sortXXXXXX .
+These functions replace all the trailing
+.BR X s
+with random lower-case letters and digits, changing
+.I tmpl
+in place, and try again with other letters (up to 100 times) if the name
+is taken.
+.PP
+.B mkstemp
+creates the file, with mode 0600 and
+.BR O_EXCL ,
+and returns a descriptor open for reading and writing.
+.B mkdtemp
+creates a directory with mode 0700.
+.B mktemp
+only makes a name that did not exist when it looked.
+.SH RETURN VALUE
+.B mkstemp
+returns the descriptor, or \-1 with
+.I errno
+set.
+.B mkdtemp
+returns
+.IR tmpl ,
+or NULL with
+.I errno
+set.
+.B mktemp
+returns
+.IR tmpl ,
+which is empty if no unused name was found; NULL if the template is
+invalid.
+.SH ERRORS
+.TP
+.B EINVAL
+The template does not end in six
+.BR X s.
+.TP
+.B EEXIST
+100 names were tried, and all exist.
+.PP
+Also the errors of
+.BR open (2)
+and
+.BR mkdir (2).
+.SH EXAMPLES
+.EX
+char name[] = "/tmp/dataXXXXXX";
+int fd = mkstemp(name);
+if (fd < 0)
+    perror("mkstemp");
+unlink(name);           /* removed when fd is closed */
+.EE
+.SH NOTES
+Between
+.B mktemp
+and creating the file, another process may take the name; use
+.B mkstemp
+instead.
+.SH SEE ALSO
+.BR tmpfile (3),
+.BR open (2),
+.BR mkdir (2)

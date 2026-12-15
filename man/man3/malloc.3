@@ -1,0 +1,161 @@
+.TH MALLOC 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+malloc, calloc, realloc, reallocarray, free, malloc_stats \- allocate memory
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "void *malloc(size_t " n );
+.BI "void *calloc(size_t " n ", size_t " size );
+.BI "void *realloc(void *" p ", size_t " n );
+.BI "void *reallocarray(void *" p ", size_t " n ", size_t " size );
+.BI "void free(void *" p );
+.B void malloc_stats(void);
+.fi
+.SH DESCRIPTION
+.B malloc
+returns
+.I n
+bytes of uninitialized memory, aligned to 16 bytes.
+.B calloc
+returns memory for
+.I n
+objects of
+.I size
+bytes, filled with zeros.
+.PP
+.B realloc
+changes the size of the block
+.I p
+to
+.I n
+bytes and returns its new address; the contents are kept up to the
+smaller of the two sizes.
+If the block is already big enough it is returned unchanged; otherwise a
+new block is allocated, the data copied and the old block freed (a block
+never grows in place).
+A NULL
+.I p
+makes it
+.BR malloc .
+.B reallocarray
+is
+.B realloc
+for
+.I n
+objects of
+.I size
+bytes, failing instead of overflowing when the product does not fit.
+.PP
+.B free
+releases the block
+.IR p ,
+which must have come from one of these functions;
+.B free(NULL)
+does nothing.
+.PP
+.B malloc_stats
+prints the bytes in use and the size of the heap on
+.IR stdout .
+.SS The heap
+The heap is the process's data segment, grown with
+.BR brk (2)
+(through
+.BR sbrk )
+by at least 4 KiB at a time.
+Free blocks are kept in one list in address order and the first block
+big enough is used, split if the rest is worth keeping; a freed block is
+merged with free neighbours.
+The heap never shrinks.
+For large or page-granular memory, use
+.BR mmap (2)
+directly.
+.SS Checking
+Every block has a 32-byte header with a magic number, and the allocator
+checks it:
+.TP
+.B "free of a pointer malloc did not return"
+.B free
+was given a pointer that is not the start of an allocated block, or the
+block's header was overwritten.
+.TP
+.B "double free"
+The block is already free.
+.TP
+.B "realloc of a bad pointer"
+.B realloc
+was given a pointer that is not an allocated block.
+.TP
+.B "free list corrupted"
+.B malloc
+found a free block whose header was overwritten (usually a write after
+.BR free ,
+or past the end of the block before it).
+.PP
+On any of these, the program prints
+.IP
+.BI "malloc: " what " (" pointer ") \-\- heap corruption or bad pointer"
+.PP
+on standard error, records a
+.B "malloc abort"
+mark in the kernel's trace and log (see
+.BR dbg (3)),
+and exits with status 134, as if killed by
+.BR SIGABRT .
+.PP
+Freed memory is filled with the byte 0x6b, the same value the kernel
+writes into freed pages, so a pointer or value of
+.B 0x6b6b6b6b6b6b6b6b
+in a crash report almost always means a use after
+.BR free .
+.SH RETURN VALUE
+.BR malloc ,
+.BR calloc ,
+.B realloc
+and
+.B reallocarray
+return the memory, or NULL if there is not enough (the heap could not be
+grown, the request is over 1 TiB, or the size computation overflows).
+When
+.B realloc
+fails, the old block is left as it was.
+.PP
+.B malloc(0)
+returns a unique pointer that may be passed to
+.BR free .
+.SH ERRORS
+.TP
+.B ENOMEM
+The heap could not be grown, or
+.B reallocarray
+would overflow.
+.SH NOTES
+None of these functions may be called from a signal handler that might
+interrupt another of them: there are no locks.
+.SH SEE ALSO
+.BR brk (2),
+.BR mmap (2),
+.BR proc (5),
+.BR dbg (3)
+.SH BUGS
+Freed memory is reused at once, lowest address first, which can hide a
+use after
+.BR free ;
+and the 0x6b filling is never checked, so a write after
+.B free
+is noticed only if it hits a header.
+There is no check for writing past the end of a block, except when it
+overwrites the next block's header.
+.PP
+.B realloc(p, 0)
+returns
+.I p
+unchanged rather than freeing it.
+.B malloc
+and
+.B calloc
+set
+.I errno
+only when growing the heap failed, not for a request over the limit or an
+overflowing
+.BR calloc .

@@ -1,0 +1,110 @@
+.TH PMAP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+pmap \- show a process's memory, mapping by mapping
+.SH SYNOPSIS
+.B pmap
+.RB [ \-q ]
+.IR pid ...
+.SH DESCRIPTION
+For each
+.I pid
+.RB ( self
+means
+.B pmap
+itself),
+.B pmap
+prints the process's command line and then a table made from
+.IR /proc/ pid /maps :
+.TP
+.B Address
+Where the mapping starts.
+.TP
+.B Kbytes
+Its size.
+.TP
+.B RSS
+How much of it is resident in memory.
+.TP
+.B Swap
+How much of it is out in swap.
+.TP
+.B Dirty
+Dirty file pages (changed and not yet written back).
+.TP
+.B Mode
+The permissions:
+.BR r ,
+.BR w ,
+.BR x ,
+or
+.BR \- .
+.TP
+.B Kind
+.B elf
+(the program's text and data),
+.BR heap ,
+.BR stack ,
+.B anon
+(anonymous memory from
+.BR mmap (2))
+or
+.B file
+(a mapped file).
+.TP
+.B Mapping
+What it maps: for a file,
+.B shared+
+or
+.BR private+ ,
+the offset and the path; for the program,
+.BI [ name ]\fR;
+otherwise
+.BR "[ heap ]" ,
+.B "[ stack ]"
+or
+.BR "[ anon ]" .
+.PP
+All sizes are in KiB.
+After the table come the totals and, when there is more than one kind,
+the size, resident and swapped totals of each kind.
+.SH OPTIONS
+.TP
+.B \-q
+Leave out the totals by kind.
+It applies to the processes named after it.
+.SH FILES
+.TP
+.IR /proc/ pid /maps
+The mappings
+.RB ( proc (5)).
+.TP
+.IR /proc/ pid /cmdline
+The command line.
+.SH EXIT STATUS
+0, 1 if any process does not exist, 2 if no
+.I pid
+was given.
+.SH EXAMPLES
+.EX
+pmap self
+pmap \-q 1 $$
+.EE
+.SH SEE ALSO
+.BR ps (1),
+.BR top (1),
+.BR free (1),
+.BR fincore (1),
+.BR mmap (2),
+.BR proc (5)
+.SH BUGS
+Unlike procps
+.BR pmap ,
+.B \-q
+still prints the header and the overall totals.
+Only the first 16 KiB of the maps file are read, so a process with very
+many mappings is cut short.
+There is no
+.BR \-x ,
+.B \-d
+or
+.BR \-X .

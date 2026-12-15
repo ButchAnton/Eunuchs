@@ -1,0 +1,175 @@
+.TH EXECVE 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+execve \- run a program in the calling process
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int execve(const char *" path ", char *const " argv "[], char *const " envp []);
+.fi
+.SH DESCRIPTION
+.B execve
+replaces the program running in the calling process with the ELF
+executable
+.IR path .
+.I argv
+and
+.I envp
+are NULL-terminated arrays of strings: the new program's arguments and
+environment.
+Either may be NULL, meaning an empty array.
+If
+.I argv
+is empty, the program gets one argument, the last component of
+.IR path .
+.PP
+The process keeps its process ID, parent, process group, session,
+controlling terminal, working directory,
+.BR umask (2),
+signal mask, pending signals and resource counts.
+Its open file descriptors stay open, except those with the close-on-exec
+flag
+.RB ( FD_CLOEXEC ,
+see
+.BR fcntl (2)),
+which are closed.
+Signals with handlers go back to their default action (the handlers were in
+the old program); ignored signals stay ignored.
+.PP
+If the file has the set-user-ID bit
+.RB ( S_ISUID ),
+the effective and saved user IDs become the file's owner; likewise the
+set-group-ID bit
+.RB ( S_ISGID )
+sets the effective and saved group IDs to the file's group.
+.PP
+The new program starts at its entry point with an 8\~MiB stack.
+At the top of the stack are the strings, and below them, 16-byte aligned:
+.PP
+.RS
+.nf
+argc
+argv[0] ... argv[argc\-1], NULL
+envp[0] ... envp[envc\-1], NULL
+0, 0                (an empty auxiliary vector)
+.fi
+.RE
+.PP
+The stack pointer points at
+.IR argc ;
+register
+.B a0
+holds
+.IR argc ,
+.B a1
+.I argv
+and
+.B a2
+.IR envp .
+The heap
+.RB ( brk (2))
+starts just after the program's last segment.
+Floating point is off until the program first uses it.
+.PP
+If the process is traced
+.RB ( ptrace (2)),
+it is sent
+.B SIGTRAP
+before its first instruction, so the tracer gets control.
+.SH RETURN VALUE
+On success
+.B execve
+does not return: the new program is running.
+On failure it returns \-1 with
+.I errno
+set, and the old program carries on unchanged.
+.SH ERRORS
+.TP
+.B E2BIG
+There are more than 2048 arguments or environment strings, or the strings
+take more than 128\~KiB.
+.TP
+.B EACCES
+.I path
+is not a regular file, or the caller has no execute permission for it, or
+no search permission for one of its directories.
+Even root needs one of the file's execute bits.
+.TP
+.B EFAULT
+.IR path ,
+.I argv
+or
+.IR envp ,
+or one of the strings, is not readable memory of the process.
+.TP
+.B ELOOP
+Too many symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 128 bytes or longer, or one of its components is longer than 59
+bytes.
+.TP
+.B ENOENT
+.I path
+does not exist.
+.TP
+.B ENOEXEC
+The file is not an executable for Eunuchs: not a 64-bit RISC-V ELF
+executable, or one that cannot be loaded.
+The reason is written to the kernel log.
+.TP
+.B ENOMEM
+There was not enough memory for the new image.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.TP
+.B EIO
+The file could not be read.
+.SH NOTES
+This is system call 221, as on Linux for RISC-V.
+.PP
+The kernel returns
+.I argc
+in
+.B a0
+of the new program; strace shows the call as returning 0.
+.PP
+The kernel keeps a copy of the program's file for as long as a process
+runs it, to name functions in backtraces of faults.
+.PP
+.BR execv ,
+.BR execvp ,
+.BR execl ,
+.BR execlp
+and
+.B execle
+are library functions that call
+.B execve
+(see
+.BR exec (3));
+.B execvp
+searches
+.BR PATH .
+.SH SEE ALSO
+.BR fork (2),
+.BR exit (2),
+.BR wait4 (2),
+.BR fcntl (2),
+.BR exec (3),
+.BR sh (1)
+.SH BUGS
+The kernel does not run scripts: a file starting with
+.B #!
+fails with
+.BR ENOEXEC .
+.PP
+.I path
+is limited to 127 bytes, not
+.BR PATH_MAX .
+.PP
+The auxiliary vector is empty.

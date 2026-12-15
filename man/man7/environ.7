@@ -1,0 +1,217 @@
+.TH ENVIRON 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+environ \- the environment variables
+.SH SYNOPSIS
+.B extern char **environ;
+.SH DESCRIPTION
+Every process has an
+.IR environment :
+a list of strings of the form
+.IB name = value\fR,
+passed on by
+.BR execve
+from one program to the next (the kernel puts it on the new program's
+stack after the arguments) and found in
+.B environ
+or with
+.BR getenv (3).
+The kernel itself reads none of them; at boot
+.BR init (8)
+starts with an empty environment, and the shell fills it in.
+.PP
+In
+.BR esh (1),
+.B export
+.IR name = value
+puts a variable in the environment of the commands it runs,
+.IB name = value " command"
+sets one for one command, and
+.B printenv
+or
+.B env
+list them.
+.SS Set by the shell
+When
+.BR esh (1)
+starts it sets these, if they are not set already, and exports them:
+.TP
+.B PATH
+Where commands are looked for: directories separated by colons.
+.B /bin
+by default (every program is there).
+.BR execvp
+and
+.BR db (1)
+also use
+.B /bin
+when
+.B PATH
+is not set.
+.TP
+.B HOME
+The home directory: the user's from
+.BR passwd (5),
+else
+.BR / .
+Used by
+.BR cd
+with no argument,
+.BR ~ ,
+the start-up files
+.RB ( eshrc (5)),
+the history file, and
+.B nohup
+(for
+.I nohup.out
+when the current directory is not writable).
+.TP
+.BR USER ", " LOGNAME
+The user name, from
+.BR passwd (5)
+by the effective uid.
+.TP
+.B SHELL
+.BR /bin/esh .
+.TP
+.B TERM
+.BR xterm\-256color .
+.BR curses (3)
+turns colours off when it is
+.BR dumb .
+.TP
+.B SHLVL
+How deeply shells are nested: one more than in the parent.
+.TP
+.B PWD
+The current directory.
+.PP
+.BR su (1)
+sets
+.BR HOME ,
+.BR USER ,
+.B LOGNAME
+and
+.B SHELL
+for the new user and removes
+.BR HISTFILE .
+.SS Shell variables
+These belong to the shell and are not exported unless you export them:
+.B PROMPT
+.RB ( PS1 ),
+.B RPROMPT
+.RB ( RPS1 ),
+.B PS2
+and
+.B PS4
+(the prompts);
+.B HISTFILE
+.RI ( ~/.esh_history ),
+.B HISTSIZE
+and
+.B SAVEHIST
+(1000 each);
+.BR IFS ,
+.BR OLDPWD ,
+.BR WORDCHARS ,
+.BR HOST ,
+.BR UID ,
+.BR EUID ,
+.BR PPID ,
+.BR RANDOM ,
+.BR SECONDS ,
+.BR LINENO ,
+and
+.B COLUMNS
+and
+.BR LINES ,
+which follow the terminal's size.
+See
+.BR esh (1).
+.SS Read by programs
+.TP
+.BR COLUMNS ", " LINES
+The terminal's width and height, when set in the environment, override the
+size the terminal reports
+.RB ( tty (4)),
+for
+.BR ls (1),
+.BR ps (1),
+.BR more (1),
+.BR man (1),
+.BR vi (1)
+and
+.BR curses (3)
+programs such as
+.BR top (1).
+.TP
+.B LS_COLORS
+The colours of
+.B ls \-\-color
+.RB ( ls (1)).
+.TP
+.BR MANPATH ", " MANPAGER ", " PAGER ", " MANWIDTH ", " MAN_PLAIN
+Where
+.BR man (1)
+looks for pages, the pager it uses, the width it formats for, and whether to
+leave out bold and underlining.
+.TP
+.B TMPDIR
+The directory
+.B mktemp
+uses (default
+.IR /tmp ).
+.TP
+.B CURSES_ASCII
+If set,
+.BR curses (3)
+draws lines and boxes with ASCII characters instead of Unicode ones.
+.TP
+.B TERM
+See above.
+.TP
+.BR CPATH ", " C_INCLUDE_PATH ", " LIBRARY_PATH
+Extra directories for
+.BR tcc (1)
+to search for headers and libraries.
+.TP
+.B SOURCE_DATE_EPOCH
+The time, in seconds since the epoch, that
+.BR tcc (1)
+uses for
+.B __DATE__
+and
+.BR __TIME__ ,
+for reproducible builds
+.RB ( selfhost (7)).
+.TP
+.B SH_OUT
+Where
+.B tools/selfhost.sh
+puts what it builds
+.RB ( selfhost (7)).
+.PP
+.BR make (1)
+makes every environment variable a make variable (the makefile's own
+assignments win), and passes
+.B MAKEFLAGS
+to sub-makes.
+.SH EXAMPLES
+.EX
+printenv PATH
+export PATH=/usr/src/bin:/bin
+MAN_PLAIN=1 man ls > ls.txt
+env TERM=dumb top
+.EE
+.SH SEE ALSO
+.BR esh (1),
+.BR env (1),
+.BR getenv (3),
+.BR eshrc (5),
+.BR passwd (5)
+.SH BUGS
+There is no
+.BR TZ :
+times are always UTC.
+There are no locale variables
+.RB ( LANG ,
+.BR LC_* ).

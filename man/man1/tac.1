@@ -1,0 +1,37 @@
+.TH TAC 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+tac \- write lines in reverse order
+.SH SYNOPSIS
+.B tac
+.RI [ file ...]
+.SH DESCRIPTION
+.B tac
+writes the lines of each
+.I file
+to standard output, last line first.
+Each file is reversed by itself, in the order the files are named.
+With no
+.IR file ,
+or for
+.BR \- ,
+it reads standard input.
+A last line without a newline is written with one.
+.SH EXIT STATUS
+0, or 1 if a file could not be opened.
+.SH EXAMPLES
+.EX
+tac /var/log/messages | head
+.EE
+.SH SEE ALSO
+.BR rev (1),
+.BR cat (1),
+.BR tail (1)
+.SH BUGS
+There are no options
+.RB ( \-b ,
+.BR \-r ,
+.BR \-s );
+an argument starting with
+.B \-
+is taken as a file name.
+The whole file is held in memory.

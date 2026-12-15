@@ -1,0 +1,50 @@
+.TH RAND 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+rand, srand, random, srandom \- pseudo-random numbers
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.B int rand(void);
+.BI "void srand(unsigned " seed );
+.B long random(void);
+.BI "void srandom(unsigned " seed );
+.fi
+.SH DESCRIPTION
+.B rand
+returns a pseudo-random number from 0 to
+.B RAND_MAX
+(2147483647).
+The numbers come from a 64-bit linear congruential generator, of which
+the top 31 bits are returned.
+.B srand
+starts a new sequence from
+.IR seed ;
+the same seed gives the same sequence, and a program that never calls
+.B srand
+behaves as if it had called
+.BR srand(1) .
+.PP
+.B random
+and
+.B srandom
+are the same generator under other names (they share its state).
+.SH RETURN VALUE
+.B rand
+and
+.B random
+return the next number.
+.SH EXAMPLES
+.EX
+srand(getpid() ^ uptime_ms());
+int die = rand() % 6 + 1;
+.EE
+.SH NOTES
+A seed of 0 is taken as 1.
+The generator is not suitable for cryptography, and there is no
+.BR rand_r ,
+.B drand48
+or
+.IR /dev/random .
+.SH SEE ALSO
+.BR mkstemp (3)

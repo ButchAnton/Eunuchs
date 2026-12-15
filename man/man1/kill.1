@@ -1,0 +1,104 @@
+.TH KILL 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+kill \- send a signal to processes
+.SH SYNOPSIS
+.B kill
+.RB [ \- \fIsignal\fP]
+.IR pid ...
+.br
+.B kill \-l
+.SH DESCRIPTION
+.B kill
+sends a signal, by default
+.B SIGTERM
+(15), to each
+.I pid
+with
+.BR kill (2).
+A negative
+.I pid
+means every process in that process group; 0 means this process's own
+group; \-1 means every process except init and
+.B kill
+itself (root only).
+Only root may signal init (pid 1), whose signals ask it to shut down
+.RB ( init (8)).
+.PP
+The signal is given as an option: a number
+.RB ( \-9 ),
+or one of the names
+.BR HUP ,
+.BR INT ,
+.BR QUIT ,
+.BR KILL ,
+.BR USR1 ,
+.BR SEGV ,
+.BR USR2 ,
+.BR PIPE ,
+.BR ALRM ,
+.BR TERM ,
+.BR CHLD ,
+.BR CONT ,
+.B STOP
+and
+.BR TSTP ,
+in capitals, with or without
+.B SIG
+in front
+.RB ( \-KILL ,
+.BR \-SIGKILL ).
+Other signals can be sent by number;
+.B \-0
+sends none but checks that the process exists.
+To send the default signal to a process group, name the signal:
+.BR "kill \-TERM \-5" .
+.SH OPTIONS
+.TP
+.B \-l
+List the signals by number, with what each one means.
+.SH EXIT STATUS
+0 if every signal was sent; 1 if any could not be (or a
+.I pid
+was not a number); 2 for a usage error or an unknown signal name.
+.SH EXAMPLES
+.EX
+kill 42
+kill \-9 42 43
+kill \-STOP \-17
+kill \-0 42 && echo alive
+.EE
+.SH NOTES
+.BR esh (1)
+has a built-in
+.B kill
+that also takes job numbers
+.RB ( %1 );
+it runs instead of this program unless a path is given.
+This program prints an error for
+.BR %1 .
+.SH SEE ALSO
+.BR killall (1),
+.BR pgrep (1),
+.BR ps (1),
+.BR esh (1),
+.BR kill (2),
+.BR signal (7)
+.SH BUGS
+Any user may signal any process but init: the kernel does not check that
+the sender owns the target.
+.PP
+Only the fourteen names above are known; signals such as
+.B TTIN
+or
+.B WINCH
+must be given by number.
+There is no
+.B \-s
+.IR signal ,
+no
+.B \-\-
+(so
+.B "kill \-\- \-5"
+is an error), and
+.B \-l
+takes no argument and prints no names.

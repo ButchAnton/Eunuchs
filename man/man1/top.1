@@ -1,0 +1,179 @@
+.TH TOP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+top \- watch processes, CPUs, memory and paging
+.SH SYNOPSIS
+.B top
+.RB [ \-d
+.IR seconds ]
+.RB [ \-o
+.BR cpu | mem | swap | time | pid ]
+.RB [ \-b ]
+.RB [ \-n
+.IR frames ]
+.SH DESCRIPTION
+.B top
+fills the terminal with a picture of the system and redraws it every
+1.5 seconds (with
+.BR curses (3)).
+From the top:
+.IP \(bu 2
+The time (UTC), the time since boot, the number of processes, how many
+are running and how many are blocked, and the number of CPUs; then the
+load averages.
+.IP \(bu 2
+A bar for each CPU: how busy it was since the last refresh, green, then
+yellow above 50% and red above 85%.
+.IP \(bu 2
+A
+.B Mem
+bar: memory used by programs (green) and by the page cache and swap
+cache (blue), out of the total; and a
+.B Swp
+bar: the swap in use (magenta), or
+.BR "no swap" .
+.IP \(bu 2
+A
+.B Paging
+line: page faults, major faults (those that read a file or swap), pages
+swapped in and swapped out, all per second, and the dirty pages.
+.IP \(bu 2
+The processes, one per line:
+.B PID
+and
+.BR USER ;
+.B S
+the state;
+.B CPU%
+the share of one CPU it used since the last refresh;
+.B MEM%
+and
+.B RES
+its resident memory;
+.B SWAP
+its memory in swap;
+.B MAJ/s
+its major faults since the last refresh;
+.B TIME+
+its CPU time
+.RI ( min : sec . hundredths );
+and its
+.B COMMAND
+line (or
+.BR NAME ).
+The sort column is underlined, running processes are bold, and the
+selected line is in reverse video.
+.IP \(bu 2
+At the bottom, a reminder of the keys, the delay, the filter, and
+whether the order is reversed.
+.SH OPTIONS
+.TP
+.BI \-d " seconds"
+The time between refreshes (default 1.5, at least 0.1).
+.TP
+.B \-o cpu\fR|\fPmem\fR|\fPswap\fR|\fPtime\fR|\fPpid
+The column to sort by (default
+.BR cpu ).
+.TP
+.B \-b
+Batch mode: no terminal and no curses; each frame is written to standard
+output as plain text, every process included, with frames separated by
+a blank line and the bars drawn with
+.BR | ,
+.B +
+and spaces.
+.TP
+.BI \-n " frames"
+Stop after this many frames.
+Without it,
+.B top
+runs until it is told to quit (or, with
+.BR \-b ,
+until it is killed).
+.SH KEYS
+.TP
+.BR P ", " M ", " S ", " T ", " N
+Sort by CPU, memory (resident), swap, CPU time or pid.
+The same key again reverses the order.
+.TP
+.RB "Up, Down, PgUp, PgDn, Home, End"
+Move the selection.
+.TP
+.B k
+Send a signal to the selected process; it asks for the signal's number
+(15 by default).
+.TP
+.B /
+Show only the processes whose command line contains a string (an empty
+string shows all).
+.TP
+.B c
+Show command lines or names.
+.TP
+.B t
+Show the kernel's threads
+.RI ( /proc/threads )
+instead of the processes, or back.
+.TP
+.BR + ", " \-
+Refresh faster or slower, by a quarter of a second.
+.TP
+.B space
+Refresh now.
+.TP
+.BR h ", " ? ", F1"
+A help box.
+.TP
+.B ^L
+Redraw the screen.
+.TP
+.BR q ", Esc, " ^C
+Quit.
+.SH FILES
+.TP
+.I /proc/stat
+Uptime, CPUs and their idle time, process counts.
+.TP
+.I /proc/vmstat
+Memory, swap and paging counters.
+.TP
+.IR /proc/ pid /status ", " /proc/ pid /cmdline
+Each process.
+.TP
+.I /proc/threads
+The kernel's threads.
+.TP
+.I /etc/passwd
+User names.
+.SH EXIT STATUS
+0, or 2 for a usage error.
+.SH EXAMPLES
+.EX
+top
+top \-o mem \-d 5
+top \-b \-n 1 | head \-20
+.EE
+.SH SEE ALSO
+.BR ps (1),
+.BR free (1),
+.BR pmap (1),
+.BR kill (1),
+.BR curses (3),
+.BR getloadavg (3),
+.BR proc (5),
+.BR vmstat (8)
+.SH BUGS
+At most 256 processes and 8 CPUs are shown.
+The
+.B USER
+column is the real user, not the effective one.
+An unknown
+.B \-o
+field means
+.BR cpu .
+The
+.B k
+key takes only a signal number, not a name.
+In batch mode without
+.BR \-n ,
+.B top
+never stops by itself.

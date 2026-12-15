@@ -1,0 +1,158 @@
+.TH PRINTF 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+printf \- format and print data
+.SH SYNOPSIS
+.B printf
+.I format
+.RI [ argument ...]
+.SH DESCRIPTION
+.B printf
+writes
+.I format
+to standard output, replacing each conversion specification in it with
+the next
+.IR argument ,
+formatted as
+.BR printf (3)
+would.
+If there are arguments left over when the end of
+.I format
+is reached,
+.I format
+is used again, as many times as needed; missing arguments count as an
+empty string or 0.
+A first argument
+.B \-\-
+is skipped.
+Unlike
+.BR echo (1),
+.B printf
+adds no newline of its own.
+.SS Escapes
+In
+.IR format ,
+a backslash introduces:
+.TP
+\fB\ea\fR, \fB\eb\fR, \fB\ef\fR, \fB\en\fR, \fB\er\fR, \fB\et\fR, \fB\ev\fR
+alert, backspace, form feed, newline, carriage return, tab, vertical tab
+.TP
+.B \ee
+escape (033)
+.TP
+.BR \e\e ", " \e" ", " \e'
+the character itself
+.TP
+.BI \ex HH
+the byte with one or two hexadecimal digits
+.I HH
+.TP
+.BI \e NNN
+the byte with one to three octal digits
+.I NNN
+.TP
+.B \ec
+stop: print nothing more and exit
+.PP
+Any other character after a backslash is printed with the backslash.
+.SS Conversions
+A conversion is
+.B %
+followed by optional flags
+.RB ( \- ,
+.BR + ,
+space,
+.BR # ,
+.BR 0 ,
+.BR \(aq ),
+an optional width, an optional
+.B .
+and precision, and one of these letters:
+.TP
+.BR d ", " i
+a signed decimal integer
+.TP
+.BR o ", " u ", " x ", " X
+an unsigned integer in octal, decimal or hexadecimal
+.TP
+\fBf\fR, \fBF\fR, \fBe\fR, \fBE\fR, \fBg\fR, \fBG\fR, \fBa\fR, \fBA\fR
+a floating-point number
+.TP
+.B c
+the first character of the argument
+.TP
+.B s
+the argument as a string
+.TP
+.B b
+the argument as a string, with the escapes above interpreted in it (and
+.BI \e0 NNN
+for an octal byte);
+.B \ec
+in it stops all further output
+.TP
+.B %
+a
+.B %
+sign (no argument is used)
+.PP
+The width or precision may be
+.BR * ,
+which takes it from the next argument.
+Length modifiers
+.RB ( l ,
+.BR h ,
+.BR ll ,
+.BR j ,
+.BR z ,
+.BR t ,
+.BR L ,
+.BR q )
+are accepted and ignored.
+.PP
+A numeric argument may be decimal, octal with a leading
+.BR 0 ,
+or hexadecimal with a leading
+.BR 0x ;
+an argument starting with a quote,
+.B \(aqa
+or
+.BR \(dqa ,
+is the code of the character after it.
+An argument that is not a valid number prints a message, is used as far
+as it could be read, and makes the exit status 1.
+.SH EXIT STATUS
+0 on success; 1 if a numeric argument was invalid, a conversion was not
+one of those above, or no
+.I format
+was given.
+.SH EXAMPLES
+.EX
+printf \(aq%s has %d files\en\(aq /bin 120
+printf \(aq%\-10s|%5.1f\en\(aq a 1.25 b 3     # format reused
+printf \(aq%x %o %c\en\(aq 255 8 hello      # ff 10 h
+printf \(aq%b\en\(aq \(aqtab\ethere\(aq
+printf \(aq%d\en\(aq "\(aqA"                 # 65
+.EE
+.SH NOTES
+The shell has its own
+.B printf
+built in (see
+.BR sh (1)),
+which runs when it is typed as a command;
+.I /bin/printf
+is this program.
+.SH SEE ALSO
+.BR echo (1),
+.BR sh (1),
+.BR seq (1),
+.BR printf (3)
+.SH BUGS
+There is no
+.B %q
+conversion and no
+.BI % n $
+argument numbering.
+The format is used again only if the last pass consumed an argument
+through a conversion; arguments taken only by a
+.B *
+width or precision do not count.

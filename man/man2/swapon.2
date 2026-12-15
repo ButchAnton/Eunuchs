@@ -1,0 +1,108 @@
+.TH SWAPON 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+swapon, swapoff \- start or stop swapping to a volume
+.SH SYNOPSIS
+.nf
+.B #include <sys/swap.h>
+.PP
+.BI "int swapon(const char *" volume ", int " flags );
+.BI "int swapoff(const char *" volume );
+.fi
+.SH DESCRIPTION
+.B swapon
+starts using
+.I volume
+as swap space: when memory is short, anonymous pages of processes are
+written there and read back when next touched.
+.I volume
+names a disk volume
+.RB ( disk (4)),
+not a file: as
+.IR /dev/disk0p5 ,
+as
+.IR disk0p5 ,
+or by its GPT partition name, such as
+.IR swap .
+It must begin with a swap header (magic
+.BR EUSWAP01 ,
+version 1, and a page count that fits the volume), as made when the disk
+image is built.
+Only one volume can be swap space at a time.
+.I flags
+is ignored.
+At boot the kernel turns on the volume named
+.I swap
+by itself, unless the
+.B noswap
+boot option is given.
+.PP
+.B swapoff
+stops using
+.IR volume ,
+which must be the swap volume in use.
+First it reads every swapped-out page of every process back into memory; if
+they do not all fit, or a read fails, swap stays on.
+.PP
+Both need an effective user ID of 0.
+Nothing about swap is kept on the disk between boots.
+The swap volume and how full it is are shown in
+.I /proc/swaps
+.RB ( proc (5)).
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+The caller's effective user ID is not 0.
+.TP
+.B EFAULT
+.I volume
+is not readable memory of the process.
+.TP
+.B ENAMETOOLONG
+.I volume
+is 64 bytes or longer.
+.TP
+.B ENODEV
+There is no volume called
+.IR volume .
+.TP
+.B EBUSY
+.RB ( swapon )
+Swap is already on.
+.RB ( swapoff )
+Some swap slots were still in use after four rounds of reading pages back
+(a process kept making more); swap stays on.
+.TP
+.B EINVAL
+.RB ( swapon )
+.I volume
+has no valid swap header.
+.RB ( swapoff )
+.I volume
+is not the swap volume in use, or swap is off.
+.TP
+.B ENOMEM
+.RB ( swapon )
+There is no memory for the table of swap slots.
+.RB ( swapoff )
+The swapped-out pages do not fit in memory; swap stays on.
+.TP
+.B EIO
+.RB ( swapoff )
+A swapped-out page could not be read back; swap stays on.
+.SH NOTES
+These are system calls 224 and 225, as on Linux for RISC-V, but the
+argument names a volume rather than a swap file or device file, and there
+are no swap priorities.
+An efs volume that is mounted cannot be swap space, and the swap volume
+cannot be mounted
+.RB ( mount (2)).
+.SH SEE ALSO
+.BR mincore (2),
+.BR mount (2),
+.BR disk (4),
+.BR proc (5),
+.BR swapon (8)

@@ -1,0 +1,109 @@
+.TH FREE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+free \- show how memory and swap are used
+.SH SYNOPSIS
+.B free
+.RB [ \-k | \-m | \-g | \-h ]
+.RB [ \-w ]
+.RB [ \-s
+.I seconds
+.RB [ \-c
+.IR count ]]
+.SH DESCRIPTION
+.B free
+prints a table of memory and swap use, from
+.IR /proc/vmstat :
+.PP
+.EX
+              total         used         free        cache    available
+Mem:          62876        10236        44936         7704        52592
+Swap:         65536            0        65536
+.EE
+.TP
+.B total
+The RAM the kernel manages: all of it less what is reserved (the
+firmware and the kernel's image).
+.TP
+.B used
+In use by programs and the kernel, not counting the caches:
+total less free less cache.
+.TP
+.B free
+Not in use at all.
+.TP
+.B cache
+The page cache (the contents of files) and the swap cache, which are
+given back when memory is needed.
+.TP
+.B available
+Free memory plus the cache that is clean (not waiting to be written):
+roughly what a program could get without swapping.
+.TP
+.B Swap
+The swap partition's slots: total, used and free.
+.SH OPTIONS
+.TP
+.BR \-k ", " \-m ", " \-g
+Show KiB (the default), MiB or GiB, rounded down.
+.TP
+.B \-h
+Show each value in a unit that suits it, with one decimal:
+.BR Ki ,
+.B Mi
+or
+.BR Gi .
+.TP
+.B \-w
+Wide: show the file cache and the swap cache in separate columns
+.RB ( "file cache" ,
+.BR "swap cache" ).
+.TP
+.BI \-s " seconds"
+Print the table again every
+.I seconds
+(which may have a fraction), with a blank line between, until
+interrupted.
+.TP
+.BI \-c " count"
+With
+.BR \-s ,
+stop after
+.I count
+tables.
+.SH FILES
+.TP
+.I /proc/vmstat
+The counters, in pages
+.RB ( proc (5)).
+.SH EXIT STATUS
+0, 1 if
+.I /proc/vmstat
+could not be read, 2 for a usage error.
+.SH EXAMPLES
+.EX
+free \-h
+free \-m \-s 1 \-c 10
+.EE
+.SH SEE ALSO
+.BR top (1),
+.BR pmap (1),
+.BR fincore (1),
+.BR proc (5),
+.BR vmstat (8),
+.BR swapon (8),
+.BR dropcache (8)
+.SH BUGS
+The columns differ from procps
+.BR free :
+there is no
+.B shared
+or
+.B buff/cache
+column, but a
+.B cache
+column, and no
+.BR \-b ,
+.BR \-t ,
+.B \-\-si
+or
+.BR \-l .

@@ -1,0 +1,94 @@
+.TH MKTEMP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mktemp \- create a temporary file or directory with a unique name
+.SH SYNOPSIS
+.B mktemp
+.RB [ \-dqtu ]
+.RB [ \-p
+.IR dir ]
+.RI [ template ]
+.SH DESCRIPTION
+.B mktemp
+creates a new, empty file whose name is
+.I template
+with its trailing
+.BR X s
+replaced by random lower-case letters and digits, and prints the name.
+The template must end with at least three
+.BR X s.
+The file is made with
+.BR mkstemp (3),
+so it did not exist before and is readable and writable only by its
+owner.
+.PP
+Without a
+.IR template ,
+the name is
+.B tmp.XXXXXXXXXX
+in the temporary directory: the
+.I dir
+of
+.BR \-p ,
+else
+.BR $TMPDIR ,
+else
+.IR /tmp .
+A
+.I template
+is taken as it is, relative to the working directory, unless
+.B \-p
+or
+.B \-t
+is given.
+.SH OPTIONS
+.TP
+.B \-d
+Make a directory (mode 0700) instead of a file.
+.TP
+.BI \-p " dir"
+Put the file in
+.I dir
+(when the template has no slash).
+.TP
+.B \-t
+Put the file in the temporary directory, as above (when the template has
+no slash).
+.TP
+.B \-u
+Create nothing; only print a name that did not exist when it was
+chosen.
+This is unsafe: another program may take the name first.
+.TP
+.B \-q
+Print no message on failure.
+.SH ENVIRONMENT
+.TP
+.B TMPDIR
+The temporary directory, when there is no
+.BR \-p .
+.SH EXIT STATUS
+0 on success; 1 if the template has too few
+.BR X s
+or the file could not be made.
+.SH EXAMPLES
+.EX
+tmp=$(mktemp)
+dir=$(mktemp \-d)
+mktemp \-t build.XXXXXX
+mktemp ./log.XXX
+.EE
+.SH SEE ALSO
+.BR mkdir (1),
+.BR mkstemp (3),
+.BR environ (7)
+.SH BUGS
+A template with fewer than six
+.BR X s
+is filled with six and the file then renamed to the shorter name;
+the rename replaces any file that already has that name, so such names
+are not guaranteed unique.
+Use six or more.
+.PP
+There are no long options
+.RB ( \-\-suffix ,
+.BR \-\-tmpdir ).

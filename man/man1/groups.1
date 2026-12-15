@@ -1,0 +1,55 @@
+.TH GROUPS 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+groups \- print the groups a user is in
+.SH SYNOPSIS
+.B groups
+.RI [ user ...]
+.SH DESCRIPTION
+Without arguments,
+.B groups
+prints the names of the groups the effective user of the process is in:
+first the effective group, then every group in
+.I /etc/group
+that lists the user as a member.
+A group with no name is printed as its number.
+.PP
+With arguments, it prints a line for each
+.IR user ,
+starting
+.IB user " : "
+and listing the user's primary group (from
+.IR /etc/passwd )
+and then the groups that list them as a member.
+.SH FILES
+.TP
+.I /etc/group
+Group names and members
+.RB ( group (5)).
+.TP
+.I /etc/passwd
+Users' primary groups
+.RB ( passwd (5)).
+.SH EXIT STATUS
+0 on success; 1 if a
+.I user
+does not exist.
+.SH EXAMPLES
+.EX
+$ groups
+guest
+$ groups root guest
+root : root
+guest : guest
+.EE
+.SH SEE ALSO
+.BR id (1),
+.BR whoami (1),
+.BR chgrp (1),
+.BR getgrnam (3),
+.BR group (5),
+.BR passwd (5)
+.SH BUGS
+The groups are read from
+.IR /etc/group ,
+not asked of the kernel, so a change to the file shows at once even
+though the process's own groups have not changed.

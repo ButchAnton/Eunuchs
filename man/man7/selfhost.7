@@ -1,0 +1,221 @@
+.TH SELFHOST 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+selfhost \- how Eunuchs builds itself
+.SH SYNOPSIS
+.B cd /usr/src && make && make install
+.br
+.B cd /usr/src/eunuchs && sh tools/selfhost.sh
+.br
+.B kinstall \-r build/selfhost/stage2/kernel/kernel.elf
+.SH DESCRIPTION
+Eunuchs carries a C compiler, a
+.BR make ,
+its C library and the sources of the whole system, and can rebuild every
+program and its own kernel without the Mac.
+.SS The tools
+.TP
+.BR tcc (1)
+TinyCC: a one-pass C compiler, assembler and linker for RISC-V 64.
+Every link is static.
+.B tcc \-run file.c
+compiles into memory and runs the program at once.
+.TP
+.BR make (1)
+A small POSIX make with the common GNU features (pattern rules,
+.BR := ,
+.BR wildcard ,
+.BR patsubst ,
+conditionals...) whose built-in rules use
+.BR "CC = tcc" .
+.TP
+.B kld
+A linker for the kernel: tcc's own linker cannot follow the kernel's linker
+script, so
+.B kld
+reads it
+.RI ( kernel/arch/riscv/kernel.ld )
+and makes the kernel's symbol table in the same pass.
+.SS What the image carries
+.TP
+.I /usr/include
+The C library's headers.
+.TP
+.IR /usr/lib/crt1.o ", " crti.o ", " crtn.o ", " libc.a
+The start-up files and the C library, as an archive.
+.TP
+.I /usr/lib/tcc
+tcc's run-time library
+.RI ( libtcc1.a ),
+.I runmain.o
+for
+.BR "tcc \-run" ,
+and tcc's own headers.
+.TP
+.I /usr/src
+The source of every program in
+.I /bin
+(each
+.I .c
+file, and the directories
+.IR db ,
+.I edit
+and
+.IR esh ),
+with a
+.I Makefile
+that builds them with tcc into
+.IR /usr/src/bin .
+.TP
+.I /usr/src/eunuchs
+The whole source tree needed to rebuild the system, at the same paths as in
+the repository: the kernel, the boot loader, the C library, the programs,
+tcc's sources,
+.BR kld ,
+and the build scripts
+.IR user/build.mk ,
+.I kernel/build.mk
+and
+.IR tools/selfhost.sh .
+.SS Rebuilding the programs
+.EX
+cd /usr/src
+make                 # every program, into /usr/src/bin
+make bin/ls          # one
+make CFLAGS=\-g       # with debugging information, for db(1)
+make install         # copy them over /bin (root)
+make clean
+.EE
+.PP
+A full build takes a few seconds.
+.B make install
+copies over the files in
+.I /bin
+in place, so their other names (the hard links such as
+.I /bin/vi
+or the
+.B eutils
+commands) follow, and replacing a running program is safe, since
+.B exec
+reads the whole program into memory.
+The programs in
+.I /bin
+as shipped are built by GCC on the Mac and keep no debugging information.
+.SS Rebuilding everything
+.EX
+cd /usr/src/eunuchs && sh tools/selfhost.sh
+.EE
+.PP
+builds the system twice, needing about 20 MB free:
+.IP 1. 4
+Stage 1, with the image's
+.BR tcc :
+.I user/build.mk
+builds the C library, tcc's run-time library and every program (tcc and
+kld included) into
+.IR stage1 ,
+then
+.I kernel/build.mk
+compiles the kernel and the boot loader with tcc and links them with kld.
+.IP 2. 4
+Stage 2: the same again, with stage 1's tcc.
+.PP
+The two stages must come out byte for byte identical: tcc built by tcc
+builds the same system as tcc built by GCC.
+The results go under
+.B $SH_OUT
+(default
+.IR build/selfhost ):
+.IR stage1/ " and " stage2/ ,
+each with
+.IR sysroot/ ,
+.I bin/
+and
+.IR kernel/kernel.elf ,
+and the logs
+.I stage1.log
+and
+.IR stage2.log .
+The script exits with status 1 or 2 if that stage failed.
+For reproducible dates set
+.B SOURCE_DATE_EPOCH
+.RB ( environ (7)).
+.SS Running what was built
+Copy programs over
+.I /bin
+and libraries over
+.I /usr/lib
+by hand.
+To boot the new kernel:
+.PP
+.EX
+kinstall \-r build/selfhost/stage2/kernel/kernel.elf
+.EE
+.PP
+.BR kinstall (8)
+puts it in
+.I /boot/kernel.elf
+(the
+.B boot
+partition), moves the kernel that was there to
+.IR /boot.old ,
+and with
+.B \-r
+reboots.
+The boot loader starts
+.I /kernel.elf
+of the
+.B boot
+partition, and falls back to
+.B boot.old
+if it is missing or bad;
+.B kinstall \-\-rollback
+swaps the two.
+The banner of a tcc-built kernel says
+.BR "by tcc" .
+.SS On the Mac
+Under
+.B make run
+the project directory is shared on
+.IR /mnt/host ,
+so the guest can build the live tree:
+.B cd /mnt/host && sh tools/selfhost.sh
+or
+.BR "cd /mnt/host/user/bin && make \-f /usr/src/Makefile BIN=/tmp/bin" .
+.B make selfhost
+on the Mac runs the two stages in the guest from
+.IR /usr/src/eunuchs ,
+checks that they are identical, installs and boots stage 2's kernel,
+then runs the whole test suite on an image made of stage 2's boot loader,
+kernel, programs and libraries.
+.B make tcc\-kernel
+builds the kernel with tcc and kld on the Mac.
+.SH FILES
+.TP
+.I /usr/src/Makefile
+Builds the programs.
+.TP
+.IR /usr/src/eunuchs/user/build.mk ", " kernel/build.mk
+Build the user space and the kernel (for
+.BR "make \-f" ).
+.TP
+.I /usr/src/eunuchs/tools/selfhost.sh
+Both stages.
+.SH SEE ALSO
+.BR tcc (1),
+.BR make (1),
+.BR db (1),
+.BR kinstall (8),
+.BR hier (7),
+.BR eunuchs (7)
+.SH BUGS
+tcc hardly optimizes: its kernel runs at about half the speed of GCC's, so
+the image keeps GCC's kernel and programs.
+The self-built kernel has no debugging information.
+.PP
+A command line is limited to 255 characters by the terminal, which is why
+the build runs from a script.
+.PP
+.B make
+runs one job at a time
+.RB ( \-j
+is ignored).

@@ -1,0 +1,33 @@
+.TH UNAME 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+uname \- print the system's name
+.SH SYNOPSIS
+.B uname
+.SH DESCRIPTION
+.B uname
+prints
+.PP
+.EX
+Eunuchs 0.1 riscv64
+.EE
+.PP
+the system's name, its release and the machine.
+Arguments are ignored.
+.SH EXIT STATUS
+Always 0.
+.SH SEE ALSO
+.BR hostname (1),
+.BR uptime (1),
+.BR eunuchs (7)
+.SH BUGS
+The text is fixed in the program.
+The options of POSIX
+.B uname
+.RB ( \-a ,
+.BR \-s ,
+.BR \-r ,
+.BR \-m ,
+.BR \-n ...)
+are not understood, and all print the same line; without options, POSIX
+.B uname
+prints only the system's name.

@@ -1,0 +1,50 @@
+.TH SETGID 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+setgid \- set the group ID
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int setgid(gid_t " gid );
+.fi
+.SH DESCRIPTION
+If the caller's effective user ID is 0 (root),
+.B setgid
+sets its real, effective and saved group IDs to
+.IR gid .
+.PP
+Otherwise only the effective group ID changes, and only to the real or the
+saved group ID.
+.PP
+A program that gives up root should call
+.B setgid
+before
+.BR setuid (2):
+afterwards it no longer has the right.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+The caller is not root, and
+.I gid
+is neither its real nor its saved group ID.
+.SH NOTES
+This is system call 144, as on Linux for RISC-V.
+.PP
+There is no
+.BR setegid ,
+.BR setregid ,
+.B setresgid
+or
+.BR setgroups .
+.SH SEE ALSO
+.BR getuid (2),
+.BR setuid (2),
+.BR execve (2)
+.SH BUGS
+Group IDs are 16 bits:
+.I gid
+is cut to its low 16 bits without an error.

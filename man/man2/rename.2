@@ -1,0 +1,133 @@
+.TH RENAME 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+rename, renameat \- rename or move a file
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int rename(const char *" oldpath ", const char *" newpath );
+.PP
+/* no libc wrapper: */
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_renameat, int " olddirfd ", const char *" oldpath ,
+.BI "               int " newdirfd ", const char *" newpath ", 0, 0);"
+.fi
+.SH DESCRIPTION
+.B rename
+gives the file or directory
+.I oldpath
+the name
+.IR newpath ,
+in the same directory or another one on the same filesystem.
+If
+.I newpath
+is an existing file, it is replaced (removed as by
+.BR unlink (2)).
+If both name the same file, nothing happens.
+A directory that is moved to another directory gets its
+.B ..
+changed to point there.
+If
+.I oldpath
+is a symbolic link, the link is renamed.
+It needs write and search permission on both directories.
+.PP
+.B renameat
+is the system call under
+.BR rename ;
+.I olddirfd
+and
+.I newdirfd
+must be
+.B AT_FDCWD
+unless the path that goes with each is absolute.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EPERM
+The file system has no links of its own to make:
+.I /dev
+and
+.I /proc
+.RB ( devfs ", " procfs ).
+.TP
+.B EXDEV
+The two paths are on different filesystems.
+.TP
+.B EINVAL
+The last component of either path is
+.B .
+or
+.BR .. ;
+or
+.I oldpath
+is a directory and
+.I newpath
+is inside it; or a directory descriptor is not
+.B AT_FDCWD
+and its path is relative.
+.TP
+.B EISDIR
+.I newpath
+is an existing directory.
+.TP
+.B ENOTDIR
+.I oldpath
+is a directory and
+.I newpath
+an existing file; or a component used as a directory is not one.
+.TP
+.B EACCES
+Write or search permission is denied on a directory involved.
+.TP
+.B ENOENT
+.I oldpath
+or a directory of
+.I newpath
+does not exist.
+.TP
+.B EEXIST
+A path is
+.IR / .
+.TP
+.B EFAULT
+A path is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving the directories of a path.
+.TP
+.B ENAMETOOLONG
+A path is 256 bytes or longer, or one of its components is longer than 59
+bytes.
+.TP
+.B ENOSPC
+The new directory has no room for the entry.
+.SH NOTES
+.B renameat
+is system call 38, as on Linux for RISC-V; there is no
+.B rename
+system call.
+There is no
+.B renameat2
+and no
+.BR RENAME_NOREPLACE .
+.PP
+On efs, a rename that replaces a file is done as a removal and a new
+entry in one log transaction, so a crash leaves either the old state or
+the new one.
+.SH SEE ALSO
+.BR link (2),
+.BR unlink (2),
+.BR mkdir (2)
+.SH BUGS
+An existing directory
+.I newpath
+is never replaced, even an empty one
+.RB ( EISDIR ).

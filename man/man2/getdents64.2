@@ -1,0 +1,89 @@
+.TH GETDENTS64 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getdents64 \- read directory entries
+.SH SYNOPSIS
+.nf
+/* no libc wrapper (use opendir(3)): */
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.B #include <uapi/fs.h>
+.PP
+.BI "long __syscall(SYS_getdents64, int " fd ", struct dirent *" buf ,
+.BI "               size_t " count ", 0, 0, 0);"
+.fi
+.SH DESCRIPTION
+.B getdents64
+reads entries of the directory open as
+.I fd
+into
+.IR buf ,
+as many whole entries as fit in
+.I count
+bytes, starting at the descriptor's offset, and moves the offset past
+them.
+Each entry is a fixed-size record of 64 bytes:
+.PP
+.EX
+struct dirent {
+    uint32_t d_ino;       /* inode number */
+    uint8_t  d_type;      /* DT_REG, DT_DIR, DT_CHR or DT_LNK */
+    char     d_name[59];  /* NUL-terminated */
+};
+.EE
+.PP
+The entries come in the order the directory keeps them, including
+.B .
+and
+.BR .. ;
+an entry removed or added while the directory is being read may or may
+not be seen.
+.BR lseek (2)
+to 0 starts again.
+.PP
+Programs use
+.BR opendir (3)
+and
+.BR readdir ,
+which call this.
+.SH RETURN VALUE
+The number of bytes stored (a multiple of 64), 0 at the end of the
+directory, or the negated error number.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTDIR
+.I fd
+is not a directory.
+.TP
+.B EFAULT
+.I buf
+is not writable memory of the process, and no entry was stored.
+.SH NOTES
+This is system call 61, as on Linux for RISC-V, but the records are
+Eunuchs's own: Linux's
+.B struct linux_dirent64
+has variable-length records with
+.I d_off
+and
+.I d_reclen
+fields.
+.SH SEE ALSO
+.BR open (2),
+.BR stat (2),
+.BR lseek (2),
+.BR opendir (3),
+.BR ls (1)
+.SH BUGS
+A
+.I count
+smaller than one record returns 0, as at the end of the directory,
+instead of failing with
+.BR EINVAL .
+.PP
+A name of 59 bytes, the longest efs allows, comes back with its last
+byte cut off:
+.I d_name
+has room for 58 and the NUL.

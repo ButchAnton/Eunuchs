@@ -1,0 +1,352 @@
+.TH PTRACE 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ptrace \- trace and control another process
+.SH SYNOPSIS
+.nf
+.B #include <sys/ptrace.h>
+.PP
+.BI "long ptrace(int " request ", pid_t " pid ", void *" addr ", void *" data );
+.PP
+struct user_regs {        /* r[0] is the pc, r[1..31] are x1..x31 */
+    uint64_t r[32];
+};
+struct user_fpregs {
+    uint64_t f[32];
+    uint64_t fcsr;
+};
+struct ptrace_siginfo {
+    int32_t  si_signo;
+    int32_t  si_code;
+    uint64_t si_addr;
+};
+struct ptrace_io {
+    uint64_t addr;        /* in the traced process */
+    uint64_t buf;         /* in the caller */
+    uint64_t len;
+};
+.fi
+.SH DESCRIPTION
+.B ptrace
+lets one process, the tracer, stop another, the tracee, look at and change
+its registers and memory, and decide which signals it gets.
+It is what
+.BR db (1)
+is built on.
+.SS Starting to trace
+A process becomes a tracee in one of two ways:
+.IP \(bu 3
+The tracer forks; the child calls
+.B PTRACE_TRACEME
+and then
+.BR execve (2).
+The successful
+.B execve
+sends the child
+.BR SIGTRAP ,
+so it stops before the first instruction of the new program.
+.IP \(bu 3
+The tracer calls
+.B PTRACE_ATTACH
+on a running process, which is sent
+.BR SIGSTOP .
+.SS Tracing stops
+A tracee stops whenever a signal is about to be delivered to it, whatever
+the signal's action, except
+.BR SIGKILL .
+This includes the
+.B SIGTRAP
+after
+.BR execve ,
+the
+.B SIGTRAP
+raised by an
+.B ebreak
+instruction (a breakpoint; the pc is left on the
+.BR ebreak ),
+and the
+.BR SIGSEGV ,
+.BR SIGBUS ,
+.B SIGILL
+of a fault (which would otherwise kill it).
+The tracer is sent
+.BR SIGCHLD ,
+and
+.BR wait4 (2)
+reports the stop to it, with
+.BI WIFSTOPPED( status )
+true and
+.BI WSTOPSIG( status )
+the signal; the tracer gets these reports whether or not the tracee is its
+child, and without
+.BR WUNTRACED .
+The tracee's parent does not see tracing stops.
+.PP
+While stopped, the tracee runs nothing; only the tracer resumes it
+.RB ( PTRACE_CONT ,
+.BR PTRACE_DETACH ),
+choosing which signal, if any, is then delivered.
+.B SIGCONT
+does not end a tracing stop;
+.B SIGKILL
+does.
+If the tracer passes on a signal that the tracee blocks, it stays pending.
+.PP
+When a tracee exits, its tracer is told by
+.B wait4
+before the parent can collect it.
+.SS Requests
+Except for
+.BR PTRACE_TRACEME ,
+.B PTRACE_ATTACH
+and
+.BR PTRACE_KILL ,
+.I pid
+must be a tracee of the caller that is in a tracing stop.
+.TP
+.BR PTRACE_TRACEME " (0)"
+The caller's parent becomes its tracer.
+The other arguments are ignored.
+.TP
+.BR PTRACE_PEEKTEXT ", " PTRACE_PEEKDATA " (1, 2)"
+Read the 8-byte word at
+.I addr
+in the tracee.
+The system call stores it at
+.IR *data ;
+the libc wrapper passes a variable of its own and returns the word, as
+glibc does.
+Since a word can be \-1, set
+.I errno
+to 0 first to tell an error apart.
+.TP
+.BR PTRACE_POKETEXT ", " PTRACE_POKEDATA " (4, 5)"
+Write the word
+.I data
+at
+.I addr
+in the tracee, whatever the protection of the page (code can be patched
+with breakpoints).
+A page of a private mapping is made private first, so the change does
+not show in other processes running the program or in its file; a write
+to a shared file mapping goes to the file.
+.TP
+.BR PTRACE_CONT " (7)"
+Resume the tracee, delivering signal
+.I data
+(0: none).
+.TP
+.BR PTRACE_KILL " (8)"
+Send the tracee
+.BR SIGKILL .
+It need not be stopped.
+.TP
+.BR PTRACE_SINGLESTEP " (9)"
+Always fails with
+.BR EIO :
+RISC-V has no single-step trap.
+A debugger steps by planting breakpoints at the instructions that can come
+next.
+.TP
+.BR PTRACE_GETREGS ", " PTRACE_SETREGS " (12, 13)"
+Copy the tracee's user registers to or from the
+.B struct user_regs
+at
+.IR data :
+.I r[0]
+is the pc, and
+.IR r[1] \(en r[31]
+are
+.BR x1 \(en x31 ,
+the order of Linux's
+.BR user_regs_struct .
+.TP
+.BR PTRACE_GETFPREGS ", " PTRACE_SETFPREGS " (14, 15)"
+Copy the floating-point registers and
+.B fcsr
+to or from the
+.B struct user_fpregs
+at
+.IR data .
+A tracee that has never used floating point reads as zeros; setting them
+turns floating point on for it.
+.TP
+.BR PTRACE_ATTACH " (16)"
+Trace process
+.I pid
+and send it
+.BR SIGSTOP ;
+wait for the stop with
+.BR wait4 (2).
+Root may attach to any process; others only to one whose real, effective
+and saved user IDs and real and effective group IDs are all the caller's
+effective IDs.
+.TP
+.BR PTRACE_DETACH " (17)"
+Stop tracing the tracee and resume it, delivering signal
+.I data
+(0: none).
+.TP
+.BR PTRACE_GETSIGINFO " (0x4202)"
+Store why the tracee stopped in the
+.B struct ptrace_siginfo
+at
+.IR data :
+the signal; for a fault or trap, its
+.I si_code
+.RB ( TRAP_BRKPT ,
+.B TRAP_EXEC
+after
+.BR execve ,
+.BR SEGV_MAPERR ,
+.BR SEGV_ACCERR ,
+.BR ILL_ILLOPC ,
+.BR BUS_ADRALN )
+and
+.I si_addr
+(the faulting address, or the pc of the
+.B ebreak
+or illegal instruction, or the entry point after
+.BR execve );
+otherwise
+.B SI_USER
+and 0.
+.TP
+.BR PTRACE_READ ", " PTRACE_WRITE " (0x4e00, 0x4e01)"
+Eunuchs's own: copy
+.I len
+bytes between
+.I addr
+in the tracee and
+.I buf
+in the caller, as described by the
+.B struct ptrace_io
+at
+.I data
+.RI ( addr
+is unused).
+At most 1\~MiB per call; writes ignore page protection like
+.BR PTRACE_POKEDATA .
+A debugger reads a whole function or string in one call instead of a word
+at a time.
+.SS When the tracer goes
+If the tracer exits, its tracees carry on untraced; one in a tracing stop
+is resumed with no signal.
+.PP
+Children of a tracee are not traced.
+.SH RETURN VALUE
+.B PTRACE_PEEKTEXT
+and
+.B PTRACE_PEEKDATA
+return the word read (through the libc wrapper); the other requests return
+0.
+On failure \-1 is returned and
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+.RB ( PTRACE_TRACEME )
+The caller is traced already, or has no parent.
+.RB ( PTRACE_ATTACH )
+.I pid
+is the caller, init (process 1), a process traced already or one without
+an address space, or the caller may not attach to it.
+.TP
+.B ESRCH
+There is no process
+.IR pid ,
+or it is not traced by the caller, or (for the requests that need it) it is
+not in a tracing stop.
+.TP
+.B EIO
+.I request
+is unknown, or
+.BR PTRACE_SINGLESTEP ;
+or
+.I addr
+is not mapped in the tracee, or a page could not be made private (peek,
+poke,
+.BR PTRACE_READ );
+or the signal given to
+.B PTRACE_CONT
+or
+.B PTRACE_DETACH
+is not below 32.
+.TP
+.B EFAULT
+.I data
+(or the buffer in a
+.BR "struct ptrace_io" )
+is not valid memory of the caller; for
+.BR PTRACE_WRITE ,
+also an unmapped
+.I addr
+in the tracee.
+.TP
+.B EINVAL
+.RB ( PTRACE_READ ,
+.BR PTRACE_WRITE )
+.I len
+is more than 1\~MiB.
+.TP
+.B ENOMEM
+.RB ( PTRACE_READ ,
+.BR PTRACE_WRITE )
+No memory for the kernel's buffer.
+.SH NOTES
+This is system call 117, as on Linux for RISC-V, with Linux's request
+numbers where Linux has the request.
+.PP
+An
+.B ebreak
+in a process that is neither traced nor handling
+.B SIGTRAP
+kills it (with a report in the kernel log), as on other systems;
+.BR dbg_break ()
+.RB ( debug (2))
+is the way into the kernel monitor instead.
+.PP
+.BR strace (1)
+does not use
+.BR ptrace :
+it uses the kernel's own system call tracing
+.RB ( debug (2)).
+.SH SEE ALSO
+.BR wait4 (2),
+.BR kill (2),
+.BR execve (2),
+.BR sigaction (2),
+.BR debug (2),
+.BR db (1),
+.BR signal (7)
+.SH BUGS
+Missing:
+.BR PTRACE_SYSCALL ,
+.B PTRACE_SETOPTIONS
+and its fork, exec and exit events,
+.BR PTRACE_PEEKUSER ,
+.BR PTRACE_POKEUSER ,
+.BR PTRACE_GETEVENTMSG ,
+.BR PTRACE_SEIZE ,
+.BR PTRACE_INTERRUPT ,
+.BR PTRACE_LISTEN ,
+hardware breakpoints and watchpoints.
+.PP
+.I si_code
+is 1 for every fault but
+.BR SEGV_ACCERR :
+a
+.B SIGBUS
+from a page fault (out of memory, past the end of a mapped file, an I/O
+error) is reported as
+.BR BUS_ADRALN .
+A later stop for the same signal sent by
+.BR kill (2)
+reports the code and address of the earlier fault.
+.PP
+A
+.B PTRACE_READ
+or
+.B PTRACE_WRITE
+that fails part of the way through returns only the error, not how much
+was copied.

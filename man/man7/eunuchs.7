@@ -1,0 +1,272 @@
+.TH EUNUCHS 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+eunuchs \- overview of the Eunuchs operating system
+.SH DESCRIPTION
+Eunuchs is a small Unix-like operating system for 64-bit RISC-V, written in
+C from scratch and run under QEMU on a Mac.
+It has processes with
+.B fork
+and
+.BR exec ,
+signals and job control, a journaling filesystem, a terminal line
+discipline, symmetric multiprocessing, a TCP/IP stack, a zsh-like shell,
+about 125 commands, a C compiler that runs on it, and the means to rebuild
+itself.
+Above all it is made to be looked into: almost every part of the kernel can
+be inspected while it runs, from
+.IR /proc ,
+from the debug monitor, or from GDB.
+.PP
+Its system calls use Linux's numbers and conventions for RISC-V, but it is
+not Linux and runs no Linux programs: everything is built against its own
+small C library.
+.SS The machine
+QEMU's
+.B virt
+board: RV64GC harts (4 by default, up to 8), 128 MiB of memory, a 16550
+UART (the console), a PLIC interrupt controller, a real-time clock, and
+virtio devices for up to four disks, a network card and shared host
+directories.
+OpenSBI runs in machine mode; the kernel runs in supervisor mode and user
+programs in user mode.
+.SS The kernel
+.TP
+.B Boot
+QEMU starts
+.BR eboot ,
+a boot loader that reads the disk's partition table and loads
+.I /kernel.elf
+from the
+.B boot
+partition (or
+.B boot.old
+if that fails).
+The kernel sets up memory, the other CPUs, the devices, mounts the
+filesystems and starts
+.BR /bin/init ,
+which shows
+.I /etc/motd
+and runs the shell on the console.
+Boot options change what it does
+.RB ( bootparam (7)).
+.TP
+.B Memory
+A buddy page allocator and a slab allocator, both with poisoning and leak
+reports; Sv39 page tables with a W^X kernel and guarded kernel stacks;
+demand paging, copy-on-write
+.BR fork ,
+a page cache, file mappings, and swapping to a swap partition.
+.TP
+.B Processes
+One thread per process, a round-robin scheduler shared by all CPUs,
+.BR fork ,
+.BR exec ,
+.BR wait ,
+signals with handlers
+.RB ( signal (7)),
+process groups and sessions, users and permissions,
+.BR ptrace .
+.TP
+.B Files
+A VFS with mount points;
+.B efs
+.RB ( efs (5)),
+a filesystem with a write-ahead log that survives power failures, on the
+partitions of a GPT disk; devfs on
+.I /dev
+.RB ( intro (4));
+procfs on
+.I /proc
+.RB ( proc (5));
+pipes; and a 9P client that shows a Mac directory on
+.IR /mnt/host .
+Path names work as described in
+.BR path_resolution (7),
+and the layout is in
+.BR hier (7).
+.TP
+.B Devices
+The console and its line discipline
+.RB ( console (4),
+.BR tty (4)),
+virtio disks
+.RB ( disk (4)),
+network and 9P.
+.TP
+.B Network
+Ethernet, ARP, IPv4, ICMP, UDP and TCP with retransmission and congestion
+control, and BSD sockets.
+Under QEMU's user network the guest is 10.0.2.15 and the Mac 10.0.2.2.
+.TP
+.B Debugging
+A log ring
+.RB ( dmesg (1)),
+the kernel debug monitor
+.RB ( monitor (7),
+entered with
+.BR Ctrl\-] ),
+symbolized backtraces and fault reports, an event trace, a sampling
+profiler, lock-order checking, watchdogs,
+.BR strace (1),
+and GDB helpers.
+.SS User space
+.BR init (8),
+the shell
+.BR esh (1)
+(also
+.BR sh ),
+the commands in
+.I /bin
+.RB ( intro (1),
+.BR intro (8)),
+an editor that is both
+.BR vi (1)
+and
+.BR emacs ,
+a debugger
+.BR db (1),
+a pager, a curses
+.BR top (1),
+.BR httpd (8)
+and
+.BR rshd (8),
+and this manual
+.RB ( man (1)).
+The C library
+.RB ( intro (3))
+has buffered stdio,
+.B printf
+and
+.B scanf
+with floating point,
+.BR math.h ,
+regular expressions
+.RB ( regex (7)),
+sockets and termios.
+.BR tcc (1)
+and
+.BR make (1)
+compile C on Eunuchs, and the system can rebuild its programs and its kernel
+from
+.I /usr/src/eunuchs
+.RB ( selfhost (7)).
+.SH USAGE
+On a Mac, with Homebrew:
+.PP
+.EX
+brew install qemu riscv64\-elf\-gcc riscv64\-elf\-gdb
+command make run
+.EE
+.PP
+.B command
+bypasses shell wrappers around
+.B make
+that buffer the console.
+The first
+.B make
+builds everything and the disk image
+.IR disk.img ;
+later ones update the image in place and keep your files
+.RB ( "rm disk.img"
+for a fresh one).
+.PP
+The system boots to a root shell on the console.
+In it:
+.B help
+lists the shell's builtins and keys,
+.B man intro
+the commands,
+.B su guest
+becomes the ordinary user, and
+.B poweroff
+stops the machine
+.RB ( shutdown (8)).
+.B Ctrl\-]
+enters the debug monitor
+.RB ( c
+continues), and
+.B Ctrl\-^ x
+quits QEMU at once.
+.PP
+The Makefile's variables change the machine:
+.B CPUS
+(default 4),
+.B MEM
+(128M),
+.B APPEND
+(boot options),
+.B HOSTDIR
+(the directory shared on
+.IR /mnt/host ,
+the project by default; empty for none),
+.B BOOT=direct
+(load the kernel without the boot loader).
+.B make run
+forwards the Mac's ports 8080, 2323 and 5555 to the guest's ports 80
+.RB ( httpd ),
+23
+.RB ( rshd )
+and 7 (UDP echo), and records the traffic in
+.IR build/net.pcap .
+.PP
+Other targets:
+.TP
+.B make test
+The whole test suite, headless: kernel and user tests, crash recovery,
+shell, network.
+.TP
+.B make test\-host
+Unit tests on the Mac, with sanitizers.
+.TP
+.BR "make debug" ", " "make gdb"
+Boot halted and attach GDB.
+.TP
+.BR "make record" ", " "make replay"
+Record a session and replay it exactly, with reverse debugging under GDB.
+.TP
+.BR "make flamegraph" ", " "make trace\-json"
+Turn a profile or a trace dumped from the monitor into a flame graph or a
+Perfetto trace.
+.TP
+.B make selfhost
+Build the system on itself, twice, and test the result.
+.TP
+.BR "make fsck" ", " "make gui"
+Check the disk images; browse one in a window.
+.SH FILES
+.TP
+.I README.md
+The overview and quick start, in the source tree.
+.TP
+.I docs/ARCHITECTURE.md
+How the system is put together, part by part.
+.TP
+.I docs/subsystems/
+A detailed document for each part: boot, memory, traps and system calls,
+scheduling, processes and signals, filesystems, devices, networking,
+debugging, user space, the build, the shell, the toolchain, the debugger.
+.TP
+.I docs/DEBUGGING.md
+Every debugging facility, and a cookbook.
+.TP
+.I /usr/share/man
+This manual; each section has an
+.B intro
+page.
+.SH SEE ALSO
+.BR intro (1),
+.BR intro (2),
+.BR intro (3),
+.BR intro (4),
+.BR intro (5),
+.BR intro (7),
+.BR intro (8),
+.BR hier (7),
+.BR bootparam (7),
+.BR monitor (7),
+.BR selfhost (7)
+.SH BUGS
+Eunuchs is a teaching and experimenting system: there are no passwords or
+login, no pseudo-terminals, a single terminal, no shared libraries, no time
+zones, and a 32-entry descriptor table per process.
+Each subsystem document lists its own limitations.

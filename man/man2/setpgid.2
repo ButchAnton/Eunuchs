@@ -1,0 +1,101 @@
+.TH SETPGID 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+setpgid, getpgid, getpgrp \- set or get a process group
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int setpgid(pid_t " pid ", pid_t " pgid );
+.BI "pid_t getpgid(pid_t " pid );
+.B pid_t getpgrp(void);
+.fi
+.SH DESCRIPTION
+Every process belongs to a process group, identified by the process ID of
+its leader, and every group to a session (see
+.BR setsid (2)).
+A shell puts each job in a group of its own; the terminal sends the
+signals typed at it (interrupt, suspend) to its foreground group, and stops
+background groups that read from it (see
+.BR tty (4)).
+.PP
+.B setpgid
+moves process
+.I pid
+into group
+.IR pgid .
+A
+.I pid
+of 0 means the caller; a
+.I pgid
+of 0 means
+.I pid
+itself, making it the leader of a new group.
+.I pid
+must be the caller or one of its children, in the caller's session and not
+a session leader; and
+.I pgid
+must be
+.I pid
+itself or a group that exists in the caller's session.
+.PP
+.B getpgid
+returns the group of process
+.I pid
+(0: the caller).
+.B getpgrp
+is
+.BR getpgid(0) .
+.PP
+A child created by
+.BR fork (2)
+is in its parent's group.
+.SH RETURN VALUE
+.B setpgid
+returns 0;
+.B getpgid
+and
+.B getpgrp
+return the group ID.
+On failure they return \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B ESRCH
+For
+.BR setpgid ,
+.I pid
+is neither the caller nor one of its children; for
+.BR getpgid ,
+there is no process
+.IR pid .
+.TP
+.B EPERM
+.I pid
+is in another session, or is a session leader, or
+.I pgid
+is not
+.I pid
+and no group
+.I pgid
+exists in the caller's session.
+.SH NOTES
+These are system calls 154 and 155, as on Linux for RISC-V;
+.B getpgrp
+is a library function.
+.SH SEE ALSO
+.BR setsid (2),
+.BR kill (2),
+.BR fork (2),
+.BR getpid (2),
+.BR tty (4),
+.BR sh (1)
+.SH BUGS
+A parent may still move a child that has called
+.BR execve (2)
+(POSIX says
+.BR EACCES ).
+.PP
+A negative
+.I pgid
+is not refused.

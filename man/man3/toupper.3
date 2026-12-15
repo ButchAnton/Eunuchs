@@ -1,0 +1,35 @@
+.TH TOUPPER 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+toupper, tolower, toascii \- convert characters
+.SH SYNOPSIS
+.nf
+.B #include <ctype.h>
+.PP
+.BI "int toupper(int " c );
+.BI "int tolower(int " c );
+.BI "int toascii(int " c );
+.fi
+.SH DESCRIPTION
+.B toupper
+returns the upper-case letter for a lower-case ASCII letter
+.IR c ,
+and
+.B tolower
+the lower-case letter for an upper-case one; any other value is
+returned unchanged.
+.B toascii
+returns
+.I c
+with all but its low 7 bits cleared.
+.SH RETURN VALUE
+The converted character.
+.SH NOTES
+Like the classification functions, these are
+.B static inline
+functions in
+.I <ctype.h>
+and know only ASCII.
+.SH SEE ALSO
+.BR isalpha (3),
+.BR strcasecmp (3),
+.BR ascii (7)

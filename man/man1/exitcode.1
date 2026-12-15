@@ -1,0 +1,75 @@
+.TH EXITCODE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+exitcode \- exit with a given status (a test helper)
+.SH SYNOPSIS
+.B exitcode
+.I n
+.RB [ check\-args
+.I a
+.IR b ]
+.br
+.B exitcode fdopen
+.I fd
+.br
+.B exitcode env
+.I name
+.I value
+.SH DESCRIPTION
+.B exitcode
+is a helper for
+.BR utests (1):
+its exit status tells the parent what the child saw.
+.TP
+.I n
+Exit with status
+.I n
+(read with
+.BR atoi ,
+so modulo 256).
+With
+.BR check\-args ,
+there must be exactly two more arguments,
+.I a
+being the text
+.B "two words"
+and
+.I b
+the empty string; otherwise the status is 101 (the wrong count) or 102
+(the wrong text).
+This checks that
+.BR execve (2)
+passes arguments with spaces and empty arguments intact.
+.TP
+.BI fdopen " fd"
+Exit with 0 if file descriptor
+.I fd
+is open, 1 if not: a check of close-on-exec.
+.TP
+.BI env " name value"
+Exit with 0 if the environment variable
+.I name
+has exactly the value
+.IR value ,
+1 if not: a check that the environment is passed on.
+.SH EXIT STATUS
+As above; 100 if there are no arguments at all.
+.SH EXAMPLES
+.EX
+$ exitcode 7; echo $?
+7
+$ exitcode env HOME /; echo $?
+0
+.EE
+.PP
+The user tests also copy
+.I /bin/exitcode
+to
+.I /tmp
+and run the copy, to check that a freshly written program can be
+executed.
+.SH SEE ALSO
+.BR utests (1),
+.BR hello (1),
+.BR true (1),
+.BR execve (2),
+.BR fcntl (2)

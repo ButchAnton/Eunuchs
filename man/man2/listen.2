@@ -1,0 +1,61 @@
+.TH LISTEN 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+listen \- wait for TCP connections on a socket
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "int listen(int " fd ", int " backlog );
+.fi
+.SH DESCRIPTION
+.B listen
+makes the stream socket
+.I fd
+a listening socket: the kernel completes the TCP handshake of incoming
+connections to its address and port, and queues them for
+.BR accept (2).
+At most
+.I backlog
+connections (taken to be at least 1 and at most 64), half-open or
+established, wait in the queue; a SYN that finds it full is dropped, and
+the peer sends it again later.
+A socket that is not bound is first bound to a free port from 49152 up
+(see
+.BR bind (2)).
+Calling
+.B listen
+on a socket that is listening already does nothing (the backlog is not
+changed).
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTSOCK
+.I fd
+is not a socket.
+.TP
+.B EOPNOTSUPP
+The socket is not a
+.B SOCK_STREAM
+socket.
+.TP
+.B EISCONN
+The socket is connected, or connecting.
+.TP
+.B EADDRINUSE
+The socket was not bound, and no ephemeral port is free.
+.TP
+.B ENOMEM
+The kernel is out of memory.
+.SH NOTES
+This is system call 201, as on Linux for RISC-V.
+.SH SEE ALSO
+.BR socket (2),
+.BR bind (2),
+.BR accept (2)

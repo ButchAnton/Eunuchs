@@ -1,0 +1,49 @@
+.TH FCLOSE 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fclose \- close a stream
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int fclose(FILE *" f );
+.fi
+.SH DESCRIPTION
+.B fclose
+flushes the stream
+.I f
+(see
+.BR fflush (3)),
+closes its descriptor, and frees the stream and the buffer it allocated.
+The stream must not be used again.
+.PP
+Closing
+.IR stdin ,
+.I stdout
+or
+.I stderr
+closes the descriptor, but the stream itself is static and is not freed.
+.SH RETURN VALUE
+0, or
+.B EOF
+if flushing or
+.BR close (2)
+failed (with
+.I errno
+set); the stream is closed either way.
+.SH ERRORS
+The errors of
+.BR write (2)
+and
+.BR close (2).
+.SH SEE ALSO
+.BR fopen (3),
+.BR fflush (3),
+.BR stdio (3),
+.BR close (2)
+.SH BUGS
+After
+.B fclose(stdout)
+the static stream still exists, but its flags are cleared, so later
+writes to it fail with
+.B EBADF
+instead of crashing.

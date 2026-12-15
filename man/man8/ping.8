@@ -1,0 +1,112 @@
+.TH PING 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ping \- send ICMP echo requests to a host
+.SH SYNOPSIS
+.B ping
+.RB [ \-c
+.IR count ]
+.RB [ \-i
+.IR ms ]
+.RB [ \-s
+.IR size ]
+.RB [ \-W
+.IR ms ]
+.I host
+.SH DESCRIPTION
+.B ping
+sends
+.I count
+ICMP echo requests to
+.I host
+and prints a line for each reply, with its size, where it came from, its
+sequence number and the round-trip time:
+.PP
+.EX
+PING gateway (10.0.2.2): 56 data bytes
+64 bytes from 10.0.2.2: icmp_seq=1 time=0.912 ms
+64 bytes from 10.0.2.2: icmp_seq=2 time=0.405 ms
+64 bytes from 10.0.2.2: icmp_seq=3 time=0.388 ms
+64 bytes from 10.0.2.2: icmp_seq=4 time=0.420 ms
+\-\-\- gateway ping statistics \-\-\-
+4 packets transmitted, 4 received, 0% packet loss
+rtt min/avg/max = 0.388/0.531/0.912 ms
+.EE
+.PP
+After each request it waits for its reply, up to the timeout, then
+waits the interval before sending the next.
+At the end it prints how many requests were sent and answered, and the
+shortest, average and longest round-trip times.
+.PP
+.I host
+is a dotted-quad IPv4 address,
+.B localhost
+(127.0.0.1), or
+.B host
+or
+.B gateway
+for QEMU's host, 10.0.2.2.
+There is no DNS.
+.PP
+.B ping
+uses a raw socket, which only root may open.
+The kernel itself answers echo requests, so any Eunuchs machine replies
+to
+.BR ping .
+.SH OPTIONS
+.TP
+.BI \-c " count"
+Send
+.I count
+requests (default 4).
+.TP
+.BI \-i " ms"
+Wait
+.I ms
+milliseconds between a reply (or the timeout) and the next request
+(default 1000).
+.TP
+.BI \-s " size"
+Send
+.I size
+bytes of data after the 8-byte ICMP header (default 56, at least 8, at
+most 1400).
+The first 8 bytes of the data are the time it was sent.
+.TP
+.BI \-W " ms"
+Wait up to
+.I ms
+milliseconds for each reply (default 1000).
+.SH EXIT STATUS
+0 if any reply came back; 1 if none did; 2 if
+.I host
+is missing or not understood, or the socket cannot be made (the caller is
+not root).
+.SH EXAMPLES
+.EX
+ping gateway
+ping \-c 10 \-i 200 localhost
+ping \-s 1400 \-W 3000 10.0.2.2
+.EE
+.SH SEE ALSO
+.BR ifconfig (8),
+.BR netstat (8),
+.BR nc (1),
+.BR socket (2)
+.SH BUGS
+Unlike the Linux
+.BR ping ,
+it stops after 4 requests by default and cannot run until interrupted;
+the interval and the timeout are in milliseconds, not seconds; and an
+interrupt ends it without the statistics.
+.PP
+The interval is counted from the reply, not from the previous request,
+so requests go out every round-trip time plus the interval.
+A late reply to an earlier request is printed and counted when it comes,
+so the count received can exceed the count sent.
+.PP
+Number arguments are not checked: one that is not a number counts as 0.
+Every other word is taken as the
+.IR host ,
+the last one counting, so an unknown option is a host that is not
+understood.
+Messages, errors included, go to the standard output.

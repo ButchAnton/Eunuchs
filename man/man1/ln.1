@@ -1,0 +1,89 @@
+.TH LN 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ln \- make hard or symbolic links
+.SH SYNOPSIS
+.B ln
+.RB [ \-sfn ]
+.RB [ \-\- ]
+.I target
+.RI [ link ]
+.br
+.B ln
+.RB [ \-sfn ]
+.RB [ \-\- ]
+.IR target ...
+.I dir
+.SH DESCRIPTION
+In the first form,
+.B ln
+makes
+.I link
+a new name for
+.IR target .
+If
+.I link
+is a directory, the link is made inside it, named after the last
+component of
+.IR target ;
+with only a
+.IR target ,
+the link is made in the current directory.
+In the second form, with several targets, the last argument must be a
+directory, and a link to each
+.I target
+is made in it.
+.PP
+By default the links are hard links
+.RB ( link (2)):
+.I target
+must exist and be on the same filesystem, and must not be a directory.
+.SH OPTIONS
+.TP
+.B \-s
+Make symbolic links
+.RB ( symlink (2))
+instead.
+.I target
+is stored exactly as given, so a relative target is looked up from the
+directory the link is in, not from the current directory; it need not
+exist.
+.TP
+.B \-f
+Remove an existing file at the link's path first.
+.TP
+.B \-n
+If the last argument is a symbolic link to a directory, treat it as a
+plain file (to be replaced with
+.BR \-f )
+rather than as a directory to make the link in.
+.PP
+Options may be combined
+.RB ( \-sf )
+and
+.B \-\-
+ends them.
+.SH EXIT STATUS
+0 if every link was made, 1 if any could not be, 2 for a usage error.
+.SH EXAMPLES
+.EX
+ln notes.txt notes.bak
+ln \-s /usr/share/man man
+ln \-sf ../lib/libc.a /tmp/lib/
+ln \-s /bin/esh /bin/ls /tmp/bin
+.EE
+.SH SEE ALSO
+.BR readlink (1),
+.BR ls (1),
+.BR link (2),
+.BR symlink (2),
+.BR path_resolution (7)
+.SH BUGS
+With
+.BR \-f ,
+the old file is removed even if making the new link then fails.
+There is no
+.BR \-i ,
+.BR \-v ,
+.B \-r
+or
+.BR \-T .

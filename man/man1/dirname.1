@@ -1,0 +1,36 @@
+.TH DIRNAME 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+dirname \- strip the last component from file names
+.SH SYNOPSIS
+.B dirname
+.IR name ...
+.SH DESCRIPTION
+For each
+.IR name ,
+.B dirname
+prints the directory part: the name with any trailing slashes, the last
+component and the slashes before it removed.
+A name with no slash gives
+.BR . ;
+a name whose only slashes lead it gives
+.BR / .
+.PP
+.EX
+dirname /usr/lib/libc.a      # /usr/lib
+dirname /usr/                # /
+dirname lib//x/              # lib
+dirname hello.c              # .
+.EE
+.PP
+Only the name is looked at; the file need not exist.
+.SH EXIT STATUS
+0 on success; 1 if no
+.I name
+is given.
+.SH SEE ALSO
+.BR basename (1),
+.BR realpath (1)
+.SH BUGS
+There are no options (not even
+.BR \-\- ):
+every argument is a name.

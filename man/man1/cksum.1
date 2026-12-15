@@ -1,0 +1,41 @@
+.TH CKSUM 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+cksum \- write a CRC checksum and byte count
+.SH SYNOPSIS
+.B cksum
+.RI [ file ...]
+.SH DESCRIPTION
+.B cksum
+writes, for each
+.IR file ,
+a line with its checksum in decimal, its size in bytes and its name:
+.IP
+.EX
+1219131554 3 abc.txt
+.EE
+.PP
+With no
+.IR file ,
+or for
+.BR \- ,
+it reads standard input, and the name is left out.
+.PP
+The checksum is the POSIX one: a 32-bit CRC with the polynomial
+0x04C11DB7 over the data followed by its length (in as few bytes as it
+takes, low byte first), complemented, so the values match other
+systems'
+.BR cksum .
+.SH EXIT STATUS
+0, or 1 if a file could not be opened.
+.SH EXAMPLES
+.EX
+cksum /bin/*
+.EE
+.SH SEE ALSO
+.BR md5sum (1),
+.BR sha256sum (1),
+.BR crc32 (1)
+.SH BUGS
+There are no options; an argument starting with
+.B \-
+is taken as a file name.

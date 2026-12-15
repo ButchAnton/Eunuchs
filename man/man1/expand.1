@@ -1,0 +1,56 @@
+.TH EXPAND 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+expand \- convert tabs to spaces
+.SH SYNOPSIS
+.B expand
+.RB [ \-i ]
+.RB [ \-t
+.IR n " | " \-t
+.IR list ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B expand
+copies the
+.IR file s
+(standard input if there are none, or for
+.BR \- )
+to standard output with each tab replaced by enough spaces to reach the
+next tab stop.
+Tab stops are every 8 columns by default.
+A backspace moves back a column, and the continuation bytes of a UTF-8
+character take none.
+.SH OPTIONS
+.TP
+.BI \-t " n"
+Tab stops every
+.I n
+columns.
+.TP
+.BI \-t " list"
+Tab stops at the columns in
+.I list
+(numbers separated by commas or spaces, counted from 0, in increasing
+order).
+A tab after the last stop becomes a single space.
+.TP
+.B \-i
+Only expand tabs at the start of a line (before any other character than
+a space or a tab).
+.SH EXIT STATUS
+0, or 1 if a file could not be opened, 2 for a bad option.
+.SH EXAMPLES
+.EX
+expand \-t 4 source.c > spaced.c
+expand \-t 8,16,40 table
+.EE
+.SH SEE ALSO
+.BR fold (1),
+.BR tr (1)
+.SH BUGS
+There is no
+.BR unexpand ,
+and the obsolete form
+.BI \- n
+is not accepted.
+The order of a list is not checked, and a carriage return does not take
+the column back to 0.

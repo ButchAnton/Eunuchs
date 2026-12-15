@@ -1,0 +1,159 @@
+.TH KINSTALL 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+kinstall \- install a kernel for the boot loader, keeping the previous one
+.SH SYNOPSIS
+.B kinstall
+.br
+.B kinstall
+.RB [ \-r ]
+.I kernel
+.br
+.B kinstall \-\-rollback
+.SH DESCRIPTION
+The boot loader boots
+.I kernel.elf
+on the partition named
+.B boot
+(mounted on
+.IR /boot ),
+and if that one is missing or is not a kernel, the one on
+.B boot.old
+.RI ( /boot.old ).
+.B kinstall
+manages those two slots.
+.PP
+Alone, it shows what is in each slot: its size and the build line of the
+kernel's banner, such as
+.PP
+.EX
+/boot/kernel.elf        1342 KiB  built Dec 14 2026 10:02:11 by tcc
+/boot.old/kernel.elf    1351 KiB  built Dec 13 2026 18:40:57 by gcc 16.2.0
+.EE
+.PP
+or why it cannot be read, or
+.B NOT A EUNUCHS KERNEL
+before the build line.
+.PP
+With a
+.IR kernel ,
+it copies the kernel now in
+.I /boot/kernel.elf
+to
+.IR /boot.old/kernel.elf ,
+then installs
+.I kernel
+as
+.IR /boot/kernel.elf ,
+and prints the build line of each.
+.I kernel
+must be a 64-bit RISC-V ELF executable that contains the Eunuchs boot
+banner; anything else is refused.
+If it is the same, byte for byte, as the kernel already in
+.IR /boot ,
+nothing is copied.
+The new kernel runs from the next boot:
+.BR reboot (8),
+or
+.B \-r
+here.
+.PP
+Each file is written beside its destination as
+.IB name .new\fR,
+synced with
+.BR fsync ,
+and renamed over it, so a crash leaves either the old kernel or the new
+one in each slot, never part of one.
+.PP
+On a disk without boot partitions (a single efs filesystem), the slots
+are
+.I /boot/kernel.elf
+and
+.I /boot/kernel.old.elf
+on the root filesystem, where the boot loader looks for them.
+.B kinstall
+uses those when
+.I /boot
+is on the same filesystem as
+.IR / .
+.SH OPTIONS
+.TP
+.B \-r
+Reboot into the new kernel once it is installed.
+.TP
+.B \-\-rollback
+Swap the two slots, so that the previous kernel boots next.
+If
+.I /boot
+has no kernel, the one in
+.I /boot.old
+is moved into it.
+.SH FILES
+.TP
+.I /boot/kernel.elf
+The kernel the boot loader boots.
+.TP
+.I /boot.old/kernel.elf
+The previous kernel, booted if the first is missing or bad.
+.TP
+.IR /boot/kernel.old.elf
+The previous kernel on a disk without boot partitions.
+.SH EXIT STATUS
+0 on success; 1 if a kernel cannot be read or written, or is not a
+Eunuchs kernel; 2 for a usage error.
+.SH EXAMPLES
+Build a kernel on Eunuchs and boot it:
+.PP
+.EX
+cd /usr/src/eunuchs && sh tools/selfhost.sh
+kinstall \-r build/selfhost/stage2/kernel/kernel.elf
+.EE
+.PP
+Go back to the previous kernel:
+.PP
+.EX
+kinstall \-\-rollback && reboot
+.EE
+.SH NOTES
+On the Mac,
+.B "eudisk kernel install"
+and
+.B "eudisk kernel rollback"
+do the same to a disk image.
+The banner the kernel prints at boot
+.RB ( "built ... by gcc" ,
+or
+.B by tcc
+for a kernel built on Eunuchs) shows which kernel came up.
+.SH SEE ALSO
+.BR reboot (8),
+.BR shutdown (8),
+.BR mount (8),
+.BR selfhost (7),
+.BR eunuchs (7)
+.SH BUGS
+.B \-r
+calls
+.BR reboot (2)
+directly, like
+.BR "reboot \-f" :
+the filesystems are synced, but no process is told to exit first.
+Use
+.B kinstall
+then
+.BR reboot (8)
+for an orderly restart.
+.PP
+.B \-\-rollback
+writes the current kernel over the one in
+.I /boot.old
+before it writes the old one to
+.IR /boot ;
+a crash between the two leaves the current kernel in both slots, and the
+previous one is lost.
+It also does not check that the kernel in
+.I /boot.old
+is a kernel.
+.PP
+There is no check that the caller is root; the permissions of
+.I /boot
+decide.

@@ -1,0 +1,173 @@
+.TH SORT 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sort \- sort lines of text
+.SH SYNOPSIS
+.B sort
+.RB [ \-nrufbc ]
+.RB [ \-t
+.IR sep ]
+.RB [ \-k
+.IR key ]...
+.RB [ \-o
+.IR output ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B sort
+reads every line of the
+.IR file s
+(standard input if there are none, or for
+.BR \- ),
+sorts them all together and writes them to standard output.
+.PP
+Lines are compared by their sort keys, in the order the keys were given;
+with no
+.BR \-k ,
+the key is the whole line.
+Text is compared byte by byte, as unsigned characters (there is no
+locale).
+When every key compares equal, the whole lines are compared byte by
+byte as a last resort, and lines that are still equal keep their input
+order.
+.PP
+A field is, by default, a run of blanks (spaces and tabs) followed by
+non-blanks, so the blanks before a field belong to it; with
+.BR \-t ,
+fields are separated by the character
+.IR sep ,
+and two separators in a row make an empty field.
+.SH OPTIONS
+.TP
+.B \-n
+Numeric: compare the start of each key as a decimal number (leading
+blanks skipped, a sign, a fraction and an exponent allowed, as
+.BR strtod (3)
+reads them).
+A key that is not a number counts as 0.
+.TP
+.B \-r
+Reverse the result of each comparison, the last-resort one included.
+.TP
+.B \-f
+Fold lower case to upper case when comparing.
+.TP
+.B \-b
+Skip leading blanks at the start of each key (see
+.BR BUGS ).
+.TP
+.B \-u
+Unique: of lines whose keys all compare equal, write only one.
+With
+.BR \-c ,
+also complain about equal neighbours.
+.TP
+.B \-c
+Check instead of sorting: if the input is not sorted, print
+.BI "sort: disorder at line " n ": " text
+on standard error and exit with status 1.
+Nothing is written to standard output.
+.TP
+.BI \-t " sep"
+Fields are separated by the single character
+.IR sep .
+The two characters
+.B \et
+stand for a tab.
+.TP
+.BI \-k " start" [, end ]
+A sort key: the text from
+.I start
+to
+.IR end ,
+each written
+.IR field [. char ],
+both counted from 1.
+.I start
+names the first character of the key: character
+.I char
+of field
+.I field
+(the field's first character if
+.I .char
+is left out).
+.I end
+names its last character; without
+.IR .char ,
+the end of field
+.IR field .
+Without
+.IR end ,
+the key runs to the end of the line.
+Without
+.BR \-t ,
+leading blanks are skipped before counting
+.IR char .
+.IP
+Either part may be followed by the letters
+.BR n ,
+.BR r ,
+.B f
+and
+.BR b ,
+which act like the options of those names for this key only.
+A key with any such letter ignores the global
+.BR \-n ,
+.BR \-r ,
+.B \-f
+and
+.BR \-b ;
+a key with none takes them all.
+Up to 8 keys may be given.
+.TP
+.BI \-o " output"
+Write the result to the file
+.I output
+instead of standard output.
+The whole input is read first, so
+.I output
+may be one of the input files.
+.SH EXIT STATUS
+0 on success; 1 if
+.B \-c
+found the input out of order; 2 if a file could not be read (the others
+are still sorted), the output could not be created, or the options were
+wrong.
+.SH EXAMPLES
+.EX
+sort \-u words
+sort \-t: \-k3n /etc/passwd
+du \-a | sort \-rn | head
+sort \-k2,2 \-k1,1nr data \-o data
+.EE
+.SH SEE ALSO
+.BR uniq (1),
+.BR comm (1),
+.BR cut (1),
+.BR qsort (3)
+.SH BUGS
+Everything is sorted in memory; there is no merge
+.RB ( \-m )
+and no temporary files.
+There are no
+.BR \-d ,
+.BR \-i ,
+.BR \-g ,
+.BR \-h ,
+.BR \-M ,
+.BR \-V ,
+.BR \-s ,
+.B \-z
+or long options.
+.PP
+.B \-b
+only affects keys given with
+.BR \-k ;
+without
+.BR \-k ,
+leading blanks still take part in the comparison.
+.PP
+With
+.BR \-u ,
+which of several equal lines is kept is not defined.
+.PP
+.B \-n
+looks at no more than the first 63 characters of a key.

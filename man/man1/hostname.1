@@ -1,0 +1,51 @@
+.TH HOSTNAME 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+hostname \- show or set the system's name
+.SH SYNOPSIS
+.B hostname
+.RB [ \-s ]
+.br
+.B hostname
+.I name
+.SH DESCRIPTION
+Without an argument,
+.B hostname
+prints the system's name, which is the first line of
+.I /etc/hostname
+.RB ( hostname (5)),
+or
+.B eunuchs
+if that file is missing or empty.
+.PP
+With a
+.IR name ,
+it writes the name to
+.IR /etc/hostname ,
+which needs permission to write that file (usually the superuser's).
+The name must be 1 to 63 characters with no slash.
+It takes effect at once, since there is no copy of it in the kernel.
+.SH OPTIONS
+.TP
+.B \-s
+Print only the part of the name before the first dot.
+.SH FILES
+.TP
+.I /etc/hostname
+The system's name.
+.SH EXIT STATUS
+0 on success; 1 if the name is not valid or could not be written.
+.SH EXAMPLES
+.EX
+hostname
+hostname riscy
+.EE
+.SH SEE ALSO
+.BR uname (1),
+.BR hostname (5)
+.SH BUGS
+There are no
+.BR \-f ,
+.B \-i
+or
+.B \-F
+options.

@@ -1,0 +1,1419 @@
+.TH EDIT 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+edit, vi, view, emacs, em \- text editor with a vi and an emacs personality
+.SH SYNOPSIS
+.B vi
+.RB [ \-R ]
+.RB [ + \fIline\fR | + | +/ \fIpattern\fR ]
+.RI [ file ...]
+.br
+.B view
+.RB [ + \fIline\fR | + | +/ \fIpattern\fR ]
+.RI [ file ...]
+.br
+.B emacs
+.RB [ + \fIline\fR ]
+.RB [ \-nw ]
+.RB [ \-q ]
+.RI [ file ...]
+.br
+.B em
+.RB [ + \fIline\fR ]
+.RI [ file ...]
+.br
+.B edit
+.RB [ + \fIline\fR ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B edit
+is the Eunuchs text editor: one program with two personalities, chosen
+by the name it is run as.
+Run as
+.B vi
+(or
+.B vim
+or
+.BR ex ,
+if such links are made), it is a modal editor in the style of vi and Vim;
+run as
+.BR view ,
+the same, read-only.
+Run under any other name
+.RB ( emacs ,
+.BR em ,
+.B edit
+itself) it is a modeless editor with GNU Emacs key bindings.
+.IR /bin/vi ,
+.IR /bin/view ,
+.I /bin/emacs
+and
+.I /bin/em
+are hard links to
+.IR /bin/edit .
+.PP
+Both personalities share the same core, described first; the vi and the
+emacs commands follow in their own sections.
+.SS Buffers and files
+Every file named on the command line is read into a
+.IR buffer ;
+more can be opened later, and the editor shows one buffer at a time.
+A file that does not exist starts an empty buffer, which is created when
+it is first saved.
+A file without write permission, and every file in
+.BR view ,
+opens read-only.
+A buffer is a list of lines: a file is split at each newline, a carriage
+return stays in the line (and shows as
+.BR ^M ),
+and every line is written back with a newline at its end.
+.PP
+Saving writes a temporary file
+.IB dir /. name .edit pid
+next to the file and renames it over the file, so a file is never left
+half-written; the old file's permissions are kept (a new file gets 0644).
+If the temporary file cannot be created (no write permission in the
+directory), the file is overwritten in place.
+.SS The screen
+Long lines are wrapped onto the next screen rows (there is no horizontal
+scrolling).
+Tabs are expanded (to
+.B tabstop
+columns, 8 by default) and control characters shown as
+.BI ^ X\fR.
+Line numbers and a view of tabs and line ends can be turned on.
+.PP
+Syntax highlighting is chosen by the file's name: C for
+.BR .c ,
+.BR .h ,
+.BR .cc ,
+.BR .cpp ,
+.BR .S ,
+.B .js
+and
+.BR .java ;
+make for
+.IR Makefile ,
+.I makefile
+and
+.BR *.mk ;
+Python for
+.BR .py ;
+shell for
+.BR .sh ,
+.BR .esh ,
+.IR eshrc ,
+.I .eshrc
+and
+.IR esh_profile ;
+otherwise by a
+.B #!
+first line (Python if it mentions
+.BR python ,
+shell otherwise).
+C highlighting covers keywords, types, preprocessor lines, strings,
+numbers and both kinds of comments; shell and make highlighting covers
+comments, variables and substitutions (and make targets); Python covers
+keywords and comments.
+Matches of the last search and the selected text (the vi visual selection,
+the emacs region) are shown in reverse video.
+.PP
+The bottom two rows are the status line (vi's mode and ruler, or emacs's
+mode line) and a message line, where errors appear in red.
+.SS The terminal
+The editor uses
+.I /dev/tty
+(or standard input if that is a terminal), in raw mode (see
+.BR termios (3)),
+on the terminal's alternate screen, and restores both when it exits.
+Its size comes from the kernel's window size, overridden by
+.B LINES
+and
+.BR COLUMNS .
+.B ^Z
+in vi, or
+.B C\-z
+in emacs, restores the terminal and stops the editor; when it is
+continued, it reads the size again and redraws.
+.PP
+A lone ESC is recognized when no other byte follows within 30 ms; ESC
+followed quickly by a key is Meta (Alt) with that key.
+Arrow keys, Home, End, PageUp, PageDown, Insert, Delete, Shift-Tab, and
+Control- and Alt-arrows are decoded from their escape sequences.
+.SS The prompt line
+Commands that read a line (vi's
+.BR : ,
+.B /
+and
+.BR ? ,
+emacs's
+.BR M\-x ,
+file names, search strings) read it on the bottom row.
+There, Left, Right,
+.BR ^B ,
+.BR ^F ,
+Home, End,
+.BR ^A ,
+.B ^E
+move; Backspace, Delete and
+.B ^D
+delete;
+.B ^U
+deletes to the start,
+.B ^K
+to the end,
+.B ^W
+the word before the cursor;
+Up, Down,
+.B ^P
+and
+.B ^N
+recall earlier lines (32 are kept for each kind of prompt);
+Tab completes file names (and command names after
+.BR M\-x );
+Enter accepts, and ESC,
+.B ^G
+or
+.B ^C
+cancels.
+.SS Regular expressions
+Searches and substitutions use the C library's POSIX regular expressions
+in the basic syntax, with the GNU extensions
+.B \e+
+.B \e?
+.B \e|
+.B \e<
+and
+.B \e>
+(see
+.BR regex (7)).
+A search wraps around the end of the buffer.
+In a replacement,
+.B &
+and
+.B \e0
+stand for the match,
+.B \e1
+to
+.B \e9
+for groups,
+.B \en
+for a line break, and
+.BI \e c
+for a literal
+.IR c .
+.PP
+Case folding follows
+.BR ignorecase " and " smartcase :
+with
+.B ignorecase
+on, a search ignores case unless (with
+.BR smartcase )
+its pattern contains a capital letter.
+In vi
+.B ignorecase
+is off by default; in emacs it is on, with
+.BR smartcase ,
+as GNU Emacs's
+.BR case-fold-search .
+.SH "THE VI PERSONALITY"
+.SS Options
+.TP
+.B \-R
+Read-only: changing a buffer is allowed but warns, and
+.B :w
+refuses to overwrite the file
+.RB ( "E45: \(aqreadonly\(aq option is set" )
+unless forced with
+.B !
+or given another file name.
+.B view
+is
+.BR "vi \-R" .
+.TP
+.BI + line
+Start at line
+.I line
+of the first file.
+.TP
+.B +
+Start at the last line.
+.TP
+.BI +/ pattern
+Start at the first match of
+.IR pattern .
+.SS Modes
+.B vi
+starts in normal mode, where keys are commands.
+Insert commands enter insert mode, where keys insert text, until ESC (or
+.BR ^C );
+.B v
+and
+.B V
+enter visual mode;
+.BR : ,
+.B /
+and
+.B ?
+read a line on the prompt line.
+The status line shows
+.BR "\-\- INSERT \-\-" ,
+.BR "\-\- REPLACE \-\-" ,
+.B "\-\- VISUAL \-\-"
+or
+.BR "\-\- VISUAL LINE \-\-" ,
+.BI "recording @" x
+while a macro is recorded, and a ruler with the line, the column and the
+position in the file
+.RB ( Top ,
+.BR Bot ,
+.B All
+or a percentage).
+.SS "Normal mode"
+A command may be preceded by a register
+.RB ( \(dq\fIx\fR )
+and a count.
+In what follows,
+.I N
+is the count, 1 if none is given.
+.SS Motions
+.TP
+.BR h ", " l ", Left, Right, Backspace, Space"
+.I N
+characters left or right, within the line.
+.TP
+.BR j ", " k ", Down, Up, " ^N ", " ^P
+.I N
+lines down or up, keeping the column.
+.TP
+.BR + ", " \- ", Enter"
+.I N
+lines down or up, to the first non-blank character.
+.TP
+.BR w ", " b ", " e
+To the start of the
+.IR N th
+next word, the start of the previous word, the end of the word.
+A word is a run of letters, digits and underscores, or a run of other
+non-blank characters.
+.TP
+.BR W ", " B ", " E
+The same with words separated only by blanks.
+.TP
+.BR ge ", " gE
+Back to the end of the previous word.
+.TP
+.BR 0 ", Home, " ^ ", " $ ", End, " g_
+The first character of the line, the first non-blank, the last character
+(of the
+.IR N th
+line with
+.BR $ ),
+the last non-blank.
+.TP
+.BI |
+Column
+.IR N .
+.TP
+.BR gg ", " G
+Line
+.IR N ;
+without a count, the first or the last line.
+.TP
+.BR H ", " M ", " L
+The top (or
+.IR N th
+from the top), middle, or bottom (or
+.IR N th
+from the bottom) line of the screen.
+.TP
+.BR { ", " }
+The previous or next blank line (paragraph boundary).
+.TP
+.B %
+The bracket matching the one at or after the cursor
+.RB ( "( ) [ ] { }" ).
+.TP
+\fBf\fIc\fR, \fBF\fIc\fR, \fBt\fIc\fR, \fBT\fIc\fR
+To the
+.IR N th
+next
+.RB ( f )
+or previous
+.RB ( F )
+.I c
+in the line, or to just before it
+.RB ( t ", " T ).
+.TP
+.BR ; ", " ,
+Repeat the last
+.BR f ,
+.BR F ,
+.B t
+or
+.BR T ,
+in the same or the opposite direction.
+.TP
+.BR n ", " N
+The next match of the last search, in the same or the opposite direction.
+.TP
+.BR * ", " #
+Search forward or backward for the word under the cursor.
+.TP
+\fB\(aq\fIx\fR, \fB\(ga\fIx\fR
+The line (its first non-blank) or the exact position of mark
+.IR x ;
+.B \(aq\(aq
+and
+.B \(ga\(ga
+go back to where the last jump
+.RB ( G ,
+.BR gg ,
+searches,
+.BR % ,
+marks) started.
+.SS Operators
+An operator acts on the text from the cursor to where a motion goes:
+.BR dw ,
+.BR c$ ,
+.BR y} .
+Doubled, it acts on
+.I N
+whole lines
+.RB ( dd ,
+.BR 3yy ,
+.BR >> ,
+.BR guu ,
+.BR g~~ ).
+A count may also come between the operator and the motion
+.RB ( d3w ).
+.TP
+.B d
+Delete (into a register).
+.TP
+.B c
+Change: delete, then insert.
+.B cw
+on a word changes to its end, like
+.BR ce ;
+.B cc
+keeps the line's indentation.
+.TP
+.B y
+Yank (copy into a register).
+.TP
+.BR > ", " <
+Shift lines right or left by
+.B shiftwidth
+(spaces, or a tab without
+.BR expandtab ).
+.TP
+.BR gu ", " gU ", " g~
+Make lower case, upper case, or toggle case.
+.PP
+After an operator, or in visual mode, a
+.I "text object"
+selects text around the cursor:
+.TP
+.BR iw ", " aw ", " iW ", " aW
+A word (with
+.BR a ,
+and the blanks after it).
+.TP
+\fBi\(dq\fR, \fBa\(dq\fR, \fBi\(aq\fR, \fBa\(aq\fR, \fBi\(ga\fR, \fBa\(ga\fR
+A quoted string on the current line (with
+.BR a ,
+the quotes too).
+.TP
+\fBi(\fR, \fBa(\fR, \fBib\fR, \fBab\fR, \fBi{\fR, \fBa{\fR, \fBiB\fR, \fBaB\fR, \fBi[\fR, \fBa[\fR, \fBi<\fR, \fBa<\fR
+The text inside a pair of brackets (with
+.BR a ,
+the brackets too); the closing bracket works as well as the opening one.
+.TP
+.BR ip ", " ap
+A paragraph (with
+.BR a ,
+and the blank lines after it).
+.SS "Other normal-mode commands"
+.TP
+.BR i ", " a ", " I ", " A
+Insert before the cursor, after it, before the first non-blank, at the end
+of the line.
+.TP
+.BR o ", " O
+Open a new line below or above (with the current line's indentation if
+.BR autoindent ),
+and insert.
+.TP
+.B R
+Replace mode: typed characters overwrite; Backspace restores what was
+overwritten.
+.TP
+.BR x ", Delete, " X
+Delete
+.I N
+characters under or before the cursor.
+.TP
+.BR D ", " C
+Delete or change to the end of the line.
+.TP
+.BR s ", " S
+Change
+.I N
+characters, or
+.I N
+whole lines.
+.TP
+.B Y
+Yank
+.I N
+lines.
+.TP
+.BR p ", " P
+Put the register's text after or before the cursor (below or above the
+line for whole lines),
+.I N
+times.
+.TP
+.BR J ", " gJ
+Join
+.I N
+lines (at least two), putting a space between them and removing the
+indentation of the joined lines.
+.TP
+.BI r c
+Replace
+.I N
+characters with
+.IR c ;
+.B r
+Enter splits the line.
+.TP
+.B ~
+Toggle the case of
+.I N
+characters and move past them.
+.TP
+.B .
+Repeat the last change
+.RI ( N
+times).
+.TP
+.B &
+Repeat the last
+.BR :s
+on the current line.
+.TP
+.BR u ", " ^R
+Undo or redo the last change
+.RI ( N
+times).
+A change is one command, with everything typed in the insert mode it
+started.
+.TP
+.BI m x
+Set mark
+.I x
+.RB ( a
+to
+.BR z )
+at the cursor.
+.TP
+\fBq\fIx\fR, \fBq\fR
+Start recording keys into register
+.I x
+.RB ( a
+to
+.BR z );
+.B q
+again stops.
+.TP
+\fB@\fIx\fR, \fB@@\fR
+Replay the keys in register
+.I x
+.RI ( N
+times), or the last register replayed.
+.TP
+.BR v ", " V ", " gv
+Visual mode, by characters or by lines;
+.B gv
+starts visual mode at the end of the previous selection.
+.TP
+.BR / \fIpattern\fR ", " ? \fIpattern\fR
+Search forward or backward; an empty pattern repeats the last one.
+.TP
+.BI : command
+Run an ex command (below).
+.TP
+.BR ZZ ", " ZQ
+.B :x
+and
+.BR :q! .
+.TP
+.BR ^F ", PageDown, " ^B ", PageUp"
+Scroll forward or back a screen (less two lines).
+.TP
+.BR ^D ", " ^U
+Scroll down or up half a screen (or
+.I N
+lines).
+.TP
+.BR ^E ", " ^Y
+Scroll the screen
+.I N
+lines without moving the cursor (unless it would leave the screen).
+.TP
+\fBzz\fR or \fBz.\fR, \fBzt\fR or \fBz\fR Enter, \fBzb\fR or \fBz\-\fR
+Put the cursor's line at the middle, the top or the bottom of the screen.
+.TP
+.B ^G
+Show the file name, whether it is modified or read-only, its length and
+the position.
+.TP
+.B ^L
+Redraw the screen.
+.TP
+.B ^Z
+Suspend.
+.SS "Insert mode"
+Typed characters, UTF-8 included, are inserted.
+.TP
+.BR ESC ", " ^C
+Back to normal mode (the cursor moves back one character).
+.TP
+.B Enter
+Split the line; with
+.BR autoindent ,
+the new line gets the old one's indentation.
+.TP
+.RB "Backspace, " ^H
+Delete the character before the cursor; at the start of a line, join it to
+the previous one.
+.TP
+.B Delete
+Delete the character under the cursor.
+.TP
+.B ^W
+Delete the word (or the blanks and one other character) before the cursor.
+.TP
+.B ^U
+Delete back to the indentation, or to the start of the line.
+.TP
+.BI ^R x
+Insert the contents of register
+.I x
+.RB ( \(dq
+for the unnamed register,
+.B 0
+for the last yank).
+.TP
+.B ^V
+Insert the next key literally.
+.TP
+.B Tab
+Insert spaces to the next multiple of
+.B shiftwidth
+with
+.BR expandtab ,
+or a tab without it.
+.TP
+.RB "Arrows, Home, End"
+Move (and start a new undo step).
+.SS "Visual mode"
+.B v
+selects characters from where it started to the cursor,
+.B V
+whole lines.
+Motions (and counts) move the cursor and extend the selection;
+.BR ^D ,
+.BR ^U ,
+.B ^F
+and
+.B ^B
+scroll it;
+a text object
+.RB ( iw ,
+.BR a( ,
+\&...) selects that object;
+.B o
+moves the cursor to the other end;
+.B v
+and
+.B V
+switch between the two kinds, or end the selection when typed again;
+ESC or
+.B ^C
+ends it.
+.B \(dq\fIx\fR
+chooses a register.
+These act on the selection and return to normal mode:
+.TP
+.BR d ", " x ", Delete"
+Delete.
+.TP
+.BR y
+Yank.
+.TP
+.BR c ", " s
+Change.
+.TP
+.BR > ", " <
+Shift the lines.
+.TP
+.BR ~ ", " u ", " U
+Toggle case, lower case, upper case.
+.TP
+.B J
+Join the lines.
+.TP
+.BI r c
+Replace every selected character with
+.IR c .
+.TP
+.BR p ", " P
+Replace the selection with the register's text.
+.TP
+.BR D ", " X ", " C ", " S ", " R
+Delete or change the whole lines.
+.TP
+.B :
+Start an ex command with the range
+.B \(aq<,\(aq>
+already typed.
+.SS "Registers and macros"
+Every yank and delete goes into the unnamed register, and also into the
+named register
+.BR a \(en z
+if one was given with
+.BR \(dq\fIx\fR ;
+the upper-case names are the same registers.
+.B \(dq0
+holds the last yank.
+Recorded macros are kept in the same named registers:
+.B p
+of a macro register puts its keys as text, and
+.B @
+of a register yanked as text replays that text as keys.
+.SS "Ex commands"
+An ex command may be preceded by a range of up to two addresses separated
+by
+.B ,
+or
+.BR ; .
+An address is a line number,
+.B .
+(the current line),
+.B $
+(the last),
+.BI \(aq x
+(a mark),
+.B \(aq<
+or
+.B \(aq>
+(the ends of the last visual selection),
+.BI / pattern /
+or
+.BI ? pattern ?
+(the next or previous matching line), each optionally followed by
+.BI + n
+or
+.BI \- n\fR;
+.B %
+is the whole file.
+Without a range, a command applies to the current line.
+A range alone moves to its last line.
+Command names can be abbreviated as in vi.
+.TP
+.BR :w " [\fIfile\fR], " :w! " [\fIfile\fR]"
+Write the buffer, to its file or to
+.I file
+(which becomes the buffer's file).
+.B !
+writes a read-only buffer.
+.TP
+.BR :wq " [\fIfile\fR], " :x ", " :xit
+Write and quit;
+.B :x
+writes only if the buffer was modified.
+.TP
+.BR :q ", " :q! ", " :close
+Quit, or with other buffers open, close this one.
+It refuses if the buffer is modified, unless
+.BR ! .
+.TP
+.BR :wa ", " :qa ", " :qa! ", " :wqa ", " :xa
+Write every modified buffer, quit, quit discarding changes, write all and
+quit.
+.TP
+.BR :e " \fIfile\fR"
+Edit
+.I file
+in a new buffer (or switch to it if it is open); the current buffer stays
+open.
+.TP
+.B :e!
+Read the current file again, discarding changes.
+.TP
+.BR :r " \fIfile\fR, " ":r !" "\fIcommand\fR"
+Insert a file, or a command's output, after the current line (or the
+range's last line).
+.TP
+.BR :f " [\fIname\fR]"
+Show the file information, or rename the buffer.
+.TP
+.BI :s/ pattern / replacement / flags
+Substitute in the range.
+Any punctuation character can delimit the parts.
+Flags:
+.B g
+every match on a line, not only the first;
+.B i
+ignore case;
+.B I
+respect case.
+.B :s
+with no pattern, and
+.BR :& ,
+repeat the last substitution with its flags.
+.TP
+\fB:g/\fIpattern\fB/\fIcommand\fR, \fB:g!/\fIpattern\fB/\fIcommand\fR, \fB:v/\fIpattern\fB/\fIcommand\fR
+Run
+.I command
+on every line in the range (the whole file by default) that matches, or
+does not match, the pattern.
+.I command
+can be
+.B d
+(delete),
+.BI s/ ... / ... /
+(substitute) or
+.B p
+(the default), which only counts the lines and moves to the last.
+.TP
+.BR :d " [\fIx\fR], " :y " [\fIx\fR]"
+Delete or yank the lines, into register
+.IR x .
+.TP
+.BR :m " \fIaddress\fR, " :t " \fIaddress\fR, " :co " \fIaddress\fR"
+Move or copy the lines to below
+.I address
+(0 for the top).
+.TP
+.B :j
+Join the lines (at least two).
+.TP
+.BR :> ", " :<
+Shift the lines (repeat the character to shift more).
+.TP
+.B :=
+Print the line number of the range's end, or the number of lines.
+.TP
+.BR :normal " \fIkeys\fR"
+Run
+.I keys
+as normal-mode commands.
+.TP
+.BR :! "\fIcommand\fR"
+Run a shell command on the terminal, then wait for Enter.
+.TP
+.RI : range ! command
+Filter the lines through
+.IR command ,
+replacing them with its output.
+.TP
+.BR :bn ", " :bp ", " :bN
+The next or previous buffer.
+.TP
+.BR :ls ", " :buffers ", " :files
+List the buffers
+.RB ( %
+marks the current one,
+.B +
+a modified one).
+.TP
+.BR :b " \fIn\fR, " :b " \fIname\fR"
+Switch to buffer number
+.I n
+or the buffer whose name contains
+.IR name .
+.TP
+.BR :bd ", " :bd!
+Close the buffer (quit if it is the last).
+.TP
+.BR :set " [\fIoption\fR ...]"
+Set options (below); with no argument, show them.
+.TP
+.BR :noh
+Hide the highlighted search matches until the next search.
+.TP
+.BR ":syntax on" ", " ":syntax off"
+Turn syntax highlighting on or off.
+.TP
+.BR :stop ", " :suspend
+Suspend the editor.
+.TP
+.BR :help ", " :version
+A one-line summary of the main commands; the version.
+.SS "Vi options"
+.B :set
+takes option names (with a
+.B no
+prefix to turn one off) and
+.IB name = value
+for the numbers.
+.TP
+.BR number ", " nu
+(off) Show line numbers.
+.TP
+.BR autoindent ", " ai
+(on) New lines get the previous line's indentation.
+.TP
+.BR ignorecase ", " ic
+(off) Searches ignore case.
+.TP
+.BR smartcase ", " scs
+(on) With
+.BR ignorecase ,
+a pattern with a capital letter respects case.
+.TP
+.BR hlsearch ", " hls
+(on) Highlight the matches of the last search.
+.TP
+.B list
+(off) Show tabs and the ends of lines.
+.TP
+.BR expandtab ", " et
+(on) Tab and
+.B >
+insert spaces.
+.TP
+.BR tabstop ", " ts
+(8) The width of a tab, 1 to 16.
+.TP
+.BR shiftwidth ", " sw
+(4) The indentation step, 1 to 16.
+.TP
+.BR syntax ", " syn
+(on) Syntax highlighting.
+.SH "THE EMACS PERSONALITY"
+Keys are written as in Emacs:
+.BI C\- x
+is Control with
+.IR x ,
+.BI M\- x
+is Meta (Alt) with
+.IR x ,
+or ESC followed by
+.IR x ,
+RET is Enter, DEL is Backspace and SPC is the space bar.
+With no file,
+.B emacs
+starts in a buffer called
+.BR *scratch* .
+.BI + line
+starts at that line of the first file;
+.BR \-nw ,
+.B \-q
+and
+.B \-Q
+are accepted and ignored.
+.SS "Moving"
+.TP
+.BR C\-f ", " C\-b ", Right, Left"
+A character forward or back.
+.TP
+.BR C\-n ", " C\-p ", Down, Up"
+A line down or up, keeping the column.
+.TP
+.BR C\-a ", " C\-e ", Home, End"
+The start or end of the line.
+.TP
+.BR M\-f ", " M\-b ", C\-Right, C\-Left, M\-Right, M\-Left"
+A word forward or back.
+.TP
+.BR M\-a ", " M\-e ", " M\-{ ", " M\-}
+The start or end of the paragraph.
+.TP
+.BR C\-v ", PageDown, " M\-v ", PageUp"
+A screen forward or back (less two lines), or as many lines as the
+numeric argument.
+.TP
+.BR M\-< ", " M\->
+The start or end of the buffer (setting the mark where you were).
+.TP
+.BR "M\-g g" ", " "M\-g M\-g"
+Go to the line given by the numeric argument, or asked for.
+.TP
+.B C\-l
+Scroll so that the cursor's line is in the middle of the screen; again,
+at the top; again, at the bottom.
+.SS "Editing"
+Printable keys insert themselves (UTF-8 included).
+.TP
+.BR C\-d ", Delete"
+Delete the character under the cursor (joining lines at the end of one).
+.TP
+.BR DEL ", " C\-h
+Delete the character before the cursor.
+.TP
+.BR M\-d ", " M\-DEL
+Kill the word after or before the cursor.
+.TP
+.B C\-k
+Kill to the end of the line, or the line break if only blanks remain;
+with a numeric argument
+.IR N ,
+kill
+.I N
+whole lines.
+.TP
+.B C\-o
+Open a line after the cursor.
+.TP
+.BR C\-t ", " M\-t
+Transpose characters or words.
+.TP
+.BR M\-u ", " M\-l ", " M\-c
+Upper-case, lower-case or capitalize the next word.
+.TP
+.B C\-q
+Insert the next key literally.
+.TP
+.BR M\-\e ", " M\-SPC
+Delete the blanks around the cursor, or replace them with one space.
+.TP
+.B Tab
+Indent the line like the previous non-blank line, four columns deeper
+after a line ending in
+.BR { ,
+.B :
+or
+.B (
+(and four shallower for a line starting with
+.BR } ),
+with spaces; on a line already indented, or after its indentation, insert
+spaces to the next multiple of four.
+.TP
+.BR RET ", " C\-j
+Split the line, giving the new line the old one's indentation and removing
+blanks before the break.
+.SS "Numeric arguments"
+.B C\-u
+gives the next command an argument of 4,
+.B "C\-u C\-u"
+16, and so on;
+.B C\-u
+followed by digits (and an optional
+.BR \- )
+gives that number.
+.BR M\-0 " to " M\-9
+and
+.B M\-\-
+start a number the same way.
+Most movement and editing commands repeat that many times.
+.SS "The kill ring"
+.BR C\-k ,
+.BR C\-w ,
+.BR M\-d ,
+.B M\-DEL
+and
+.B M\-w
+save text in a ring of 16 entries; kills made one after another join into
+one entry.
+.TP
+.B C\-y
+Yank (insert) the newest entry, setting the mark at its start.
+.TP
+.B M\-y
+Right after a yank, replace the yanked text with the next older entry.
+.SS "The mark and the region"
+.TP
+.BR C\-SPC ", " C\-@
+Set the mark.
+The region between the mark and the cursor is then active and shown in
+reverse video, until
+.B C\-g
+(or ESC ESC) deactivates it.
+.TP
+.B C\-w
+Kill the region.
+.TP
+.B M\-w
+Copy the region to the kill ring.
+.TP
+.B "C\-x C\-x"
+Exchange the cursor and the mark.
+.TP
+.B "C\-x h"
+Mark the whole buffer.
+.TP
+.BR "C\-x C\-u" ", " "C\-x C\-l"
+Upper-case or lower-case the region.
+.PP
+Commands that need a region need an active one.
+.SS "Searching and replacing"
+.TP
+.BR C\-s ", " C\-r
+Incremental search forward or backward, for the literal string (with
+smart case).
+Each key extends the string and moves to the next match;
+.B C\-s
+or
+.B C\-r
+again finds the next or previous match, and after a failing search wraps
+around the buffer;
+.B C\-w
+adds the rest of the word at the cursor;
+.B C\-q
+quotes the next key; DEL removes the last character; RET or ESC stops at
+the match (leaving the mark where the search started);
+.B C\-g
+goes back to the start; any other key ends the search and is then run.
+.TP
+.B M\-%
+Query-replace from the cursor to the end of the buffer.
+It asks for the string and its replacement, then at each match:
+.B y
+or SPC replaces,
+.B n
+or DEL skips,
+.B !
+replaces the rest,
+.B .
+replaces this one and stops,
+.B ?
+shows help, and
+.BR q ,
+RET or anything else quits.
+The whole replacement is undone as one step.
+.PP
+.BR "M\-x query\-replace\-regexp" ,
+.B replace\-string
+and
+.B replace\-regexp
+do the same with a regular expression, without asking, or both.
+.SS "Files and buffers"
+.TP
+.B "C\-x C\-f"
+Find a file: open it in a buffer, or switch to it if it is open.
+The prompt starts in the current file's directory, and Tab completes.
+.TP
+.B "C\-x C\-s"
+Save the buffer (asking for a name if it has none).
+.TP
+.B "C\-x C\-w"
+Write the buffer to another file, which becomes its file.
+.TP
+.B "C\-x s"
+Offer to save each modified buffer.
+.TP
+.B "C\-x i"
+Insert a file at the cursor.
+.TP
+.B "C\-x C\-v"
+Revert: read the file again, after asking.
+.TP
+.B "C\-x b"
+Switch to another buffer (by default the next one); a new name makes an
+empty buffer.
+.TP
+.B "C\-x k"
+Kill a buffer (asking if it is modified).
+.TP
+.B "C\-x C\-b"
+List the buffers in the echo area
+.RB ( .
+marks the current one,
+.B *
+a modified one).
+.TP
+.BR "C\-x Left" ", " "C\-x Right"
+The previous or next buffer.
+.TP
+.B "C\-x ="
+Show the character under the cursor (in decimal, octal and hex) and the
+position.
+.TP
+.B "C\-x C\-c"
+Quit, offering to save each modified buffer first.
+.SS "Undo"
+.TP
+.BR C\-_ ", " C\-/ ", " "C\-x u"
+Undo.
+Each command is one step, except that up to 20 typed characters make one
+step.
+.TP
+.BR M\-_ ", " C\-M\-_
+Redo.
+.SS "Other keys"
+.TP
+.B M\-!
+Run a shell command: a one-line output appears in the echo area, a longer
+one in a buffer called
+.BR "*Shell Command Output*" .
+.TP
+.BR C\-z ", " "C\-x C\-z"
+Suspend.
+.TP
+.B C\-g
+Cancel, and deactivate the region.
+.TP
+.B M\-q
+Says that
+.B fill\-paragraph
+is not supported.
+.SS "M-x commands"
+.B M\-x
+reads a command name (Tab completes it); a numeric argument given before
+it goes to
+.BR goto\-line .
+.TP
+.BR goto\-line ", " what\-line
+Go to a line; show the current line number.
+.TP
+.BR query\-replace ", " query\-replace\-regexp ", " replace\-string ", " replace\-regexp
+Replace, with or without asking, a string or a regular expression.
+.TP
+.BR isearch\-forward ", " isearch\-backward
+.B C\-s
+and
+.BR C\-r .
+.TP
+\fBsave\-buffer\fR, \fBwrite\-file\fR, \fBfind\-file\fR, \fBinsert\-file\fR, \fBrevert\-buffer\fR, \fBsave\-some\-buffers\fR
+As the keys above.
+.TP
+.BR switch\-to\-buffer ", " kill\-buffer ", " list\-buffers
+As the keys above.
+.TP
+.BR undo ", " undo\-redo
+Undo and redo.
+.TP
+.BR set\-mark\-command ", " exchange\-point\-and\-mark ", " mark\-whole\-buffer
+The mark commands.
+.TP
+.BR kill\-region ", " copy\-region\-as\-kill ", " yank
+.BR C\-w ,
+.BR M\-w ,
+.BR C\-y .
+.TP
+.BR upcase\-region ", " downcase\-region
+Change the region's case.
+.TP
+.BR beginning\-of\-buffer ", " end\-of\-buffer
+.B M\-<
+and
+.BR M\-> .
+.TP
+.B count\-words
+Count the lines, words and characters of the region, or of the buffer.
+.TP
+.B delete\-trailing\-whitespace
+Remove blanks at the ends of all lines.
+.TP
+.BR display\-line\-numbers\-mode ", " linum\-mode
+Toggle line numbers.
+.TP
+.B whitespace\-mode
+Toggle the view of tabs and line ends.
+.TP
+.B font\-lock\-mode
+Toggle syntax highlighting.
+.TP
+.B hl\-search\-mode
+Toggle the highlighting of search matches (off by default).
+.TP
+.B toggle\-case\-fold\-search
+Toggle case folding in searches.
+.TP
+.B set\-tab\-width
+Ask for the tab width (1 to 16).
+.TP
+.B indent\-tabs\-mode
+Says that indentation uses spaces.
+.TP
+.B shell\-command
+.BR M\-! .
+.TP
+.B suspend\-emacs
+Suspend.
+.TP
+.BR save\-buffers\-kill\-emacs ", " kill\-emacs
+Quit after offering to save, or at once.
+.TP
+.BR help ", " describe\-bindings
+Show a summary of the keys.
+.TP
+.B version
+Show the version.
+.SS "The mode line"
+.EX
+\-UUU:**\-  NAME   Top  L12   C4    (C)
+.EE
+.PP
+.B **
+means modified,
+.B %%
+read-only,
+.B \-\-
+neither; then the buffer name, the position
+.RB ( Top ,
+.BR Bot ,
+.B All
+or a percentage), the line and column, and the mode:
+.BR C ,
+.BR Shell\-script ,
+.BR Makefile ,
+.B Python
+or
+.BR Fundamental .
+.SH ENVIRONMENT
+.TP
+.BR LINES ", " COLUMNS
+The screen size, instead of the kernel's window size.
+.SH FILES
+.TP
+.IB dir /. name .edit pid
+The temporary file a save writes before renaming it over
+.IR name .
+.TP
+.BI /tmp/.vi\-filter\- pid
+The lines given to a
+.B :!
+filter.
+.TP
+.I /dev/tty
+The terminal.
+.SH NOTES
+Shell commands
+.RB ( :r ! ,
+.BR :! ,
+.BR M\-! )
+run with
+.B "/bin/sh \-c"
+.RB ( esh (1)),
+with standard input from
+.I /dev/null
+when their output is captured.
+.PP
+Under
+.BR "make run" ,
+QEMU's escape key is
+.BR ^^ ,
+so
+.B C\-a
+reaches the editor;
+.B ^]
+still enters the kernel monitor
+.RB ( monitor (7)),
+whatever mode the editor has set.
+.SS "Differences from Vim"
+There are no split windows, no visual block mode
+.RB ( ^V ),
+no numbered registers
+.RB ( \(dq1 \(en \(dq9 ),
+no
+.B \(dq_
+or
+.BR \(dq\- ,
+no appending to a register with an upper-case name, no
+.B gq
+formatting, no
+.B .vimrc
+or
+.BR .exrc ,
+no swap or backup files, and no
+.B c
+(confirm) flag for
+.BR :s .
+.B :w
+.I file
+makes
+.I file
+the buffer's file name, which Vim does only for an unnamed buffer.
+.B ignorecase
+is off but
+.B smartcase
+and
+.B hlsearch
+are on;
+.B shiftwidth
+is 4 and
+.B expandtab
+on.
+Running as
+.B ex
+gives the visual editor, not ex's line mode.
+.SS "Differences from GNU Emacs"
+There is one window per screen
+.RB ( "C\-x 2"
+and friends are missing), no keyboard macros, no
+.BR fill\-paragraph ,
+no Lisp and no init file, no auto-save or backup files, and no detection
+of a file changed by another program.
+Incremental search is for a literal string; the
+.B \-regexp
+commands are for regular expressions.
+Indentation always uses spaces.
+.SH "SEE ALSO"
+.BR esh (1),
+.BR less (1),
+.BR sed (1),
+.BR grep (1),
+.BR regex (7),
+.BR regex (3),
+.BR termios (3),
+.BR tty (4)
+.SH BUGS
+Display width is one column per character: wide characters and combining
+marks put the cursor in the wrong place.
+There is no
+.BR SIGWINCH ;
+the screen size is read again only after a suspend.
+.PP
+Undo works by whole commands (or runs of typed characters, Backspaces
+included).
+In emacs, undoing back to the saved text does not clear the modified
+flag.
+Marks do not move when lines are inserted or deleted above them.
+.PP
+In vi,
+.RI : range w " file"
+writes the whole buffer, and
+.B ":w !cmd"
+writes a file called
+.BR !cmd ;
+use
+.RI : range !
+.I cmd
+to filter.
+.B :g
+runs only
+.BR d ,
+.B s
+and
+.BR p .
+Macros,
+.B .
+and
+.B :normal
+cannot drive the
+.BR : ,
+.B /
+and
+.B ?
+prompts, which read the terminal directly, so a recorded
+.B :s///
+waits for the user when it is replayed.
+.IB N .
+repeats the whole previous command
+.I N
+times
+.RB ( 3dd
+then
+.B 2.
+deletes six lines).
+.BR f ,
+.BR t ,
+and
+.B r
+take one byte, not one UTF-8 character.
+A count before an insert command does not repeat the inserted text.

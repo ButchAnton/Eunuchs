@@ -94,6 +94,12 @@ HOME_FILES  = /guest/:0755:1000:1000
 EUTILS_LINKS = echo mkdir rm rmdir touch ln mv cp wc stat head tail tee chmod chown env id crc32 profile \
                true false yes kill date dmesg sleep strace su dbg uname clear \
                reboot poweroff halt
+# The manual: man/manN/NAME.N -> /usr/share/man/manN/NAME.N (see man(1), man(7))
+MAN_PAGES := $(wildcard man/man[1-9]/*.[1-9])
+# Alias pages (".so manN/OTHER.N") go in as hard links to OTHER: no inode each
+MAN_ALIASES := $(shell awk 'FNR == 1 && /^\.so / { print FILENAME }' $(MAN_PAGES) /dev/null)
+MAN_LINKS := $(shell awk 'FNR == 1 && /^\.so / { f = FILENAME; sub(/^man\//, "", f); \
+                 print "/usr/share/man/" f "=@/usr/share/man/" $$2 }' $(MAN_PAGES) /dev/null)
 # Other multi-call programs: user/bin/NAME.c, with /bin/<link> -> /bin/NAME
 TEXTUTILS_LINKS = sort uniq cut tr nl tac rev paste comm cmp fold expand od xxd strings \
                   cksum md5sum sha256sum
@@ -105,7 +111,7 @@ MULTI_LINKS = $(foreach l,$(TEXTUTILS_LINKS),/bin/$(l)=@/bin/textutils) \
               $(foreach l,$(FILEUTILS_LINKS),/bin/$(l)=@/bin/fileutils) \
               $(foreach l,$(SYSUTILS_LINKS),/bin/$(l)=@/bin/sysutils)
 FS_FILES = $(foreach p,$(UPROGS),/bin/$(notdir $(p))=$(BUILD)/user/stripped/$(notdir $(p))) \
-           $(foreach l,$(EUTILS_LINKS),/bin/$(l)=@/bin/eutils) $(MULTI_LINKS) /bin/sh=@/bin/esh /bin/less=@/bin/more /bin/gunzip=@/bin/gzip /bin/zcat=@/bin/gzip /bin/swapoff=@/bin/swapon \
+           $(foreach l,$(EUTILS_LINKS),/bin/$(l)=@/bin/eutils) $(MULTI_LINKS) /bin/sh=@/bin/esh /bin/less=@/bin/more /bin/apropos=@/bin/man /bin/whatis=@/bin/man /bin/gunzip=@/bin/gzip /bin/zcat=@/bin/gzip /bin/swapoff=@/bin/swapon \
            /bin/vi=@/bin/edit /bin/view=@/bin/edit /bin/emacs=@/bin/edit /bin/em=@/bin/edit \
            +/etc/motd=user/etc/motd +/etc/passwd=user/etc/passwd +/etc/group=user/etc/group \
            +/etc/hostname=user/etc/hostname +/etc/eshrc=user/etc/eshrc /dev/ /proc/ /tmp/:0777 \
@@ -115,6 +121,8 @@ FS_FILES = $(foreach p,$(UPROGS),/bin/$(notdir $(p))=$(BUILD)/user/stripped/$(no
            $(foreach f,$(filter user/bin/%,$(USR_SRC)),/usr/src/$(patsubst user/bin/%,%,$(f))=$(f)) \
            /usr/src/Makefile=user/usr-src/Makefile \
            /boot/ /boot.old/ \
+           $(foreach f,$(filter-out $(MAN_ALIASES),$(MAN_PAGES)),/usr/share/man/$(patsubst man/%,%,$(f))=$(f)) \
+           $(MAN_LINKS) \
            $(foreach f,$(EU_SRC),/usr/src/eunuchs/$(f)=$(f))
 DISKOPTS = -global virtio-mmio.force-legacy=false \
            -drive file=$(1),if=none,format=raw,id=hd0 -device virtio-blk-device,drive=hd0
@@ -363,7 +371,7 @@ mkdisk = rm -f $(1).new && $(EUDISK) create $(1).new $(DISK_LAYOUT) > /dev/null 
 	mv -f $(1).new $(1)
 
 DISK_DEPS = $(EUDISK) $(BUILD)/kernel.boot $(patsubst $(BUILD)/user/bin/%,$(BUILD)/user/stripped/%,$(UPROGS)) \
-            user/etc/* user/www/* $(SYS_FILES) $(USR_SRC) $(EU_SRC)
+            user/etc/* user/www/* $(SYS_FILES) $(USR_SRC) $(EU_SRC) $(MAN_PAGES)
 
 # The tests' image: made afresh whenever anything in it changes.
 $(FSIMG): $(DISK_DEPS)
@@ -619,6 +627,8 @@ test-host: $(HOST_TESTS) $(MKFS) $(EUDISK) $(BUILD)/kernel.boot $(BUILD)/user/bi
 	@$(PYTHON) tests/host/test_eudisk.py $(EUDISK) $(BUILD)/kernel.boot
 	@echo "== tests/host/test_tcc_asm.py"
 	@$(PYTHON) tests/host/test_tcc_asm.py $(XTCC) $(TCC_SRC) $(CROSS)
+	@echo "== tools/manlint.py"
+	@$(PYTHON) tools/manlint.py
 
 clean:
 	rm -rf $(BUILD)

@@ -1,0 +1,60 @@
+.TH TAIL 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+tail \- the last lines of a file
+.SH SYNOPSIS
+.B tail
+.RB [ \-n
+.IR count ]
+.RI [ file ]
+.br
+.B tail
+.BI \- count
+.RI [ file ]
+.SH DESCRIPTION
+.B tail
+copies the last 10 lines of
+.I file
+to standard output; with no
+.IR file ,
+or with
+.BR \- ,
+it reads standard input.
+A last line without a newline counts as a line.
+The whole input is read into memory first.
+.SH OPTIONS
+.TP
+.BI "\-n " count "\fR, \fP\-" count
+Copy the last
+.I count
+lines instead.
+The option must come first, and
+.B \-n
+must be a separate argument from its number.
+.SH EXIT STATUS
+0, or 1 if
+.I file
+could not be opened.
+.SH EXAMPLES
+.EX
+tail /etc/passwd
+dmesg | tail \-n 20
+.EE
+.SH SEE ALSO
+.BR head (1),
+.BR tac (1),
+.BR more (1)
+.SH BUGS
+.B "tail \-n 0"
+prints the whole input instead of nothing.
+Only one file is read; further arguments are ignored.
+There is no
+.B \-f
+(follow a growing file),
+.B \-c
+(bytes), or
+.BI + count
+(from line
+.IR count ).
+.B \-n5
+(the number attached) is taken as a file name.
+If memory runs out while reading, the failure is not detected.

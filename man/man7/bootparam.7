@@ -1,0 +1,227 @@
+.TH BOOTPARAM 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+bootparam \- kernel boot options
+.SH SYNOPSIS
+\fBmake run APPEND=\(dq\fIoption\fR ...\fB\(dq\fR
+.SH DESCRIPTION
+The kernel's command line is a list of words separated by spaces, each
+either a
+.I key
+or a
+.IB key = value\fR.
+QEMU passes it to the kernel in the device tree (its
+.B \-append
+option); the Makefile's
+.B APPEND
+variable gives it, for
+.BR "make run" ,
+.BR "make debug" ,
+.B make test
+and the other targets that boot:
+.PP
+.EX
+command make run APPEND="log=fs:debug break"
+.EE
+.PP
+The boot loader passes the device tree on unchanged, so the options reach
+the kernel whether it was loaded by the boot loader or directly
+.RB ( BOOT=direct ).
+At most 32 words and 255 characters are used.
+.PP
+The boot log shows the command line
+.RB ( "command line: \(dq...\(dq" ).
+A word that is not a known option, or a value that is not one of an
+option's choices, gets a warning at boot and is otherwise ignored, so a
+typo does not go unnoticed.
+.SH OPTIONS
+.TP
+.B help
+List the boot options in the boot log.
+.TP
+.BI log= subsys : level\fR[\fB,\fR...]
+Log threshold per subsystem: messages above the level are not logged at
+all.
+The levels are
+.BR err ,
+.BR warn ,
+.B info
+(the default),
+.B debug
+and
+.BR trace ;
+the subsystems
+.BR core ,
+.BR boot ,
+.BR panic ,
+.BR trap ,
+.BR mm ,
+.BR sched ,
+.BR proc ,
+.BR syscall ,
+.BR vfs ,
+.BR fs ,
+.BR blk ,
+.BR net ,
+.BR drv ,
+.B debug
+and
+.BR test ,
+or
+.B all
+for every one: for example
+.BR log=all:debug,net:trace .
+.B log=net:debug
+logs a line per packet.
+The monitor's
+.B log
+command changes them later.
+.TP
+.B quiet
+Show only warnings and errors on the console.
+The log ring
+.RB ( kmsg (4))
+still gets everything.
+.TP
+.B break
+Enter the debug monitor
+.RB ( monitor (7))
+early in boot, before memory management is set up;
+.B c
+continues booting.
+.TP
+.B panic=shutdown
+On a panic, stop QEMU (exit status 2) instead of entering the monitor.
+.TP
+.BI init= path
+The program to run as process 1 instead of
+.BR /bin/init .
+It gets the console as its standard input, output and error and as its
+controlling terminal.
+.TP
+.BR ktest [\fB=\fIprefix\fR]
+Run the kernel's unit tests (those whose names start with
+.IR prefix ),
+then power off: QEMU exits with status 0 if they all passed, 1 if not.
+.TP
+.BR utest [\fB=\fImode\fR]
+Run the user-space tests,
+.B init \-1 /bin/utests
+.RI [ mode ],
+then power off with their result;
+.I mode
+picks one scenario (such as
+.BR persist\-check )
+instead of the whole suite.
+.TP
+.BI tracedump= host-path
+After
+.B ktest
+or
+.BR utest ,
+write the event trace to a file on the Mac (through QEMU's semihosting,
+which the Makefile turns on).
+.TP
+.BI trace= groups
+The event groups the trace records, separated by commas:
+.BR sched ,
+.BR irq ,
+.BR lock ,
+.BR mm ,
+.BR mark ,
+.BR syscall ,
+.BR proc ,
+.BR blk ,
+.BR fs ,
+.BR net ,
+or
+.B all
+or
+.BR none .
+The default is all but
+.BR mm .
+.TP
+.BR profile [\fB=\fIhz\fR]
+Start the sampling profiler at boot, at
+.I hz
+samples a second (default 500), to profile the boot itself or a test run.
+.TP
+.B nopoison
+Do not fill freed pages with a poison pattern: a little faster, but uses of
+freed pages go unnoticed.
+.TP
+.BI smp= n
+Use at most
+.I n
+CPUs
+.RB ( smp=1
+for one).
+How many QEMU has is the Makefile's
+.B CPUS
+(default 4).
+.TP
+.BR lockdep= { off | warn | panic }
+Lock-order checking: report the first possible deadlock and stop checking
+.RB ( warn ,
+the default), panic on it, or do not check.
+.TP
+.BI watchdog= seconds
+Panic if a CPU takes no timer interrupt for this long (default 10; 0 turns
+it off).
+.TP
+.BI hung= seconds
+Report a thread that has waited for a mutex longer than this (default 30;
+0 turns it off).
+.TP
+.BR fs.crash= { after\-log | after\-commit | mid\-install }
+Simulate a power failure during the next commit of the root filesystem's
+log, at that point
+.RB ( efs (5)):
+the machine stops at once and QEMU exits with status 3.
+Boot again to watch the recovery.
+.TP
+.BI ip= a.b.c.d / bits\fR[\fB,\fIgateway\fR]
+The address of
+.B eth0
+(default
+.BR 10.0.2.15/24,10.0.2.2 ,
+QEMU's user network).
+.TP
+.BI net.drop= percent
+Throw away that share of received packets at random, on
+.B lo
+too, to exercise TCP's recovery from loss.
+.PP
+Two more options are read but missing from the list that
+.B help
+prints and the boot checks, so they work but draw an "unknown boot option"
+warning:
+.TP
+.B noswap
+Do not turn on the swap partition at boot
+.RB ( swapon (8)
+can later).
+.TP
+.B noasid
+Do not use address-space identifiers: every switch between processes
+flushes the TLB.
+.SH EXAMPLES
+.EX
+command make run APPEND="quiet"
+command make run APPEND="smp=1 log=sched:debug"
+command make run APPEND="init=/bin/esh"
+command make run APPEND="fs.crash=after\-commit"
+command make run APPEND="help"
+.EE
+.SH SEE ALSO
+.BR eunuchs (7),
+.BR monitor (7),
+.BR kmsg (4),
+.BR dmesg (1),
+.BR init (8),
+.BR efs (5)
+.SH BUGS
+.B noswap
+and
+.B noasid
+are missing from the option table, so the kernel warns about them even
+though it obeys them.

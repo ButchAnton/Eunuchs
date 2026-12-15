@@ -1,0 +1,163 @@
+.TH PASSWD 5 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+passwd \- the user accounts file
+.SH SYNOPSIS
+.B /etc/passwd
+.SH DESCRIPTION
+.I /etc/passwd
+names the users of the system, one per line, with seven fields separated by
+colons:
+.PP
+.EX
+name:password:uid:gid:gecos:home:shell
+.EE
+.TP
+.I name
+The user name, as shown by
+.BR ls (1)
+.BR \-l ,
+.BR ps (1)
+and
+.BR top (1),
+and as given to
+.BR su (1).
+.TP
+.I password
+Not used: Eunuchs has no passwords and no
+.BR login .
+The shipped file has
+.BR x .
+.TP
+.I uid
+The numeric user id.
+0 is root, which may do anything (see
+.BR path_resolution (7)).
+Ids are stored on disk in 16 bits, so they are 0 to 65535.
+.TP
+.I gid
+The user's group id, which
+.BR su (1)
+sets; its name is in
+.BR group (5).
+.TP
+.I gecos
+A description of the user; nothing reads it.
+.TP
+.I home
+The home directory:
+.BR su (1)
+changes to it and sets
+.BR HOME ;
+.BR esh (1)
+uses it for
+.BI ~ name
+and, when
+.B HOME
+is not set, for
+.BR HOME .
+.TP
+.I shell
+The program
+.BR su (1)
+runs, and the value it gives
+.BR SHELL ;
+.B /bin/sh
+if the field is empty.
+.PP
+Lines are looked up from the top and the first match wins.
+Nothing checks the file: an id may appear twice and a user need not have a
+home directory.
+.SS The shipped file
+.EX
+root:x:0:0:root:/:/bin/esh
+guest:x:1000:1000:guest:/home/guest:/bin/esh
+.EE
+.PP
+.BR init (8)
+starts the shell as root, whose home is
+.IR / .
+.B su guest
+becomes the unprivileged user, whose home
+.I /home/guest
+is the
+.B home
+partition's
+.I /guest
+directory.
+.SS Who reads it
+The C library's
+.BR getpwnam ,
+.B getpwuid
+and
+.B getpwent
+.RB ( getpwnam (3))
+read it a line at a time, skipping lines with fewer than seven fields.
+.BR su (1)
+and
+.B chown
+look a user up by name or by number in the first 1023 bytes of the file.
+.BR esh (1)
+reads it for the prompt's
+.B %n
+and for
+.BR USER ,
+.B LOGNAME
+and
+.BR HOME .
+.BR ls (1),
+.BR ps (1),
+.BR top (1),
+.BR find (1),
+.BR tar (1),
+.B whoami
+and
+.B groups
+turn uids into names with it.
+.PP
+To add a user, add a line with a new uid (and a group in
+.BR group (5)),
+and create the home directory with that owner:
+.PP
+.EX
+echo 'ann:x:1001:1001:Ann:/home/ann:/bin/esh' >> /etc/passwd
+echo 'ann:x:1001:' >> /etc/group
+mkdir /home/ann && chown 1001:1001 /home/ann
+.EE
+.SH FILES
+.TP
+.I /etc/passwd
+.TP
+.I /etc/group
+The groups
+.RB ( group (5)).
+.SH NOTES
+The file is a configuration file of the disk image: when
+.B make
+updates
+.I disk.img
+and you have edited it, your version stays and the new one is written as
+.IR /etc/passwd.new .
+.SH SEE ALSO
+.BR group (5),
+.BR getpwnam (3),
+.BR su (1),
+.BR id (1),
+.BR esh (1),
+.BR path_resolution (7)
+.SH BUGS
+There are no passwords, no
+.IR /etc/shadow
+and no
+.BR login :
+only root can become another user, and nobody can become root.
+.PP
+.BR id (1)
+does not read the file: it knows only
+.B root
+(0) and
+.B guest
+(1000) by name.
+.PP
+The C library reads lines of at most 511 bytes;
+.BR su (1)
+sees only the first 1023 bytes of the file.

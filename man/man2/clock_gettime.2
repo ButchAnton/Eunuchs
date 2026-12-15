@@ -1,0 +1,70 @@
+.TH CLOCK_GETTIME 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+clock_gettime \- read a clock
+.SH SYNOPSIS
+.nf
+.B #include <time.h>
+.PP
+.BI "int clock_gettime(int " clock ", struct timespec *" ts );
+.fi
+.SH DESCRIPTION
+.B clock_gettime
+stores the time of clock
+.I clock
+in
+.IR *ts ,
+in seconds and nanoseconds:
+.TP
+.B CLOCK_REALTIME
+The time of day, as seconds since 1970-01-01 00:00 UTC, read from the
+machine's real-time clock (QEMU's
+.B goldfish
+RTC, which follows the host's clock).
+.TP
+.B CLOCK_MONOTONIC
+The time since the machine started, from the processor's
+.B time
+counter (10\~MHz on QEMU).
+It never goes back, and is not affected by changes to the host's clock.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I clock
+is neither
+.B CLOCK_REALTIME
+nor
+.BR CLOCK_MONOTONIC .
+.TP
+.B EFAULT
+.I ts
+is not writable memory of the process.
+.SH NOTES
+This is system call 113, as on Linux for RISC-V.
+.PP
+The library function
+.B time
+reads
+.BR CLOCK_REALTIME .
+The time since boot in milliseconds is also
+.BR uptime_ms (2).
+.PP
+There is no
+.BR clock_settime ,
+.B settimeofday
+or
+.BR clock_getres :
+the time of day comes from the host.
+.SH SEE ALSO
+.BR gettimeofday (2),
+.BR nanosleep (2),
+.BR uptime_ms (2),
+.BR times (2)
+.SH BUGS
+Other Linux clocks
+.RB ( CLOCK_PROCESS_CPUTIME_ID ,
+.BR CLOCK_BOOTTIME ,
+\&...) are not supported.

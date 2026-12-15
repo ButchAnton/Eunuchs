@@ -1,0 +1,127 @@
+.TH CHMOD 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+chmod, fchmod, fchmodat \- change a file's permissions
+.SH SYNOPSIS
+.nf
+.B #include <sys/stat.h>
+.PP
+.BI "int chmod(const char *" path ", int " mode );
+.BI "int fchmod(int " fd ", int " mode );
+.PP
+/* no libc wrapper: */
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_fchmodat, int " dirfd ", const char *" path ", int " mode ", 0, 0, 0);"
+.fi
+.SH DESCRIPTION
+.B chmod
+sets the permission bits of the file
+.I path
+(following symbolic links) to
+.I mode
+and 07777: the read, write and execute bits for the owner (0700), the
+group (0070) and others (0007), and
+.B S_ISUID
+(04000),
+.B S_ISGID
+(02000) and
+.B S_ISVTX
+(01000).
+.B fchmod
+does the same to the open file
+.IR fd .
+Only the file's owner, or a process with effective user ID 0, may do it.
+.PP
+.B S_ISUID
+and
+.B S_ISGID
+on a program make
+.BR execve (2)
+run it with the file's owner or group as the effective ID.
+.B S_ISVTX
+is kept but means nothing.
+.PP
+.B fchmodat
+is the system call under
+.BR chmod ;
+.I dirfd
+must be
+.BR AT_FDCWD .
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EPERM
+The caller is neither the owner nor root, or the file is on a filesystem
+whose files cannot be changed
+.RI ( /dev ,
+.IR /proc ).
+.TP
+.B EBADF
+.RB ( fchmod )
+.I fd
+is not an open descriptor, or is a pipe or socket.
+.TP
+.B EINVAL
+.RB ( fchmodat )
+.I dirfd
+is not
+.BR AT_FDCWD .
+.TP
+.B EACCES
+Search permission is denied on a directory of
+.IR path .
+.TP
+.B EFAULT
+.I path
+is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A component of
+.I path
+does not exist.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.SH NOTES
+.B fchmod
+is system call 52 and
+.B fchmodat
+system call 53, as on Linux for RISC-V.
+.SH SEE ALSO
+.BR chown (2),
+.BR stat (2),
+.BR umask (2),
+.BR access (2),
+.BR execve (2)
+.SH BUGS
+.B fchmodat
+does not take a
+.I dirfd
+other than
+.BR AT_FDCWD ,
+even for an absolute path.
+.PP
+The file's status change time
+.RI ( st_ctim )
+is not updated.
+.PP
+Writing to a file, or changing its owner, does not clear
+.B S_ISUID
+or
+.BR S_ISGID .

@@ -1,0 +1,342 @@
+.TH STRING 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+string, strlen, strnlen, strcpy, stpcpy, strncpy, strlcpy, strcat, strncat, strdup, strndup, strcmp, strncmp, strcasecmp, strncasecmp, strcoll, strxfrm, strchr, strrchr, strstr, strspn, strcspn, strpbrk, strtok, strtok_r, strsep, memset, memcpy, memmove, memcmp, memchr, memrchr, memchr_inv \- string and memory operations
+.SH SYNOPSIS
+.nf
+.B #include <string.h>
+.PP
+.BI "size_t strlen(const char *" s );
+.BI "size_t strnlen(const char *" s ", size_t " max );
+.PP
+.BI "char *strcpy(char *" dst ", const char *" src );
+.BI "char *stpcpy(char *" dst ", const char *" src );
+.BI "char *strncpy(char *" dst ", const char *" src ", size_t " n );
+.BI "size_t strlcpy(char *" dst ", const char *" src ", size_t " size );
+.BI "char *strcat(char *" dst ", const char *" src );
+.BI "char *strncat(char *" dst ", const char *" src ", size_t " n );
+.BI "char *strdup(const char *" s );
+.BI "char *strndup(const char *" s ", size_t " n );
+.PP
+.BI "int strcmp(const char *" a ", const char *" b );
+.BI "int strncmp(const char *" a ", const char *" b ", size_t " n );
+.BI "int strcasecmp(const char *" a ", const char *" b );
+.BI "int strncasecmp(const char *" a ", const char *" b ", size_t " n );
+.BI "int strcoll(const char *" a ", const char *" b );
+.BI "size_t strxfrm(char *" dst ", const char *" src ", size_t " n );
+.PP
+.BI "char *strchr(const char *" s ", int " c );
+.BI "char *strrchr(const char *" s ", int " c );
+.BI "char *strstr(const char *" haystack ", const char *" needle );
+.BI "size_t strspn(const char *" s ", const char *" accept );
+.BI "size_t strcspn(const char *" s ", const char *" reject );
+.BI "char *strpbrk(const char *" s ", const char *" accept );
+.BI "char *strtok(char *" s ", const char *" delim );
+.BI "char *strtok_r(char *" s ", const char *" delim ", char **" save );
+.BI "char *strsep(char **" sp ", const char *" delim );
+.PP
+.BI "void *memset(void *" dst ", int " c ", size_t " n );
+.BI "void *memcpy(void *" dst ", const void *" src ", size_t " n );
+.BI "void *memmove(void *" dst ", const void *" src ", size_t " n );
+.BI "int memcmp(const void *" a ", const void *" b ", size_t " n );
+.BI "void *memchr(const void *" s ", int " c ", size_t " n );
+.BI "void *memrchr(const void *" s ", int " c ", size_t " n );
+.BI "void *memchr_inv(const void *" s ", int " c ", size_t " n );
+.fi
+.SH DESCRIPTION
+A string is a sequence of bytes ended by a NUL.
+There is no locale: comparison is by unsigned byte value, and case is
+ASCII case.
+.SS Length
+.TP
+.B strlen
+The number of bytes before the NUL.
+.TP
+.B strnlen
+The same, but at most
+.IR max ,
+and no byte past
+.I s
++
+.I max
+is read.
+.SS Copying
+.TP
+.B strcpy
+Copies
+.I src
+with its NUL to
+.IR dst ;
+returns
+.IR dst .
+.TP
+.B stpcpy
+The same, but returns a pointer to the NUL it wrote at the end of
+.IR dst ,
+for appending.
+.TP
+.B strncpy
+Copies at most
+.I n
+bytes of
+.IR src ,
+and pads
+.I dst
+with NULs up to
+.I n
+bytes; if
+.I src
+is
+.I n
+bytes or longer,
+.I dst
+is not NUL-terminated.
+.TP
+.B strlcpy
+Copies at most
+.IR size " \- 1"
+bytes and always NUL-terminates (if
+.I size
+is not 0); returns the length of
+.IR src ,
+so a result of
+.I size
+or more means the copy was cut short.
+.TP
+.B strcat
+Appends
+.I src
+to the string in
+.IR dst .
+.TP
+.B strncat
+Appends at most
+.I n
+bytes of
+.I src
+and a NUL.
+.TP
+.B strdup
+Returns a copy of
+.I s
+in memory from
+.BR malloc (3),
+or NULL if there is none.
+.TP
+.B strndup
+The same for at most
+.I n
+bytes, always NUL-terminated.
+.SS Comparing
+.TP
+.B strcmp
+Returns less than, equal to or greater than 0 as
+.I a
+sorts before, with, or after
+.IR b ,
+comparing bytes as
+.IR "unsigned char" .
+.TP
+.B strncmp
+The same for at most
+.I n
+bytes.
+.TP
+.BR strcasecmp ", " strncasecmp
+The same, ignoring the case of ASCII letters.
+.TP
+.B strcoll
+Is
+.B strcmp
+(the "C" locale).
+.TP
+.B strxfrm
+Copies
+.I src
+to
+.I dst
+as
+.B strlcpy
+does, and returns the length of
+.IR src .
+.SS Searching
+.TP
+.B strchr
+A pointer to the first byte
+.I c
+in
+.IR s ,
+or NULL; the NUL itself can be found.
+.TP
+.B strrchr
+The same for the last one.
+.TP
+.B strstr
+A pointer to the first occurrence of
+.I needle
+in
+.IR haystack ,
+or NULL;
+.I haystack
+itself if
+.I needle
+is empty.
+.TP
+.B strspn
+The length of the initial run of bytes of
+.I s
+that are in
+.IR accept .
+.TP
+.B strcspn
+The length of the initial run that are not in
+.IR reject .
+.TP
+.B strpbrk
+A pointer to the first byte of
+.I s
+that is in
+.IR accept ,
+or NULL.
+.SS Splitting
+.TP
+.B strtok
+Splits
+.I s
+into tokens separated by runs of bytes from
+.IR delim :
+the first call passes the string, later calls NULL, and each returns the
+next token (NUL-terminated in place) or NULL when there are no more.
+It keeps its position in a static variable.
+.TP
+.B strtok_r
+The same, with the position kept in
+.I *save
+instead.
+.TP
+.B strsep
+Returns
+.I *sp
+after ending it at the first byte from
+.I delim
+and setting
+.I *sp
+to the byte after that (or NULL if there was none); empty fields are
+returned, unlike with
+.BR strtok .
+Returns NULL when
+.I *sp
+is NULL.
+.SS Memory
+.TP
+.B memset
+Fills
+.I n
+bytes of
+.I dst
+with the byte
+.IR c .
+.TP
+.B memcpy
+Copies
+.I n
+bytes; the areas must not overlap.
+.TP
+.B memmove
+Copies
+.I n
+bytes; the areas may overlap.
+.TP
+.B memcmp
+Compares
+.I n
+bytes as
+.IR "unsigned char" .
+.TP
+.B memchr
+A pointer to the first byte
+.I c
+in the
+.I n
+bytes at
+.IR s ,
+or NULL.
+.TP
+.B memrchr
+The same for the last one.
+.TP
+.B memchr_inv
+A pointer to the first byte that is
+.I not
+.IR c ,
+or NULL if all
+.I n
+bytes are
+.I c
+(a kernel helper, handy for checking that memory is still filled).
+.SH RETURN VALUE
+As described above; the copying functions other than
+.BR stpcpy ,
+.B strlcpy
+and
+.B strxfrm
+return
+.IR dst .
+.SH EXAMPLES
+.EX
+char buf[64], *p, *save;
+strlcpy(buf, "a:b::c", sizeof(buf));
+for (p = strtok_r(buf, ":", &save); p; p = strtok_r(NULL, ":", &save))
+    puts(p);                    /* a, b, c */
+.EE
+.SH NOTES
+.BR memset ,
+.BR memcpy ,
+.BR memmove ,
+.BR memcmp ,
+.BR strlen ,
+.BR strnlen ,
+.BR strcmp ,
+.BR strncmp ,
+.BR strchr ,
+.BR strrchr ,
+.BR strstr ,
+.B strlcpy
+and
+.B memchr_inv
+are shared with the kernel
+.RI ( lib/string.c ),
+and
+.I <string.h>
+also declares the kernel's
+.B kstrtoul
+and the inline
+.BR kisspace ,
+.B kisdigit
+and
+.BR kisprint ;
+programs should use
+.BR strtoul (3)
+and
+.BR isspace (3)
+instead.
+.B strerror
+is described in
+.BR strerror (3).
+.PP
+.BR memset ,
+.B memcpy
+and
+.B memchr_inv
+work a word at a time on aligned memory; the others go a byte at a time.
+.SH SEE ALSO
+.BR strerror (3),
+.BR strtol (3),
+.BR isalpha (3),
+.BR malloc (3),
+.BR ascii (7)
+.SH BUGS
+.B strtok
+is not reentrant.
+.B kstrtoul
+does not detect overflow or set
+.IR errno .

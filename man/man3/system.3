@@ -1,0 +1,57 @@
+.TH SYSTEM 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+system \- run a shell command
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "int system(const char *" cmd );
+.fi
+.SH DESCRIPTION
+.B system
+flushes every stdio stream, then runs
+.B "/bin/sh \-c"
+.I cmd
+in a child process and waits for it to finish.
+While it waits, the caller ignores
+.B SIGINT
+and
+.BR SIGQUIT ,
+so that an interrupt typed at the terminal stops the command but not the
+program; the previous handlers are put back afterwards.
+.PP
+The command inherits the caller's descriptors and environment.
+.SH RETURN VALUE
+With a NULL
+.IR cmd ,
+1 (a shell is available).
+Otherwise the wait status of the shell, as from
+.BR wait4 (2):
+use
+.B WIFEXITED
+and
+.B WEXITSTATUS
+to get the command's exit status, which is 127 if
+.I /bin/sh
+could not be run.
+\-1 if the child could not be created or waited for, with
+.I errno
+set.
+.SH EXAMPLES
+.EX
+int st = system("ls \-l /tmp > /tmp/list");
+if (st == \-1 || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+    fprintf(stderr, "ls failed\en");
+.EE
+.SH NOTES
+The command is interpreted by the shell, so never pass it text from an
+untrusted source without quoting it.
+.SH SEE ALSO
+.BR fork (2),
+.BR execve (2),
+.BR wait4 (2),
+.BR exec (3)
+.SH BUGS
+.B SIGCHLD
+is not blocked while it waits, and there is no
+.BR popen .

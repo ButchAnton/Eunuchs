@@ -1,0 +1,293 @@
+.TH MORE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+more, less \- page through text
+.SH SYNOPSIS
+.B more
+.RB [ \-NiRsFEd ]
+.RI [ \-num ]
+[\fB+\fInum\fR | \fB+/\fIpattern\fR]
+.RI [ file ...]
+.br
+.B less
+.RB [ \-NiRsFEd ]
+.RI [ \-num ]
+[\fB+\fInum\fR | \fB+/\fIpattern\fR]
+.RI [ file ...]
+.SH DESCRIPTION
+.B more
+and
+.B less
+show text a screenful at a time on a terminal: each
+.IR file ,
+or standard input if there are none (as in
+.BR "ps | more" ).
+They are one program with two manners:
+.TP
+.B more
+prints the first screen below what is already on the terminal, without
+clearing it, and prompts
+.B \-\-More\-\-(42%)
+(how far through the file, by bytes, when the size is known).
+When the text fits on one screen it is just printed.
+It exits after the end of the last file, and puts a heading
+.PP
+.RS
+.EX
+::::::::::::::
+\fIfile\fP
+::::::::::::::
+.EE
+.RE
+.IP
+before each of several files.
+.TP
+.B less
+clears the screen, marks the rows past the end of the text with
+.BR ~ ,
+and prompts with the file's name on the first screen,
+.B :
+after that, and
+.B (END)
+(or
+.BI "(END) \- Next: " file\fR)
+at the end, where it waits for a command.
+.PP
+Both can go backward as well as forward: input from a pipe is kept in
+memory.
+Keys are read from
+.I /dev/tty
+(or standard error if that is a terminal), so standard input may be a
+pipe.
+Long lines are folded at the width of the terminal, tabs are set every
+eight columns, and other control characters are shown as
+.BI ^ X\fR.
+.PP
+When standard output is not a terminal, the files are copied to it
+unchanged
+.RB ( more
+adds the headings between several files), so a pager in a pipeline does
+no harm.
+.SH OPTIONS
+.TP
+.B \-N
+Show a line number before each line.
+.TP
+.BR \-i ", " \-I
+Ignore case in searches (for ASCII letters).
+.TP
+.BR \-R ", " \-r
+Pass colour escape sequences (SGR, ending in
+.BR m )
+through to the terminal, so coloured text keeps its colours; other
+escape sequences are dropped.
+Without it, an escape shows as
+.BR ^[ .
+.TP
+.B \-s
+Squeeze runs of blank lines into one.
+.TP
+.B \-F
+.RB ( less )
+Exit at once, like
+.BR more ,
+if the text fits on one screen.
+.TP
+.BR \-E ", " \-e
+.RB ( less )
+Exit at the end of the last file, like
+.BR more .
+.TP
+.B \-d
+.RB ( more )
+Add
+.B "[Press space to continue, \(aqq\(aq to quit.]"
+to the prompt.
+.TP
+.BI \- num
+Use screens of
+.I num
+lines.
+.TP
+.BI + num
+Start at line
+.IR num .
+.TP
+.BI +/ pattern
+Start at the first line that matches
+.IR pattern .
+.TP
+\fB\-X\fR, \fB\-c\fR, \fB\-p\fR, \fB\-f\fR, \fB\-u\fR, \fB\-l\fR, \fB\-S\fR, \fB\-K\fR
+Accepted and ignored, for compatibility.
+.SH COMMANDS
+Many commands take a count
+.IR N ,
+typed as digits before the command.
+.TP
+.BR SPACE ", " f ", " z ", " ^F ", " PgDn
+Forward a screen, or
+.I N
+lines; at the end of a file, go on to the next one.
+.TP
+\fBRETURN\fR, \fBj\fR, \fBe\fR, \fB^N\fR, \fB^E\fR, \fBDown\fR
+Forward
+.I N
+lines (default 1).
+.TP
+.BR d ", " ^D
+Forward half a screen (or
+.I N
+lines, which becomes the new half).
+.TP
+.B s
+Skip
+.I N
+lines (default 1) past the end of the screen.
+.TP
+.BR b ", " w ", " ^B ", " PgUp ", " ESC\~v
+Back a screen, or
+.I N
+lines.
+.TP
+\fBk\fR, \fBy\fR, \fB^P\fR, \fB^Y\fR, \fB^K\fR, \fBUp\fR
+Back
+.I N
+lines (default 1).
+.TP
+.BR u ", " ^U
+Back half a screen (or
+.I N
+lines).
+.TP
+.BR g ", " < ", " Home ", " ESC\~<
+Go to line
+.I N
+(default 1).
+.TP
+.BR G ", " > ", " End ", " ESC\~>
+Go to the end, or to line
+.IR N .
+.TP
+.BR p ", " %
+Go to
+.I N
+percent of the way through the file (default the start).
+.TP
+.BI / pattern
+Search forward for a line that matches
+.IR pattern ,
+starting after the top line, and show it at the top; with
+.IR N ,
+the
+.IR N th
+such line.
+Matches are shown in reverse video.
+An empty
+.I pattern
+repeats the last search.
+.TP
+.BI ? pattern
+Search backward.
+.TP
+.B n
+Repeat the last search in the same direction.
+.TP
+.B N
+Repeat it in the other direction.
+.TP
+.BI m letter
+Mark the top line with a lower-case
+.IR letter .
+.TP
+.BI \(aq letter
+Go back to the mark;
+.B \(aq\(aq
+goes to the start of the file.
+.TP
+.BR :n ", " :p
+Go to the next, or previous, file (or the
+.IR N th
+from here).
+.TP
+.BR = ", " :f ", " ^G
+Show the file's name, the lines on the screen, the number of lines (once
+known) and the byte position.
+.TP
+.BI ! command
+Run
+.I command
+with
+.BR "sh \-c" ,
+then wait for RETURN.
+.TP
+.BR r ", " ^L ", " ^R
+Redraw the screen (and find the terminal's size again).
+.TP
+.BR \-N ", " \-i ", " \-R
+Turn line numbers, ignoring case or colours on or off.
+.TP
+.BR h ", " H
+Show a summary of the commands.
+.TP
+.BR q ", " Q ", " :q ", " ZZ
+Quit.
+.PP
+A pattern is a simple regular expression: a character matches itself,
+.B .
+any character,
+.B *
+any number of the one before,
+.B ^
+and
+.B $
+the start and end of the line, and
+.BI \e c
+the character
+.I c
+itself.
+While a pattern or command is typed, BACKSPACE erases a character (and
+cancels on an empty line),
+.B ^U
+erases the line, and ESC,
+.B ^C
+or
+.B ^G
+cancel.
+.PP
+.B ^Z
+suspends the pager and restores the terminal;
+.B ^C
+ends it.
+.SH ENVIRONMENT
+.TP
+.BR LINES ", " COLUMNS
+The size of the screen, instead of the terminal's.
+.SH EXIT STATUS
+0 on success; 1 if no file could be opened; 2 for a bad option, or when
+there is no file and standard input is a terminal.
+.SH EXAMPLES
+.EX
+more /etc/passwd
+ps | less
+less \-N +/main src/main.c
+grep \-n error log | less \-R
+.EE
+.SH SEE ALSO
+.BR man (1),
+.BR cat (1),
+.BR head (1),
+.BR tail (1),
+.BR grep (1),
+.BR regex (7)
+.SH BUGS
+Patterns are not full regular expressions: there are no brackets,
+.BR + ,
+.B ?
+or alternation.
+There is no editor command
+.RB ( v ),
+no
+.B LESS
+environment variable, and none of
+.BR less 's
+filtering, tags or line-chopping options.
+The whole of each input is kept in memory.

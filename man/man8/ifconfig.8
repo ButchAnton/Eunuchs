@@ -1,0 +1,111 @@
+.TH IFCONFIG 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ifconfig \- show or configure the network interfaces
+.SH SYNOPSIS
+.B ifconfig
+.br
+.B ifconfig
+.I interface
+.RI [ address ]
+.RB [ netmask
+.IR mask ]
+.RB [ gw
+.IR gateway ]
+.RB [ up | down ]
+.SH DESCRIPTION
+Without arguments,
+.B ifconfig
+shows each network interface: its name, whether it is up, its MTU, its IPv4
+address, netmask and gateway, its Ethernet address, and how many packets
+and bytes it has received and sent, and dropped:
+.PP
+.EX
+lo: flags=<UP,LOOPBACK>  mtu 1500
+        inet 127.0.0.1  netmask 255.0.0.0
+        RX packets 12  bytes 1008  dropped 0
+        TX packets 12  bytes 1008  dropped 0
+eth0: flags=<UP>  mtu 1500
+        inet 10.0.2.15  netmask 255.255.255.0  gateway 10.0.2.2
+        ether 52:54:00:12:34:56
+        RX packets 3  bytes 302  dropped 0
+        TX packets 4  bytes 296  dropped 0
+.EE
+.PP
+There are two interfaces:
+.BR lo ,
+the loopback interface (127.0.0.1), and
+.BR eth0 ,
+QEMU's virtio network card.
+Under QEMU's user-mode network, eth0 is 10.0.2.15 on 10.0.2.0/24, and
+the gateway, 10.0.2.2, is the host; the
+.B ip=
+boot option sets other values
+.RB ( bootparam (7)).
+.PP
+With an
+.I interface
+and more arguments, it changes that interface's settings, then shows
+every interface.
+Settings not given stay as they are.
+Only root may change them.
+The words are:
+.TP
+.I address
+The interface's IPv4 address, in dotted-quad form
+.RB ( 10.0.2.16 ).
+.TP
+.BI netmask " mask"
+The netmask
+.RB ( 255.255.255.0 ).
+.TP
+.BI gw " gateway"
+The default gateway: where packets for addresses outside every
+interface's network go.
+There is one gateway, set on eth0.
+.TP
+.B up
+Bring the interface up.
+.TP
+.B down
+Take it down: no packets are routed through it (it may still receive).
+.PP
+The settings of
+.B lo
+cannot be changed; the request succeeds and does nothing.
+.SH EXIT STATUS
+0 on success; 1 if there is no such interface, the settings cannot be
+changed (the caller is not root), or no socket can be made.
+.SH EXAMPLES
+.EX
+ifconfig
+ifconfig eth0 10.0.2.16 netmask 255.255.255.0 gw 10.0.2.2 up
+ifconfig eth0 down
+.EE
+.SH SEE ALSO
+.BR netstat (8),
+.BR ping (8),
+.BR nc (1),
+.BR socket (2),
+.BR proc (5),
+.BR bootparam (7)
+.SH BUGS
+A bad address is reported, but the setting it was given for becomes
+0.0.0.0 and the command still succeeds; a
+.B netmask
+or
+.B gw
+with nothing after it is taken as a bad address, and sets the
+interface's address to 0.0.0.0.
+.PP
+.B ifconfig
+.I interface
+alone does not show that interface: it writes the interface's settings
+back unchanged, prints nothing, and as anyone but root fails.
+.PP
+Messages, errors included, go to the standard output.
+There is no
+.BR route ,
+no IPv6, no aliases, and no way to change the MTU or the Ethernet
+address; the settings are lost at reboot (use the
+.B ip=
+boot option).

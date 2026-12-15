@@ -1,0 +1,310 @@
+.TH DIFF 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+diff \- compare files line by line
+.SH SYNOPSIS
+.B diff
+.RB [ \-u " | " \-U
+.IR n " | " \fB\-c\fP " | " \fB\-C\fP
+.IR n " | " \fB\-\fP n ]
+.RB [ \-qrNibwBa ]
+.RB [ \-\-label
+.IR name ]...
+.I from to
+.SH DESCRIPTION
+.B diff
+compares two files and writes the changes that turn the first,
+.IR from ,
+into the second,
+.IR to ,
+as a list of lines to delete, add and change.
+Either may be
+.B \-
+for standard input.
+The list is always a shortest one: it is computed with Myers' algorithm,
+after the lines the two files share at the start and the end have been
+set aside.
+.PP
+If one argument is a directory and the other a file, the file is compared
+with the file of the same name in the directory.
+If both are directories, they are compared entry by entry (see
+.BR Directories ).
+.PP
+A file that has a NUL byte in its first 8 KiB is binary: if two binary
+files differ,
+.B diff
+only writes
+.BI "Binary files " from " and " to " differ" \fR.\fP
+.SS The normal format
+By default, each change is written as a command line followed by the
+lines concerned:
+.TP
+.IB l1 a r1 , r2
+After line
+.I l1
+of
+.IR from ,
+add lines
+.I r1
+to
+.I r2
+of
+.IR to .
+.TP
+.IB l1 , l2 d r1
+Delete lines
+.I l1
+to
+.I l2
+of
+.IR from ;
+they would have followed line
+.I r1
+of
+.IR to .
+.TP
+.IB l1 , l2 c r1 , r2
+Change lines
+.I l1
+to
+.I l2
+of
+.I from
+into lines
+.I r1
+to
+.I r2
+of
+.IR to .
+.PP
+A range of one line is written as one number.
+The lines of
+.I from
+follow, each preceded by
+.RB \(dq "<\~" \(dq,
+then, for a change, a line
+.BR \-\-\- ,
+then the lines of
+.IR to ,
+each preceded by
+.RB \(dq ">\~" \(dq.
+.SS The unified format
+With
+.B \-u
+or
+.BR \-U ,
+the output starts with two lines naming the files, with their times of
+last modification:
+.IP
+.EX
+\-\-\- from	2026\-12\-14 10:00:00.000000000 +0000
++++ to	2026\-12\-14 10:05:00.000000000 +0000
+.EE
+.PP
+Changes that are close together are gathered into hunks, each with up to
+3 (or
+.IR n )
+lines of unchanged context before and after it; two hunks whose context
+would touch or overlap are merged.
+Each hunk starts with
+.IP
+.BI "@@ \-" l , s " +" l , s " @@"
+.PP
+giving the first line and the number of lines of the hunk in
+.I from
+and in
+.I to
+(the number is left out when it is 1, and for an empty range the line is
+the one before).
+Then come the lines of the hunk, each preceded by a space if it is in
+both files, a
+.B \-
+if it is only in
+.IR from ,
+or a
+.B +
+if it is only in
+.IR to .
+.SS The context format
+With
+.B \-c
+or
+.BR \-C ,
+the file lines start with
+.B ***
+for
+.I from
+and
+.B \-\-\-
+for
+.IR to .
+Each hunk starts with a line of 15 stars, then
+.BI "*** " l1 , l2 " ****"
+and the lines of
+.IR from ,
+then
+.BI "\-\-\- " r1 , r2 " \-\-\-\-"
+and the lines of
+.IR to .
+Each line is preceded by two spaces if it is in both files,
+.RB \(dq "\-\~" \(dq
+if it is deleted,
+.RB \(dq "+\~" \(dq
+if it is added, or
+.RB \(dq "!\~" \(dq
+if it is part of a change.
+A part with no deleted (or no added) lines is left out, leaving only its
+range line.
+.PP
+In every format, a last line that has no newline is followed by the line
+.BR "\e No newline at end of file" ,
+and such a line differs from the same line with a newline.
+.SS Directories
+When both arguments are directories,
+.B diff
+goes through the names in the two, in sorted order, leaving out
+.B .
+and
+.BR .. :
+.IP \(bu 3
+A name in only one directory gives
+.BI "Only in " dir ": " name
+(or, with
+.BR \-N ,
+if it is a regular file, a comparison with an empty file).
+.IP \(bu 3
+A name that is a directory in both gives
+.BI "Common subdirectories: " from/name " and " to/name\fR,\fP
+or, with
+.BR \-r ,
+a comparison of those directories in the same way.
+.IP \(bu 3
+A name that is a file in both is compared as a file; if they differ, the
+output is preceded by a line
+.BI diff " options from/name to/name" \fR.\fP
+.IP \(bu 3
+A name that is a directory in one and not in the other gives
+.BI "File " from/name " is a directory while file " to/name " is a regular file"
+(or the reverse).
+.PP
+Symbolic links are followed.
+.SH OPTIONS
+Options must come before the files;
+.B \-\-
+ends them.
+.TP
+.BR \-u ", " \-\-unified
+Write the unified format, with 3 lines of context.
+.TP
+.BI \-U " n"
+Write the unified format, with
+.I n
+lines of context.
+.TP
+.B \-c
+Write the context format, with 3 lines of context.
+.TP
+.BI \-C " n"
+Write the context format, with
+.I n
+lines of context.
+.TP
+.BI \- n
+Use
+.I n
+lines of context; the context format unless
+.B \-u
+or
+.B \-U
+is also given.
+.TP
+.BR \-q ", " \-\-brief
+Only say whether files differ:
+.BI "Files " from " and " to " differ" \fR.\fP
+.TP
+.BR \-r ", " \-\-recursive
+Compare common subdirectories too, recursively.
+.TP
+.BR \-N ", " \-\-new\-file
+Treat a file that exists on one side only as empty on the other.
+.TP
+.B \-i
+Ignore differences of case.
+.TP
+.B \-b
+Ignore changes in the amount of white space: a run of white space
+compares equal to a single space, and white space at the end of a line is
+ignored.
+.TP
+.B \-w
+Ignore all white space.
+.TP
+.B \-B
+Ignore changes in which every line, deleted or added, is blank (empty or
+only white space).
+.TP
+.BR \-a ", " \-\-text
+Compare files as text even if they look binary.
+.TP
+.BI \-\-label " name\fR, \fP" \-\-label= name
+Write
+.I name
+instead of the file name and time in the first line of the unified or
+context header; a second
+.B \-\-label
+is used for the second line.
+.PP
+With
+.BR \-i ,
+.B \-b
+and
+.BR \-w ,
+lines are compared in their changed form, but written as they are.
+.SH EXIT STATUS
+0 if no differences were found, 1 if some were, 2 if a file could not be
+read or the arguments were wrong.
+For directories, the largest status of all the comparisons.
+.SH EXAMPLES
+.EX
+diff old.c new.c
+diff \-u old.c new.c > fix.patch
+diff \-ru linux.orig linux > changes.diff
+diff \-q \-r /etc /mnt/etc
+diff \-u \-\-label a/main.c \-\-label b/main.c main.c.orig main.c
+some\-command | diff \-u expected \-
+.EE
+.SH SEE ALSO
+.BR cmp (1),
+.BR comm (1),
+.BR sed (1)
+.SH BUGS
+There is no
+.B \-e
+(ed script),
+.B \-y
+(side by side),
+.BR \-p ,
+.BR \-s ,
+.B \-x
+or
+.BR \-X ,
+and no long options other than those listed; the output cannot be fed
+to a
+.B patch
+command, since there is none.
+.PP
+Both files are read into memory whole.
+Times in the headers are shown in UTC, as
+.B +0000
+(local time is UTC); for standard input, the current time is shown.
+.PP
+In the
+.B diff
+line written before each file of a directory comparison, the number of a
+separate
+.B \-U
+or
+.B \-C
+argument is left out, and so are the long options.
+.PP
+Recursion follows symbolic links, so a link to a parent directory
+recurses until the path names grow too long.

@@ -1,0 +1,71 @@
+.TH REALPATH 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+realpath \- the canonical absolute path of a file
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "char *realpath(const char *" path ", char *" resolved );
+.fi
+.SH DESCRIPTION
+.B realpath
+turns
+.I path
+into an absolute path with no
+.BR . ,
+.B ..
+or symbolic link in it, and no repeated
+.BR / .
+A relative path is taken from the current directory
+.RB ( getcwd ).
+Each component is looked at with
+.BR lstat ;
+a symbolic link is replaced by its target (an absolute target starting
+again from
+.BR / ),
+up to 40 links in all.
+Every component must exist.
+.PP
+The result is stored in
+.IR resolved ,
+which must have room for
+.B PATH_MAX
+(256) bytes, or, if
+.I resolved
+is NULL, in memory from
+.BR malloc (3)
+that the caller frees.
+.SH RETURN VALUE
+The resolved path, or NULL with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B ENOENT
+A component does not exist, or
+.I path
+is empty or NULL.
+.TP
+.B ENOTDIR
+A component other than the last is not a directory.
+.TP
+.B ELOOP
+More than 40 symbolic links were followed.
+.TP
+.B ENAMETOOLONG
+The result would be longer than
+.BR PATH_MAX .
+.PP
+Also the errors of
+.BR stat (2)
+and
+.BR readlink .
+.SH NOTES
+A symbolic link is resolved before a
+.B ..
+after it is applied, as the kernel does, so
+.B link/..
+is the parent of the link's target, not the directory holding the link.
+.SH SEE ALSO
+.BR stat (2),
+.BR ls (1)

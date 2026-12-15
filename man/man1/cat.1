@@ -1,0 +1,43 @@
+.TH CAT 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+cat \- concatenate files to standard output
+.SH SYNOPSIS
+.B cat
+.RI [ file ...]
+.SH DESCRIPTION
+.B cat
+copies each
+.I file
+in turn to standard output, or standard input if there is no
+.IR file .
+It reads and writes in blocks of 4 KiB, without changing anything.
+A file that cannot be opened or read is reported, and the rest are
+still copied.
+.SH EXIT STATUS
+0 if everything was copied, 1 if a file could not be opened or read, or
+a write failed.
+.SH EXAMPLES
+.EX
+cat /etc/motd
+cat part1 part2 > whole
+cat /proc/vmstat
+.EE
+.SH SEE ALSO
+.BR more (1),
+.BR head (1),
+.BR tac (1),
+.BR od (1),
+.BR tee (1)
+.SH BUGS
+There are no options: no
+.BR \-n ,
+.BR \-v ,
+.B \-u
+or the others of GNU and BSD
+.BR cat ,
+and
+.B \-
+is not standard input but a file called
+.BR \- .
+A failed write stops the copying of that file only; the next file is
+still tried.

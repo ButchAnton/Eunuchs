@@ -1,0 +1,111 @@
+.TH GREP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+grep \- print lines that match a pattern
+.SH SYNOPSIS
+.B grep
+.RB [ \-vnic ]
+.I pattern
+.RI [ file ...]
+.SH DESCRIPTION
+.B grep
+reads each
+.IR file ,
+or standard input if there is none, and prints the lines that match
+.IR pattern .
+With more than one file, each line printed is preceded by its file's
+name and a colon.
+.PP
+The pattern is a small regular expression, as in Kernighan and Pike's
+matcher:
+.TP
+.B .
+Any character.
+.TP
+.IB c *
+Zero or more of the character
+.I c
+(or of any character, for
+.BR .* ).
+.TP
+.B ^
+At the start of the pattern: the start of the line.
+.TP
+.B $
+At the end of the pattern: the end of the line.
+.PP
+Every other character matches itself.
+A pattern without
+.B ^
+matches anywhere in the line.
+.SH OPTIONS
+.TP
+.B \-v
+Print the lines that do not match.
+.TP
+.B \-n
+Precede each line with its line number (after the file name, if any).
+.TP
+.B \-i
+Ignore the difference between upper and lower case (ASCII letters).
+.TP
+.B \-c
+Print only the number of matching lines, for each file (preceded by the
+name and a colon when there are several files).
+.PP
+Options may be combined
+.RB ( \-in ).
+.SH EXIT STATUS
+0 if any line matched, 1 if none did, 2 for a usage error.
+.SH EXAMPLES
+.EX
+grep guest /etc/passwd
+grep \-n '^#include' *.c
+ps \-ef | grep \-v grep | grep \-c esh
+dmesg | grep \-i 'virtio.*blk'
+.EE
+.SH SEE ALSO
+.BR sed (1),
+.BR awk (1),
+.BR find (1),
+.BR regex (3),
+.BR regex (7)
+.SH BUGS
+The pattern language is not POSIX: there are no bracket expressions
+.RB ( [a\-z] ),
+no
+.BR \e ,
+so a
+.BR . ,
+.BR * ,
+.B ^
+or
+.B $
+cannot be matched literally, no
+.BR + ,
+.B ?
+or alternation, and no
+.B \-E
+or
+.BR \-F .
+A
+.B *
+at the start of the pattern matches a literal
+.BR * .
+.PP
+Lines longer than 1023 bytes are cut to that length (the rest is not
+matched or printed).
+Input is read one byte per system call, which is slow.
+A file that cannot be opened is reported but does not change the exit
+status (POSIX asks for 2).
+There is no
+.BR \-l ,
+.BR \-h ,
+.BR \-H ,
+.BR \-q ,
+.BR \-s ,
+.BR \-r ,
+.BR \-w ,
+.BR \-x ,
+.B \-e
+or
+.BR \-\- .

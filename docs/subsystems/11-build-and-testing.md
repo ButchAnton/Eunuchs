@@ -350,7 +350,8 @@ Network (`NETOPTS`, used by `run`, `debug`, `qemu-log`):
 2. Each binary runs in turn (`== build/host/test_X`); the first failure stops the target.
 3. `tests/host/test_fsck.py build/tools/mkfs build/user/bin/hello` runs next. It needs a cross-built `hello`, so `test-host` also requires the RISC-V toolchain.
 4. `tests/host/test_eudisk.py build/tools/eudisk build/kernel.boot`.
-5. `tests/host/test_tcc_asm.py build/tcc/xtcc third_party/tinycc riscv64-elf-` runs last (`test-host` depends on `$(XTCC)`, so `make ci` covers it).
+5. `tests/host/test_tcc_asm.py build/tcc/xtcc third_party/tinycc riscv64-elf-` runs next (`test-host` depends on `$(XTCC)`, so `make ci` covers it).
+6. `tools/manlint.py` runs last: every manual page in `man/` is well formed (title, NAME line, sections, only the macros and special characters `user/bin/man.c` knows, aliases and cross-references that resolve, no `mandoc -T lint` warnings), and every program in `/bin` has a page.
 
 What they check:
 

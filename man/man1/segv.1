@@ -1,0 +1,56 @@
+.TH SEGV 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+segv \- crash on purpose
+.SH SYNOPSIS
+.B segv
+.RB [ null | text | stack | illegal | kernel ]
+.SH DESCRIPTION
+.B segv
+prints
+.BI "segv: " kind
+and then makes the kind of fault named, to show what the kernel does
+with it:
+.TP
+.B null
+Read through a null pointer (the default).
+.TP
+.B text
+Write to its own program text, which is mapped read and execute only.
+.TP
+.B stack
+Recurse without end until the stack overflows.
+.TP
+.B illegal
+Execute an illegal instruction (all zero bits).
+.TP
+.B kernel
+Read a kernel address.
+.PP
+The process is killed with
+.B SIGSEGV
+(or
+.B SIGILL
+for
+.BR illegal ),
+and the kernel logs a fault report on the console: the cause and the
+address, an explanation (\(lqNULL pointer dereference\(rq, \(lqstack
+overflow\(rq, the permissions of the mapping...), the program counter
+with its symbol, a backtrace of the user stack and the process's memory
+map.
+The shell then reports, for example,
+.BR "esh: segmentation fault (core dumped)  segv null" .
+.PP
+The user tests
+.RB ( utests (1))
+run every kind and check the signal, and the test suite checks the
+shell's message.
+.SH EXIT STATUS
+Killed by a signal; 1 for an unknown kind (after listing the kinds).
+.SH NOTES
+No core file is written, although the wait status has the core flag
+set.
+.SH SEE ALSO
+.BR utests (1),
+.BR db (1),
+.BR sigaction (2),
+.BR signal (7)

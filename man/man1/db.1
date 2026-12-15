@@ -1,0 +1,751 @@
+.TH DB 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+db \- source-level debugger in the style of gdb
+.SH SYNOPSIS
+.B db
+.RB [ \-ex
+.IR command ]...
+.RB [ \-batch ]
+.I program
+.RI [ arg ...]
+.br
+.B db
+.RI [ options ]
+.B \-\-args
+.I program
+.RI [ arg ...]
+.br
+.B db
+.RI [ options ]
+.B \-p
+.I pid
+.RI [ program ]
+.SH DESCRIPTION
+.B db
+runs a program under its control, or attaches to a running one, and lets
+you stop it at breakpoints, step through it line by line or instruction by
+instruction, look at its stack, variables and memory, and change them.
+Its commands and its output follow gdb's.
+.PP
+With debugging information \(em the DWARF that
+.B "tcc \-g"
+(or GCC) produces \(em
+.B db
+works at the source level: breakpoints on functions and lines, stepping by
+line, frames with their arguments, local variables and C expressions.
+Without it,
+.B db
+works with the ELF symbol table and a RISC-V disassembler.
+.PP
+.EX
+$ tcc \-g \-o d d.c
+$ db d
+Reading symbols from ./d...
+(db) break add
+Breakpoint 1 at 0x10074: file /tmp/d.c, line 3.
+(db) run
+Starting program: ./d
+
+Breakpoint 1, add (a=2, b=3) at /tmp/d.c:3
+3           return a + b;
+(db) finish
+Run till exit from #0  add (a=2, b=3) at /tmp/d.c:3
+Value returned is $1 = 5
+.EE
+.PP
+.I program
+is used as given if its name contains a
+.BR / ,
+otherwise from the current directory if it is there, otherwise from
+.B $PATH
+(default
+.IR /bin ).
+Without debugging information,
+.B db
+says so:
+.BR "(No debugging symbols found in ...: compile with tcc \-g for source-level debugging)" .
+.PP
+Commands are read from standard input after the prompt
+.BR (db) .
+An empty line repeats the last
+.BR step ,
+.BR next ,
+.BR stepi ,
+.BR nexti ,
+.BR continue ,
+.BR until ,
+.BR finish ,
+.B up
+or
+.B down
+(as typed, with its argument), and continues
+.B x
+and
+.B list
+from where they stopped.
+A line starting with
+.B #
+is a comment.
+At the end of the input,
+.B db
+quits.
+.PP
+.B db
+ignores
+.B SIGINT
+itself; the program does not, so
+.B ^C
+stops the program (it is reported as
+.BR "Program received signal SIGINT" )
+and returns to the prompt.
+.SH OPTIONS
+.TP
+.BI \-ex " command\fR, " \-x " command"
+Run
+.I command
+at start-up, after loading the program (and attaching), echoed as
+.BI "(db) " command\fR.
+Up to 16 may be given; they run in order.
+.TP
+.BR \-batch ", " \-\-batch
+After the
+.B \-ex
+commands, kill the program (or detach from it) and exit with status 0,
+without reading commands.
+.TP
+.B \-\-args
+The arguments after the program are its arguments for
+.BR run .
+Arguments after the program are taken that way in any case.
+.TP
+.BI \-p " pid"
+Attach to the running process
+.IR pid .
+Without a
+.IR program ,
+its name is taken from
+.BI /proc/ pid /cmdline
+.RB ( proc (5))
+and looked up as above.
+.SH COMMANDS
+Commands and their abbreviations are those of gdb.
+A
+.I location
+.RI ( loc )
+is one of:
+.TP
+.BI * expr
+The address
+.IR expr .
+.TP
+.IB file : line
+A line of a source file, named by its full path, its base name, or a
+trailing part of its path.
+.TP
+.I line
+A line of the current source file: the one the program is stopped in, or
+else the one last listed, or else the one with
+.BR main .
+.TP
+.I function
+A function with debugging information: the address after its prologue,
+where its arguments can be read.
+.TP
+.I symbol
+A function symbol of the ELF symbol table, at its exact address (for code
+without debugging information).
+.PP
+A line without code moves to the next line that has some.
+.SS "Running"
+.TP
+.BR run " [\fIarg\fR ...], " r
+Start the program (killing it first if it is running).
+New arguments replace the old ones and are kept for the next
+.BR run .
+They are split at blanks and passed as they are: there is no shell, no
+quoting and no redirection.
+.TP
+.BR start " [\fIarg\fR ...]"
+Set a temporary breakpoint at
+.B main
+and run.
+.TP
+.BR continue " [\fIn\fR], " c ", " cont
+Continue the program.
+With
+.IR n ,
+ignore the breakpoint where it stopped
+.IR n \-1
+more times.
+.TP
+.BR kill ", " k
+Kill the program.
+.TP
+.BI attach " pid"
+Attach to a running process; it is stopped.
+.TP
+.B detach
+Detach from the program and let it run.
+.TP
+.BR quit ", " q ", " exit
+Leave
+.BR db ,
+killing the program (or detaching from an attached one) without asking.
+.TP
+.BI file " program"
+Load another program's symbols and debugging information, to be run by
+the next
+.BR run .
+.SS "Stepping"
+.TP
+.BR step " [\fIn\fR], " s
+Run to the next source line, going into called functions (to their first
+line after the prologue); functions without line information are run
+through.
+.TP
+.BR next " [\fIn\fR], " n
+Run to the next source line in this function, stepping over calls.
+.TP
+.BR stepi " [\fIn\fR], " si
+Run one machine instruction, and show it.
+.TP
+.BR nexti " [\fIn\fR], " ni
+The same, but run a call through to its return.
+.TP
+.BR finish ", " fin
+Run until the innermost function returns, and print the value
+it returns as
+.BI $ n
+(from
+.B a0
+or, for a floating-point type,
+.BR fa0 ).
+A recursive call of the same function does not stop it early.
+.TP
+.BR until " [\fIloc\fR], " u ", " advance " \fIloc\fR"
+Run to
+.I loc
+(with the breakpoints active).
+.B until
+without a location is
+.BR next .
+.PP
+.B step
+and
+.B next
+stop when the function returns to its caller (in the middle of the
+caller's line), when another line or file starts, or when a jump goes back
+to a different line (the top of a loop).
+.SS "Breakpoints"
+.TP
+.BR break " [\fIloc\fR] [" if " \fIcond\fR], " b ", " br
+Set a breakpoint at
+.I loc
+(or at the current address); with
+.BR if ,
+stop there only when the C expression
+.I cond
+is true.
+.TP
+.BR tbreak " \fIloc\fR, " tb
+A temporary breakpoint: deleted when it is hit.
+.TP
+.BR delete " [\fIn\fR ...], " d
+Delete breakpoints; all of them, without asking, if none is named.
+.TP
+.BR disable " [\fIn\fR ...], " enable " [\fIn\fR ...]"
+Disable or enable breakpoints (all if none is named).
+.TP
+.BR condition " \fIn\fR [\fIcond\fR]"
+Set breakpoint
+.IR n 's
+condition, or remove it.
+.TP
+.BR ignore " \fIn count\fR"
+Do not stop at breakpoint
+.I n
+the next
+.I count
+times it is reached.
+.PP
+A hit whose condition is false does not count as a hit.
+.B "info breakpoints"
+shows each breakpoint with its condition, hit count and ignore count.
+.SS "The stack"
+.TP
+.BR backtrace " [" full "] [\fIn\fR], " bt ", " where
+Show the stack, innermost frame first, as
+.BI # n "  function (" args ") at " file : line\fR;
+.B full
+adds each frame's local variables; a number shows only that many frames.
+.TP
+.BR frame " [\fIn\fR], " f
+Select frame
+.I n
+(or show the selected one).
+Expressions are evaluated in the selected frame.
+.TP
+.BR up " [\fIn\fR], " down " [\fIn\fR]"
+Select the frame
+.I n
+(1) levels further out or in.
+.SS "Data"
+.TP
+.BR print "[/\fIf\fR] \fIexpr\fR, " p ", " inspect ", " call
+Evaluate an expression and print its value as
+.BI $ n " = " value\fR,
+in format
+.I f
+if given.
+.RB ( call
+evaluates an expression; it cannot call functions.)
+.TP
+.BI output " expr"
+Print the value alone, with no
+.BI $ n
+and no newline.
+.TP
+.BR x "[/\fInfu\fR] [\fIaddr\fR]"
+Examine memory:
+.I n
+units of size
+.I u
+in format
+.IR f ,
+from
+.I addr
+(an expression whose value is an address; an array or a function gives its
+address) or from where the last
+.B x
+stopped.
+The default is
+.BR x/1xw ,
+and the count, format and size are remembered.
+.B x/s
+prints a string,
+.B x/i
+disassembles.
+.TP
+.BR display "[/\fIf\fR] [\fIexpr\fR]"
+Print
+.I expr
+now and at every stop where it can be evaluated (up to 16 of them); with
+no expression, print them all.
+.TP
+.BR undisplay " [\fIn\fR]"
+Remove display
+.IR n ,
+or all displays.
+.TP
+.BR "set var" " \fIname\fR " = " \fIexpr\fR, " set " \fIname\fR " = " \fIexpr\fR"
+Assign to a variable, a memory location or a register.
+.TP
+.BI ptype " expr\fR, " whatis " expr"
+Show the type of an expression, with the members of a structure
+.RB ( ptype )
+or only its name
+.RB ( whatis ).
+.PP
+Formats
+.RI ( f ):
+.B x
+hexadecimal,
+.B d
+signed decimal,
+.B u
+unsigned decimal,
+.B o
+octal,
+.B t
+binary,
+.B c
+character,
+.B a
+address (with the symbol),
+.B f
+floating point,
+.B s
+string,
+.B i
+instruction.
+Sizes
+.RI ( u ,
+for
+.BR x ):
+.B b
+1 byte,
+.B h
+2,
+.B w
+4,
+.B g
+8.
+.SS "info"
+.B info
+.RB ( i )
+takes a subcommand, which may be abbreviated
+.RB ( "info b" ", " "i r" ).
+.TP
+.B info breakpoints
+The breakpoints.
+.TP
+.BR "info locals" ", " "info args"
+The local variables, or the arguments, of the selected frame.
+.TP
+.BR "info registers" " [\fIreg\fR]"
+The integer registers (by ABI name) and the pc, or one register.
+.TP
+.BR "info all\-registers" ", " "info float"
+The integer registers, then
+.BR f0 \(en f31
+as doubles and in hexadecimal, and
+.BR fcsr .
+.TP
+.B info frame
+The selected frame: its pc, frame address (CFA), saved pc, caller and
+callee, frame pointer and stack pointer.
+.TP
+.BR "info line" " [\fIloc\fR]"
+Where a line's code starts.
+.TP
+.BI "info symbol" " addr"
+The symbol (and offset) an address is in.
+.TP
+.BR "info functions" " [\fIstring\fR], " "info variables" " [\fIstring\fR]"
+The function or data symbols of the ELF symbol table, with their
+addresses, whose names contain
+.IR string .
+.TP
+.B info display
+The display expressions.
+.TP
+.B info source
+The current source file, and the number of files and line-table rows.
+.TP
+.B info program
+Whether the program runs, its pid and where it stopped.
+.SS "Source and code"
+.TP
+.BR list " [\fIloc\fR | \fIfirst\fB,\fIlast\fR | " \- "], " l
+Show ten lines of source: around
+.I loc
+(a function's first lines), the given lines, the ten before the last ones
+shown
+.RB ( \- ),
+or the next ten.
+After a stop, the first
+.B list
+is centered on the line where the program stopped.
+Source files are found at the path recorded in the debugging information,
+then by their base name in the current directory, then under
+.IR /usr/src .
+.TP
+.BR disassemble " [\fIfunction\fR | \fIstart\fB,\fIend\fR | \fIstart\fB,+\fIlength\fR], " disas
+Disassemble a function (by default the one at the pc) or a range of
+addresses, marking the pc with
+.BR => .
+It reads the code from the program's memory, so the program must be
+running.
+.SS "Other"
+.TP
+.BR shell " \fIcommand\fR, " ! "\fIcommand\fR"
+Run a shell command.
+.TP
+.BI echo " text"
+Print
+.I text
+.RB ( \en
+is a newline).
+.TP
+.BR help ", " h
+A summary of the commands.
+.SH EXPRESSIONS
+Expressions are written in C.
+They can use the program's variables (looked up in the selected frame's
+scopes, innermost block first, then the compilation unit's globals, then
+every other unit's), functions, and ELF symbols (a data symbol without
+debugging information is read as a
+.BR char ,
+.B int
+or
+.B long
+by its size); the registers
+.BR $pc ,
+.BR $sp ,
+.B $fp
+(also
+.BR $s0 ),
+.BR $ra ,
+.BR $a0 ,
+and every other integer register by its ABI name,
+.BR $x0 \(en $x31 ,
+.BR $f0 \(en $f31
+and the floating-point ABI names
+.RB ( $fa0 ,
+\&...); and integer, floating-point and character constants.
+.PP
+The operators are C's: arithmetic, comparisons,
+.BR && ,
+.BR || ,
+bit operations and shifts, unary
+.BR "\- ! ~ * &" ,
+.BR [] ,
+.BR . ,
+.BR \-> ,
+.BR ?: ,
+.BR sizeof ,
+pointer arithmetic, assignment
+.RB ( = ,
+to variables, memory and registers), and casts to built-in arithmetic types
+.RB ( char ,
+.BR short ,
+.BR int ,
+.BR long ,
+.BR "long long" ,
+.BR unsigned ...,
+.BR float ,
+.BR double ,
+.BR size_t ,
+.BR int32_t ,
+.BR uint64_t ,
+\&...) and pointers to them.
+.PP
+Values print as gdb prints them: structures as
+.BR "{a = 1, b = {...}}" ,
+arrays with
+.BI "<repeats " N " times>"
+for runs of ten or more equal elements,
+.B char
+arrays and pointers as strings, pointers as
+.BI ( type " *) 0x" ...
+with
+.BI < symbol + offset >
+for code, characters as
+.BR "65 \(aqA\(aq" ,
+enumerations by name, and floating point with 17 significant digits.
+.SH "HOW IT WORKS"
+.B db
+uses
+.BR ptrace (2).
+.B run
+forks; the child asks to be traced and runs the program with
+.BR execve (2),
+and
+.B db
+gets control at the
+.B SIGTRAP
+that follows the
+.BR exec ,
+before the program's first instruction.
+A traced program stops whenever a signal is about to be delivered to it;
+.B db
+reports it
+.RB ( "Program received signal SIGSEGV" ,
+with a description, and for a fault the address and whether it was
+mapped), and passes the signal on when the program continues.
+.SS Breakpoints
+A breakpoint is a 2-byte
+.B c.ebreak
+written over the start of the instruction.
+Breakpoints are in the program's memory only while it runs: they are all
+written just before it continues and removed whenever it stops, so
+.BR x ,
+.B print
+and
+.B disassemble
+always see the real code.
+When it continues from a breakpoint,
+.B db
+first steps over it.
+.SS Stepping
+The kernel has no single-step trap (RISC-V has none), so
+.B db
+steps in software: it decodes the instruction at the pc, finds every
+place it can go next (both ways of a branch, the target of a jump), puts
+temporary breakpoints there and lets the program run.
+.B step
+and
+.B next
+do this one instruction at a time, up to 1,000,000 instructions.
+.SS Unwinding
+Frames are found through the frame pointer
+.RB ( s0 ),
+which tcc always keeps (GCC with
+.BR \-fno\-omit\-frame\-pointer ):
+the return address is at
+.IR s0 \-8
+and the caller's
+.B s0
+at
+.IR s0 \-16 ,
+for up to 64 frames.
+In the innermost frame,
+.B db
+looks at the function's code to see whether its prologue has run yet (or
+its epilogue already), and uses
+.B sp
+and
+.B ra
+if not.
+.SS "Debugging information"
+.B db
+reads DWARF versions 2 to 5 (tcc writes 5): the line tables, functions,
+global and local variables of each lexical block, types (base types,
+pointers, typedefs, structures and unions with bit-fields, arrays,
+enumerations, function types), location expressions and location lists, so
+that GCC
+.B \-O1
+code, whose variables move between registers and the stack, prints where
+a list entry covers the pc.
+It does not read
+.B .debug_frame
+or
+.BR .eh_frame .
+tcc lists parameters last to first; for its units,
+.B db
+reverses them.
+.SH ENVIRONMENT
+.TP
+.B PATH
+Where
+.I program
+is looked for.
+.SH "EXIT STATUS"
+0 after
+.BR quit ,
+the end of the input or
+.BR \-batch ;
+1 if the program cannot be loaded or attached to; 2 for a usage error.
+.SH EXAMPLES
+Debug a program built with debugging information:
+.EX
+tcc \-g \-o prog prog.c
+db prog arg1 arg2
+.EE
+.PP
+Break in a function only for some calls, and watch a variable:
+.EX
+(db) break parse if depth > 3
+(db) run
+(db) display depth
+(db) next
+(db) bt full
+.EE
+.PP
+Look at memory and code:
+.EX
+(db) x/8xg $sp
+(db) x/s name
+(db) x/6i $pc
+(db) p/x flags
+(db) p *node
+(db) p arr[2].next\->value
+.EE
+.PP
+Run non-interactively:
+.EX
+db \-ex \(aqbreak main\(aq \-ex run \-ex bt \-batch ./prog
+.EE
+.PP
+Rebuild a system program with debugging information and debug it:
+.EX
+cd /usr/src && make CFLAGS=\-g bin/ls
+db bin/ls \-l /
+.EE
+.SH NOTES
+The programs in
+.I /bin
+are stripped of their DWARF (they keep their symbol tables), so
+.B db
+debugs them at the instruction level; rebuild them under
+.I /usr/src
+with
+.B CFLAGS=\-g
+(see
+.BR make (1))
+for source-level debugging.
+.PP
+In an outer frame only the registers
+.B sp
+and
+.B s0
+are known, so a variable kept in another register shows as optimized out
+there; select frame 0 or step to where it is in memory.
+.SS "Differences from gdb"
+There are no watchpoints, no
+.BR catch ,
+.B handle
+or
+.B signal
+commands, no calls to the program's functions from expressions, no
+.B jump
+or
+.BR return ,
+no convenience variables, no init file, and the
+.BI $ n
+history values cannot be used in expressions.
+.B \-x
+takes a command, not a file of commands.
+.B run
+does not use a shell.
+.BR delete ,
+.B quit
+and a second
+.B run
+do not ask for confirmation.
+.B "info functions"
+lists ELF symbols, not debugging information.
+.SH "SEE ALSO"
+.BR tcc (1),
+.BR make (1),
+.BR strace (1),
+.BR dbg (1),
+.BR ptrace (2),
+.BR wait4 (2),
+.BR proc (5),
+.BR signal (7)
+.SH BUGS
+Signals are always passed on: after a stop by a signal other than
+.BR SIGTRAP ,
+.B SIGINT
+or
+.BR SIGSTOP ,
+continuing delivers it, and there is no way to discard it.
+.PP
+A child forked by the program inherits the breakpoints in its memory but
+is not traced, so the first breakpoint it reaches kills it with
+.BR SIGTRAP .
+A child that calls
+.B exec
+at once is safe.
+There is no following of forks.
+.PP
+Stepping takes one
+.BR ptrace (2)
+round trip per instruction and gives up silently after 1,000,000
+instructions; stepping through an
+.BR lr / sc
+loop may never succeed.
+.PP
+Backtraces need frame pointers: code compiled without them, or a pc inside
+an unusual prologue, gives a wrong or short backtrace.
+.PP
+Casts are only to built-in types, not to structures, unions or typedefs.
+.BR && ,
+.B ||
+and
+.B ?:
+evaluate both sides.
+There are no string literals, no
+.BR ++ ,
+.B \-\-
+or compound assignment.
+.PP
+A typedef of a structure, union, enumeration or array prints under the
+aggregate's name
+.RB ( "struct node" ),
+not the typedef's.
+Inlined functions are not shown.
+.PP
+.B "db \-\-help"
+prints the usage and exits with status 2, like any unknown option.

@@ -1,0 +1,101 @@
+.TH CHOWN 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+chown, fchownat \- change a file's owner and group
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int chown(const char *" path ", int " owner ", int " group );
+.PP
+/* no libc wrapper: */
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_fchownat, int " dirfd ", const char *" path ", int " owner ,
+.BI "               int " group ", int " flags ", 0);"
+.fi
+.SH DESCRIPTION
+.B chown
+makes
+.I owner
+the owner and
+.I group
+the group of the file
+.IR path ,
+following symbolic links.
+Either may be \-1 to leave it as it is.
+Only a process with effective user ID 0 may do it.
+User and group IDs are 16-bit numbers.
+.PP
+.B fchownat
+is the system call under
+.BR chown ;
+.I dirfd
+must be
+.BR AT_FDCWD ,
+and
+.I flags
+is ignored.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EPERM
+The caller's effective user ID is not 0, or the file is on a filesystem
+whose files cannot be changed
+.RI ( /dev ,
+.IR /proc ).
+.TP
+.B EINVAL
+.I dirfd
+is not
+.BR AT_FDCWD .
+.TP
+.B EACCES
+Search permission is denied on a directory of
+.IR path .
+.TP
+.B EFAULT
+.I path
+is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A component of
+.I path
+does not exist.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.SH NOTES
+.B fchownat
+is system call 54, as on Linux for RISC-V.
+There is no
+.BR fchown ,
+.B lchown
+or
+.B AT_SYMLINK_NOFOLLOW
+(the owner of a symbolic link cannot be changed).
+.SH SEE ALSO
+.BR chmod (2),
+.BR stat (2),
+.BR setuid (2)
+.SH BUGS
+An owner cannot give a file to one of their other groups; only root can
+change a group.
+.PP
+IDs above 65535 are cut to 16 bits.
+The setuid and setgid bits are not cleared, and the status change time is
+not updated.

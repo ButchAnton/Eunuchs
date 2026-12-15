@@ -1,0 +1,225 @@
+.TH HIER 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+hier \- the layout of the file system
+.SH DESCRIPTION
+The disk image the Makefile builds
+.RI ( disk.img
+for
+.BR "make run" ,
+.I build/fs.img
+for the tests) has its files in these places.
+The list of what goes where is
+.B FS_FILES
+in the Makefile.
+.TP
+.B /
+The root directory: the
+.B root
+partition
+.RB ( efs (5)).
+It is also root's home directory, so root's
+.IR .eshrc
+and
+.I .esh_history
+are here.
+.TP
+.B /bin
+Every program, about 125 commands, and nothing else: there is no
+.IR /sbin ,
+.I /usr/bin
+or
+.IR /usr/local .
+Many names are hard links to one multi-call program that looks at the name
+it was run by:
+.B eutils
+.RB ( echo ,
+.BR cp ,
+.BR ln ,
+.BR kill ,
+.BR su ,
+.BR reboot ...),
+.B textutils
+.RB ( sort ,
+.BR tr ,
+.BR od ...),
+.B fileutils
+.RB ( df ,
+.BR dd ,
+.BR mount ...),
+.B sysutils
+.RB ( uptime ,
+.BR pgrep ...);
+.I /bin/sh
+is
+.BR esh ,
+.I /bin/less
+is
+.BR more ,
+.I /bin/vi
+and
+.I /bin/emacs
+are
+.BR edit .
+The programs are stripped of debugging information but keep their symbols.
+.TP
+.B /boot
+The
+.B boot
+partition:
+.IR /boot/kernel.elf ,
+the kernel the boot loader starts.
+.TP
+.B /boot.old
+The
+.B boot.old
+partition: the previous kernel, which the boot loader starts if the first is
+missing or bad
+.RB ( kinstall (8)).
+.TP
+.B /dev
+Devices: a filesystem the kernel mounts at boot
+.RB ( intro (4)).
+.TP
+.B /etc
+Configuration:
+.I passwd
+.RB ( passwd (5)),
+.I group
+.RB ( group (5)),
+.I hostname
+.RB ( hostname (5)),
+.I motd
+.RB ( motd (5))
+and
+.I eshrc
+.RB ( eshrc (5)).
+When
+.B make
+updates
+.IR disk.img ,
+an edited file here is kept and the new version written beside it as
+.IB file .new .
+.TP
+.B /home
+The
+.B home
+partition.
+.I /home/guest
+belongs to the user
+.B guest
+(uid 1000).
+If the partition is missing, the root filesystem's own
+.I /home/guest
+shows instead.
+.TP
+.B /mnt
+Mount points.
+Under
+.BR "make run" ,
+the Mac's project directory (or
+.BR HOSTDIR )
+is shared through virtio-9p on
+.BR /mnt/host .
+It is the real directory, read-write: what the guest changes there changes
+on the Mac.
+.TP
+.B /proc
+Kernel and process information: a filesystem the kernel mounts at boot
+.RB ( proc (5)).
+.TP
+.B /tmp
+Temporary files; mode 0777, on the root filesystem, kept across reboots.
+.TP
+.B /usr/include
+The C headers, for
+.BR tcc (1):
+the C library's and the kernel interface's
+.RI ( uapi/ ).
+.TP
+.B /usr/lib
+.IR crt1.o ,
+.IR crti.o ,
+.I crtn.o
+and
+.I libc.a
+(the C library as an archive), and
+.I /usr/lib/tcc
+with tcc's run-time library and headers.
+.TP
+.B /usr/src
+The source of every program in
+.IR /bin ,
+with a
+.I Makefile
+that rebuilds them with tcc into
+.I /usr/src/bin
+.RB ( selfhost (7)).
+.TP
+.B /usr/src/eunuchs
+The source tree of the whole system, kernel and boot loader included, at
+the same paths as in the repository, enough to rebuild it on Eunuchs:
+.B cd /usr/src/eunuchs && sh tools/selfhost.sh
+.RB ( selfhost (7)).
+.TP
+.B /usr/share/man
+The manual:
+.IB /usr/share/man/man N / name . N
+for page
+.I name
+in section
+.I N
+.RB ( man (1),
+.BR man (7)).
+.TP
+.B /var
+Only in
+.IR disk.img ,
+written by the Mac's
+.B eudisk
+when
+.B make
+updates the image:
+.I /var/backup/
+.IR date \- time /
+keeps the system files you had changed before they were replaced, and
+.I /var/lib/eudisk/manifest
+records what was installed.
+.TP
+.B /www
+The documents
+.BR httpd (8)
+serves;
+.I /www/index.html
+is the home page.
+.PP
+The partitions are mounted at boot by name: the
+.B root
+volume on
+.IR / ,
+then
+.BR home ,
+.B boot
+and
+.B boot.old
+on their directories, devfs on
+.IR /dev ,
+procfs on
+.IR /proc ,
+and each 9P share on
+.IR /mnt/ tag.
+.B mount
+with no arguments lists them.
+The fifth partition,
+.BR swap ,
+is swap space, not a filesystem.
+.SH SEE ALSO
+.BR efs (5),
+.BR disk (4),
+.BR mount (8),
+.BR selfhost (7),
+.BR eunuchs (7),
+.BR intro (4),
+.BR proc (5)
+.SH BUGS
+There is no sticky bit, so anyone may remove anyone's files in
+.IR /tmp .

@@ -1,0 +1,739 @@
+.TH TCC 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+tcc \- the Tiny C Compiler: compile, assemble and link C programs
+.SH SYNOPSIS
+.B tcc
+.RI [ options ]
+.RB [ \-o
+.IR outfile ]
+.RB [ \-c ]
+.IR file ...
+.br
+.B tcc
+.RI [ options ]
+.B \-run
+.I file.c
+.RI [ arg ...]
+.br
+.B tcc
+.RI [ options ]
+.IR file ...
+.B \-run \-\-
+.RI [ arg ...]
+.br
+.B tcc \-ar
+.RB [ crstvx ]
+.I library
+.RI [ file ...]
+.SH DESCRIPTION
+.B tcc
+is TinyCC (version 0.9.28rc), a small C compiler, assembler and linker,
+built for Eunuchs: it runs on Eunuchs and makes programs for it.
+It compiles C in a single pass straight to RISC-V 64 machine code (the
+lp64d ABI), with no intermediate assembly, and links the result with its
+own linker into a static ELF executable, loaded at 0x10000 like every
+other program in
+.IR /bin .
+There is no separate preprocessor, assembler or linker program.
+.PP
+.B "tcc \-o hello hello.c"
+compiles
+.I hello.c
+and links
+.IR /usr/lib/crt1.o ,
+.IR crti.o ,
+the object,
+.IR /usr/lib/libc.a ,
+.I /usr/lib/tcc/libtcc1.a
+and
+.I crtn.o
+into
+.IR hello .
+Only the members of the archives that the program needs are linked.
+Every link is static: Eunuchs has no shared libraries and no dynamic
+loader.
+.PP
+The kind of each input file is chosen by its name:
+.TP
+.I file.c
+C source.
+.TP
+.I file.S
+Assembly, run through the C preprocessor first.
+.TP
+.I file.s
+Assembly.
+.TP
+.IR file.o ", " file.a
+An object file, or an archive of them, to link.
+.TP
+.B \-
+C source from standard input.
+.PP
+.B \-x
+changes this for the files after it.
+.PP
+.B tcc
+accepts ISO C99 and most of C11 (including
+.BR _Generic ,
+.BR _Static_assert ,
+.B _Alignas
+and
+.BR _Noreturn )
+and many GNU extensions: statement expressions,
+.BR typeof ,
+.BR __attribute__
+.RB ( aligned ,
+.BR packed ,
+.BR section ,
+.BR noreturn ,
+\&...),
+case ranges, inline assembly, and the
+.B __atomic
+and
+.B __builtin
+functions it knows.
+It does almost no optimization.
+.B char
+is unsigned, as the RISC-V ABI says.
+.SH OPTIONS
+.SS "Overall"
+.TP
+.B \-c
+Compile (or assemble) only: write an object file for each input, named
+after it with
+.B .o
+unless
+.B \-o
+is given (with one input).
+.TP
+.BI \-o " outfile"
+Write the output to
+.IR outfile .
+The default is
+.IR a.out ,
+or
+.IB name .o
+with
+.BR \-c .
+.TP
+.B \-E
+Preprocess only, to standard output (or to
+.IR outfile ).
+.TP
+.BI \-run " file.c" " \fR[\fIarg\fR ...]"
+Compile
+.I file.c
+in memory and run it, without writing a file.
+The arguments after the first file name are the program's: its
+.B argv[0]
+is the file's name.
+To compile several files and run them, name them first and end the
+options with
+.BR "\-run \-\-" .
+.B tcc
+exits with the program's exit status.
+See
+.BR "tcc \-run" ,
+below.
+.TP
+.BI \-rstdin " file"
+With
+.BR \-run ,
+the program reads its standard input from
+.IR file .
+.TP
+.BI \-x " type"
+Treat the following input files as
+.B c
+(C),
+.B a
+(assembly),
+.B b
+(binary data) or
+.B n
+(by their names again).
+.TP
+.BR \-v ", " \-\-version
+Print the version (and with input files, the name of each file as it is
+compiled).
+.TP
+.B \-vv
+Print the include and library search paths and the files used.
+.TP
+.B \-print\-search\-dirs
+Print the installation directory and the search paths.
+.TP
+.B \-dumpversion
+Print the version number.
+.TP
+.BR \-h ", " \-hh
+Print a summary of the options, or of the less common ones too.
+.TP
+.B \-bench
+Print compilation statistics.
+.TP
+.BI @ listfile
+Read more arguments from
+.IR listfile .
+.SS "Preprocessor"
+.TP
+.BI \-I dir
+Search
+.I dir
+for header files, before the system directories.
+.TP
+.BI \-D sym\fR[\fB=\fIval\fR]
+Define the macro
+.I sym
+(as
+.IR val ,
+or 1).
+.TP
+.BI \-U sym
+Undefine
+.IR sym .
+.TP
+.BI \-isystem " dir"
+Add
+.I dir
+to the system include directories.
+.TP
+.BI \-include " file"
+Include
+.I file
+before each input file.
+.TP
+.B \-nostdinc
+Do not search the standard include directories.
+.TP
+.BR \-P ", " \-P1
+With
+.BR \-E ,
+no
+.B #line
+directives, or another form of them.
+.TP
+.BR \-dD ", " \-dM
+With
+.BR \-E ,
+also output the
+.B #define
+directives, or only them
+.RB ( "tcc \-E \-dM \- </dev/null"
+lists the predefined macros).
+.TP
+.BR \-M ", " \-MM ", " \-MD ", " \-MMD
+Write a make dependency list, instead of compiling
+.RB ( \-M ,
+.BR \-MM )
+or besides it
+.RB ( \-MD ,
+.BR \-MMD );
+the
+.B M
+forms leave out system headers.
+.TP
+.BI \-MF " file"
+The dependency file's name.
+.SS "Compilation"
+.TP
+.BI \-std= version
+Set
+.B __STDC_VERSION__
+according to
+.I version
+.RB ( c99 ,
+.BR c11 ,
+.BR gnu11 ,
+\&...).
+.TP
+.B \-g
+Generate debugging information: DWARF version 5, the format
+.BR db (1)
+reads.
+.BI \-gdwarf\- n
+chooses another DWARF version;
+.B \-gstabs
+writes stabs, which
+.B db
+cannot read.
+.B \-g0
+turns it off.
+.TP
+.BI \-O n
+Accepted; defines
+.B __OPTIMIZE__
+for
+.I n
+above 0, but generates the same code.
+.TP
+.B \-w
+No warnings.
+.TP
+\fB\-W\fIwarning\fR, \fB\-Wno\-\fIwarning\fR
+Turn a warning on or off:
+.B all
+(several of the following),
+.B error
+(warnings are errors; or
+.BI error= warning
+for one),
+.B write\-strings
+(string constants are
+.BR const ),
+.B unsupported
+(warn about ignored options and pragmas),
+.B implicit\-function\-declaration
+and
+.BR discarded\-qualifiers .
+.TP
+\fB\-f\fIflag\fR, \fB\-fno\-\fIflag\fR
+Turn a code generation flag on or off:
+.BR unsigned\-char ,
+.BR signed\-char ,
+.B common
+(common symbols instead of
+.BR .bss ),
+.BR leading\-underscore ,
+.B ms\-extensions
+(anonymous structures inside structures),
+.BR dollars\-in\-identifiers ,
+.B reverse\-funcargs
+(evaluate arguments right to left),
+.BR gnu89\-inline .
+.TP
+\fB\-arch\fR, \fB\-C\fR, \fB\-\-param\fR, \fB\-pedantic\fR, \fB\-pipe\fR, \fB\-s\fR, \fB\-traditional\fR
+Accepted and ignored.
+.SS "Linking"
+.TP
+.BI \-L dir
+Search
+.I dir
+for libraries, before the standard directories.
+.TP
+.BI \-l lib
+Link the archive
+.BI lib lib .a
+from the library search path.
+Only archives are looked for.
+.TP
+.B \-nostdlib
+Link no start-up files and no standard libraries (neither
+.I libc.a
+nor
+.IR libtcc1.a ).
+.TP
+.B \-static
+Always in effect on Eunuchs.
+.TP
+.B \-r
+Make a relocatable object from the inputs, to be linked later.
+.TP
+.BI \-Wl, option\fR[\fB,\fIoption\fR...]
+Pass options to the linker:
+.BI \-Ttext= addr
+or
+.BI \-image\-base= addr
+(the load address),
+.BI \-section\-alignment= n\fR,
+.B \-whole\-archive
+and
+.B \-no\-whole\-archive
+(link every member of the archives that follow, or only those needed),
+.B \-oformat=binary
+(a raw binary instead of an ELF file),
+.B \-nostdlib
+(do not search the standard library directories).
+.BR \-init= ,
+.BR \-fini= ,
+.BR \-Map= ,
+.BR \-as\-needed ,
+.B \-O
+and
+.B \-z
+are ignored.
+.TP
+.BI \-B dir
+Use
+.I dir
+instead of
+.I /usr/lib/tcc
+as tcc's own directory.
+Every standard path is relative to it (see
+.BR FILES ),
+so
+.BI \-B dir
+moves them all.
+.SS "Tools"
+.TP
+.BR "\-ar " [ crstvx ] " \fIlibrary\fR [\fIfile\fR ...]"
+Create or list an archive, as
+.B ar
+does elsewhere:
+.B c
+create,
+.B r
+add or replace,
+.B s
+write a symbol index,
+.B t
+list,
+.B v
+verbose,
+.B x
+extract.
+.B make
+uses
+.B "tcc \-ar rcs"
+as
+.BR AR .
+.SS "Not available on Eunuchs"
+.BR \-shared ,
+.B \-rdynamic
+and
+.B \-soname
+make files that Eunuchs cannot load, since it has no dynamic loader.
+.B \-b
+(bounds checking) and
+.B \-bt
+(backtraces) are not built in.
+.B \-pthread
+asks for
+.BR \-lpthread ,
+and there is no thread library.
+.SH "SEARCH PATHS"
+.B #include
+.RI \(dq file \(dq
+looks first in the directory of the file that includes it.
+Then, and for
+.BI #include " <file>\fR,"
+the directories of
+.BR \-I ,
+.B CPATH
+and then the system directories:
+.BR \-isystem ,
+.BR C_INCLUDE_PATH ,
+.I /usr/lib/tcc/include
+(tcc's own
+.IR stdarg.h ,
+.IR stddef.h ,
+.IR float.h ,
+.IR stdbool.h ,
+.I stdatomic.h
+and so on) and
+.I /usr/include
+(the Eunuchs C library's headers).
+.PP
+Libraries are looked for in the directories of
+.BR \-L ,
+.BR LIBRARY_PATH ,
+.I /usr/lib/tcc
+and
+.IR /usr/lib .
+The start-up files come from
+.IR /usr/lib .
+.B "tcc \-vv"
+or
+.B "tcc \-print\-search\-dirs"
+shows the paths in effect.
+.SH "TCC \-RUN"
+.B "tcc \-run prog.c"
+links the program in memory with
+.I /usr/lib/tcc/runmain.o
+(which supplies its own start-up code,
+.BR exit ,
+.B atexit
+and
+.BR on_exit )
+and calls its
+.BR main .
+The code is placed in tcc's heap; tcc then uses
+.B mprotect
+to make the code pages read-only and executable and the data pages
+writable but not executable, since the kernel never allows a page to be
+both.
+Buffered standard output is written when the program exits or returns
+from
+.BR main .
+The predefined macro
+.B __TCC_RUN__
+tells a program it is run this way.
+.PP
+tcc skips a first line beginning with
+.BR #! ,
+but the Eunuchs kernel does not interpret such lines, so a C file cannot
+be run as a script by name: use
+.B "tcc \-run"
+.IR file.c .
+.SH "PREDEFINED MACROS"
+.TP
+.B __TINYC__
+928 (the version).
+.TP
+.BR __riscv ", " __riscv_xlen " (64), " __riscv_flen " (64), " __riscv_float_abi_double
+The target.
+.TP
+.BR __riscv_mul ", " __riscv_div ", " __riscv_fdiv ", " __riscv_fsqrt
+Its extensions.
+.TP
+.BR __linux__ ", " __linux ", " __unix__ ", " __unix
+Defined, as by the tcc this one is built from; Eunuchs is not Linux, but
+its system calls use Linux's numbers and conventions where it has them.
+.TP
+.B __CHAR_UNSIGNED__
+.B char
+is unsigned.
+.TP
+.BR __TCC_RUN__ ", " __TCC_PP__ ", " __ASSEMBLER__ ", " __OPTIMIZE__
+With
+.BR \-run ,
+with
+.BR \-E ,
+for assembly files, with
+.BI \-O n\fR.
+.PP
+.B "tcc \-E \-dM \- </dev/null"
+lists them all.
+.B math.h
+has a
+.B __TINYC__
+branch, because tcc lacks GCC's floating-point builtins
+.RB ( __builtin_inf ,
+.BR __builtin_nan ).
+.SH "THE ASSEMBLER"
+tcc assembles
+.B .S
+and
+.B .s
+files and inline
+.B asm
+statements with its own assembler, which for RISC-V follows GNU
+.BR as :
+the RV64GC instructions and their usual pseudo-instructions
+.RB ( li ,
+.B la
+(which is
+.B lla
+unless
+.B ".option pic"
+is in effect),
+.BR call ,
+.BR mv ,
+.BR ret ,
+\&...), CSRs by name, the register alias
+.BR fp ,
+numeric local labels
+.RB ( 1: ,
+.BR 1b ,
+.BR 1f ),
+and the directives
+.BR .macro / .endm ,
+.BR .irp ,
+.BR .section ,
+.BR .option ,
+.BR .equ ,
+.BR .set ,
+.BR .byte ,
+.BR .half ,
+.BR .short ,
+.B .word
+(4 bytes),
+.BR .long ,
+.BR .int ,
+.BR .quad ,
+.BR .dword
+and
+.BR .2byte / .4byte / .8byte .
+.B .cfi_*
+directives are accepted and ignored.
+Only explicitly compressed
+.RB ( c. )
+instructions are 2 bytes long.
+.SH ENVIRONMENT
+.TP
+.B CPATH
+Colon-separated directories searched like
+.BR \-I .
+.TP
+.B C_INCLUDE_PATH
+Colon-separated directories searched like
+.BR \-isystem .
+.TP
+.B LIBRARY_PATH
+Colon-separated directories searched like
+.BR \-L .
+.TP
+.B SOURCE_DATE_EPOCH
+If set, the time (in seconds since 1970, UTC) used for
+.B __DATE__
+and
+.BR __TIME__ ,
+for reproducible builds.
+.SH FILES
+.TP
+.I /usr/lib/tcc
+tcc's own directory
+.RB ( \-B ).
+.TP
+.I /usr/lib/tcc/include/
+tcc's compiler headers.
+.TP
+.I /usr/lib/tcc/libtcc1.a
+tcc's run-time helpers (atomics,
+.BR alloca ,
+builtins) and the software
+.B "long double"
+arithmetic, linked into every program.
+.TP
+.I /usr/lib/tcc/runmain.o
+The start-up code for
+.BR \-run .
+.TP
+.I /usr/include/
+The C library's headers.
+.TP
+.I /usr/lib/libc.a
+The C library, including the
+.IR math.h ,
+.IR regex.h
+and
+.I curses.h
+functions.
+.TP
+.IR /usr/lib/crt1.o ", " /usr/lib/crti.o ", " /usr/lib/crtn.o
+The start-up files.
+.TP
+.I /usr/src/
+The sources of the programs in
+.I /bin
+and a Makefile that rebuilds them with tcc.
+.TP
+.I /usr/src/eunuchs/
+The source tree from which Eunuchs rebuilds itself
+.RB ( selfhost (7)).
+.SH "EXIT STATUS"
+0 on success, 1 if there were errors; with
+.BR \-run ,
+the program's exit status.
+.SH EXAMPLES
+Compile and link a program, with debugging information for
+.BR db (1):
+.EX
+tcc \-g \-Wall \-o hello hello.c
+.EE
+.PP
+Compile separately, make a library, and link:
+.EX
+tcc \-c util.c list.c
+tcc \-ar rcs libmine.a util.o list.o
+tcc \-o prog main.c \-L. \-lmine
+.EE
+.PP
+Run a program without keeping a binary:
+.EX
+tcc \-run hello.c arg1 arg2
+tcc \-DDEBUG main.c util.c \-run \-\- \-v input.txt
+.EE
+.PP
+Show the predefined macros and the search paths:
+.EX
+tcc \-E \-dM \- </dev/null
+tcc \-vv \-o /dev/null hello.c
+.EE
+.PP
+Rebuild a system program with tcc:
+.EX
+cd /usr/src && make bin/ls
+.EE
+.SH NOTES
+Executables keep their symbol table (unlike upstream tcc without
+.BR \-g ),
+so the kernel's fault reports and backtraces name their functions.
+.PP
+There is no
+.IR libm.a ,
+.I libcurses.a
+or
+.IR libpthread.a :
+the math and curses functions are in
+.IR libc.a ,
+and
+.B \-lm
+fails with
+.BR "library \(aqm\(aq not found" .
+Leave it out.
+.PP
+The programs in
+.I /bin
+are built by GCC on the host and stripped of their debugging
+information; tcc-built programs run noticeably slower than those
+.B \-O1
+builds, but behave the same.
+The whole system \(em C library, tcc itself, every program and the kernel
+\(em can be rebuilt on Eunuchs with tcc; see
+.BR selfhost (7).
+.PP
+In inline assembly, tcc saves and restores every callee-saved register an
+.B asm
+statement clobbers around that statement, so values cannot be passed from
+one statement to the next in such registers.
+.B fld
+and
+.B fsd
+do not accept
+.B \(dqm\(dq
+operands; pass the address in a register.
+A
+.B register
+variable bound to a hardware register
+.RB ( "register long x asm(\(dqa0\(dq)" )
+lives on the stack, and the register is used only by
+.B asm
+operands that name the variable;
+.B s0
+cannot be used.
+.SH "SEE ALSO"
+.BR make (1),
+.BR db (1),
+.BR strace (1),
+.BR selfhost (7),
+.BR eunuchs (7)
+.PP
+The TinyCC documentation,
+.IR tcc\-doc.texi ,
+in the TinyCC sources.
+.SH BUGS
+Kernel fault reports show symbols, not source lines, even for programs
+built with
+.BR \-g .
+.PP
+The assembler has no
+.BR %hi() ,
+.BR %lo() ,
+.B %pcrel_hi()
+or
+.B %pcrel_lo()
+operators (use
+.BR la ,
+.BR lla ,
+.B li
+and the symbol forms of loads and stores), does not compress
+instructions or relax them, writes no unwind tables for
+.BR .cfi_* ,
+and has no
+.BR .irpc ,
+no
+.B \e@
+in macros, no
+.B :req
+or
+.B :vararg
+parameters and no blank-separated macro arguments.
+.PP
+.B \-run
+needs
+.B mprotect
+and places the code in the heap; there is no fallback.
+.PP
+tcc does almost no optimization.

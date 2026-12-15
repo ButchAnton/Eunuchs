@@ -1,0 +1,36 @@
+.TH PERROR 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+perror \- print a message for errno
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "void perror(const char *" s );
+.fi
+.SH DESCRIPTION
+.B perror
+writes the message for the current value of
+.I errno
+to
+.IR stderr :
+.IB s ": " message
+and a newline, or just the message if
+.I s
+is NULL or empty.
+The message is the one
+.BR strerror (3)
+returns.
+.SH EXAMPLES
+.EX
+if (open(path, O_RDONLY) < 0)
+    perror(path);
+.EE
+.PP
+prints, for a missing file,
+.EX
+/tmp/x: No such file or directory
+.EE
+.SH SEE ALSO
+.BR strerror (3),
+.BR errno (3),
+.BR printf (3)

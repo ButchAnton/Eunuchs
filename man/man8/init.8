@@ -1,0 +1,172 @@
+.TH INIT 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+init \- the first process: runs the shell and shuts the system down
+.SH SYNOPSIS
+.B init
+.RI [ program
+.IR arg ...]
+.br
+.B init \-1
+.RI [ program
+.IR arg ...]
+.SH DESCRIPTION
+.B init
+is process 1, the first program the kernel runs once it has mounted the
+filesystems.
+It is
+.I /bin/init
+unless the
+.B init=
+boot option names another
+.RB ( bootparam (7));
+the kernel starts it with no arguments.
+.PP
+It prints
+.BI "init: pid 1, running " program\fR,
+copies
+.I /etc/motd
+to its standard output, and runs
+.I program
+with the
+.IR arg s
+\(em by default
+.B /bin/esh \-l
+(a login shell,
+.BR esh (1))
+on the console.
+.I program
+must be a full path name: it is not looked up in
+.BR PATH .
+The program starts with every signal at its default action and none
+blocked.
+.PP
+When the program exits,
+.B init
+prints a line such as
+.PP
+.EX
+init: /bin/esh (pid 7) exited with status 0; restarting
+.EE
+.PP
+waits 200 milliseconds and starts it again, so typing
+.B exit
+at the console shell gives a new shell, not a stopped machine.
+.PP
+As in every Unix, a process whose parent exits becomes a child of
+.BR init ,
+which collects its exit status when it exits so that it does not stay a
+zombie.
+.SS Shutting down
+.B init
+reboots the machine when it receives
+.BR SIGUSR1 ,
+and powers it off when it receives
+.BR SIGUSR2 .
+Only root may send a signal to process 1
+.RB ( kill (2)
+fails with
+.B EPERM
+for anyone else);
+.BR shutdown (8),
+.BR reboot (8),
+.BR poweroff (8)
+and
+.BR halt (8)
+send them.
+Then
+.BR init :
+.IP 1. 4
+prints
+.B init: rebooting
+or
+.BR "init: powering off" ,
+ignores further requests, and no longer restarts the shell;
+.IP 2. 4
+sends
+.BR SIGHUP ,
+.B SIGTERM
+and
+.B SIGCONT
+to every other process
+.RB ( SIGHUP
+because the interactive shell ignores
+.BR SIGTERM ,
+.B SIGCONT
+so that stopped jobs run and die);
+.IP 3. 4
+waits up to 5 seconds for them to exit; if any are left, it prints
+.BR "init: killing the processes that are left" ,
+sends them
+.B SIGKILL
+and waits up to 5 seconds more;
+.IP 4. 4
+calls
+.BR sync (2)
+and then
+.BR reboot (2),
+which syncs again, waiting until every completed write is on the disk,
+and restarts the machine through the boot loader or powers it off.
+.SH OPTIONS
+.TP
+.B \-1
+Run
+.I program
+once, without printing
+.IR /etc/motd ,
+and exit with its exit status (128 plus the signal number if it was
+killed by a signal) instead of restarting it.
+The kernel's
+.B utest
+boot option starts
+.B init \-1 /bin/utests
+this way to run the user-space tests; when
+.B init
+exits, the kernel powers off and QEMU exits with the result.
+.SH FILES
+.TP
+.I /bin/esh
+The program run by default.
+.TP
+.I /etc/motd
+The message of the day, printed when
+.B init
+starts (not with
+.BR \-1 ).
+.SH EXIT STATUS
+.B init
+does not exit, except with
+.BR \-1 .
+If process 1 exits other than through
+.BR \-1 ,
+the kernel panics.
+.SH NOTES
+There are no run levels, no
+.IR /etc/inittab ,
+no
+.I /etc/rc
+script and no
+.BR getty :
+the one program runs on the console, and daemons such as
+.BR httpd (8)
+are started by hand.
+.SH SEE ALSO
+.BR esh (1),
+.BR kill (1),
+.BR shutdown (8),
+.BR reboot (8),
+.BR reboot (2),
+.BR kill (2),
+.BR bootparam (7),
+.BR signal (7)
+.SH BUGS
+The program is restarted however quickly it fails: one that cannot run at
+all is started again every 200 milliseconds.
+.PP
+Because the kernel starts
+.B init
+without arguments, the
+.B init=
+boot option can choose the program but cannot pass it arguments, nor
+reach the
+.B \-1
+mode.

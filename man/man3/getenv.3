@@ -1,0 +1,49 @@
+.TH GETENV 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getenv, environ \- read an environment variable
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "char *getenv(const char *" name );
+.PP
+.B extern char **environ;
+.fi
+.SH DESCRIPTION
+The environment is a NULL-terminated array of strings of the form
+.IB name = value\fR,
+passed to the program by
+.BR execve (2)
+and pointed to by
+.IR environ .
+(Eunuchs passes only
+.I argc
+and
+.I argv
+to
+.BR main ,
+so use
+.I environ
+to see the whole environment.)
+.PP
+.B getenv
+returns the value of the variable
+.IR name ,
+the text after the
+.BR = ,
+or NULL if it is not set.
+The string belongs to the environment; do not change it, and do not use
+it after the variable has been changed or removed.
+.SH RETURN VALUE
+The value, or NULL.
+.SH EXAMPLES
+.EX
+const char *home = getenv("HOME");
+if (!home)
+    home = "/";
+.EE
+.SH SEE ALSO
+.BR setenv (3),
+.BR environ (7),
+.BR execve (2),
+.BR exec (3)

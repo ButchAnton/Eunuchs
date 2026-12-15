@@ -1,0 +1,95 @@
+.TH FNMATCH 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fnmatch \- match a file name against a shell pattern
+.SH SYNOPSIS
+.nf
+.B #include <fnmatch.h>
+.PP
+.BI "int fnmatch(const char *" pattern ", const char *" string ", int " flags );
+.fi
+.SH DESCRIPTION
+.B fnmatch
+tells whether
+.I string
+matches the shell wildcard
+.IR pattern ,
+in which
+.TP
+.B *
+matches any string, including the empty one;
+.TP
+.B ?
+matches any one character;
+.TP
+.BI [ ... ]
+matches one character from the set, which may contain ranges such as
+.BR a\-z ;
+.B !
+or
+.B ^
+first negates it, and a
+.B ]
+right after the opening bracket (or the negation) is part of the set.
+A
+.B [
+with no closing
+.B ]
+is an ordinary character;
+.TP
+.BI \e c
+matches the character
+.IR c ;
+.PP
+and any other character matches itself.
+The
+.I flags
+are any of:
+.TP
+.B FNM_NOESCAPE
+A backslash is an ordinary character.
+.TP
+.B FNM_PATHNAME
+A
+.B /
+in
+.I string
+is matched only by a
+.B /
+in the pattern, never by
+.BR * ,
+.B ?
+or a bracket expression.
+.TP
+.B FNM_PERIOD
+A leading
+.B .
+in
+.I string
+(at the start, or after a
+.B /
+with
+.BR FNM_PATHNAME )
+is matched only by a
+.B .
+in the pattern.
+.TP
+.B FNM_CASEFOLD
+Ignore the case of ASCII letters.
+.SH RETURN VALUE
+0 if
+.I string
+matches, otherwise
+.BR FNM_NOMATCH .
+.SH EXAMPLES
+.EX
+fnmatch("*.c", "main.c", 0)              /* 0 */
+fnmatch("*.c", "src/main.c", FNM_PATHNAME) /* FNM_NOMATCH */
+fnmatch("*", ".profile", FNM_PERIOD)     /* FNM_NOMATCH */
+.EE
+.SH NOTES
+Character classes such as
+.B [[:alpha:]]
+are not supported.
+.SH SEE ALSO
+.BR glob (7),
+.BR regex (3)

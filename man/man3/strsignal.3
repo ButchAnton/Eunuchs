@@ -1,0 +1,37 @@
+.TH STRSIGNAL 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+strsignal \- the description of a signal
+.SH SYNOPSIS
+.nf
+.B #include <signal.h>
+.PP
+.BI "const char *strsignal(int " sig );
+.fi
+.SH DESCRIPTION
+.B strsignal
+returns a description of the signal
+.IR sig ,
+such as
+.B "Segmentation fault"
+for
+.BR SIGSEGV .
+The descriptions come from the same table as the kernel's
+.RI ( <uapi/signal.h> ),
+and are listed in
+.BR signal (7);
+the shell prints them when a job dies from a signal.
+.SH RETURN VALUE
+The description, or
+.B "Unknown signal"
+for a number that is not a signal.
+.SH NOTES
+The string is constant.
+The function is declared in
+.IR <signal.h> ,
+not in
+.I <string.h>
+as in glibc, and returns
+.IR "const char *" .
+.SH SEE ALSO
+.BR strerror (3),
+.BR signal (7)

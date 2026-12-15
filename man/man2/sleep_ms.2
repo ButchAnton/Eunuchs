@@ -1,0 +1,50 @@
+.TH SLEEP_MS 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sleep_ms \- sleep for a number of milliseconds
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "unsigned sleep_ms(unsigned long " ms );
+.fi
+.SH DESCRIPTION
+.B sleep_ms
+suspends the caller for
+.I ms
+milliseconds, or until a signal that is not blocked or ignored arrives.
+With
+.I ms
+0 it only gives up the processor, like
+.BR sched_yield (2).
+.PP
+The kernel wakes sleepers at its 100\~Hz tick, so the sleep may last up to
+about 10\~ms longer than asked.
+.SH RETURN VALUE
+0 when the time has passed.
+If a signal is pending when the sleep ends, the call fails with
+.BR EINTR ;
+since the wrapper returns
+.BR unsigned ,
+the \-1 shows as
+.BR UINT_MAX ,
+with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINTR
+A signal arrived.
+.SH NOTES
+This is system call 500, Eunuchs's own (numbers 500 and up are not
+Linux's).
+.PP
+Unlike
+.BR nanosleep (2),
+it is never restarted, even after a handler installed with
+.BR SA_RESTART ,
+and does not say how much time was left.
+.SH SEE ALSO
+.BR nanosleep (2),
+.BR uptime_ms (2),
+.BR sched_yield (2),
+.BR sleep (3)

@@ -1,0 +1,54 @@
+.TH CRC32 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+crc32 \- print the CRC-32 and length of files
+.SH SYNOPSIS
+.B crc32
+.RI [ file ...]
+.SH DESCRIPTION
+.B crc32
+computes the CRC-32 of each
+.I file
+and prints it as eight hexadecimal digits, then the length in bytes, then
+the file's name:
+.PP
+.EX
+\fIcrc\fP \fIlength\fP \fIfile\fP
+.EE
+.PP
+With no
+.IR file ,
+it reads standard input and prints only the CRC and the length.
+.PP
+The CRC is the one of zlib, gzip, PNG and Ethernet (the reflected
+polynomial 0xedb88320, starting from and finally inverted with
+0xffffffff), so it can be compared with Python's
+.B zlib.crc32
+on the Mac.
+It is not the CRC that POSIX
+.BR cksum (1)
+prints.
+.SH EXIT STATUS
+0, or 1 if any file could not be opened.
+.SH EXAMPLES
+.EX
+$ echo hello | crc32
+363a3020 6
+$ crc32 /bin/eutils /bin/esh
+.EE
+.PP
+The test suite sends a file over the network with
+.BR nc (1)
+and compares the
+.B crc32
+of what arrived with that of the original.
+.SH SEE ALSO
+.BR cksum (1),
+.BR md5sum (1),
+.BR sha256sum (1),
+.BR gzip (1)
+.SH BUGS
+.B \-
+is not standard input; it is a file called
+.BR \- .
+A read error part way through a file is not reported: the CRC of what
+was read is printed.

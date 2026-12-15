@@ -1,0 +1,63 @@
+.TH RM 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+rm \- remove files and directories
+.SH SYNOPSIS
+.B rm
+.RB [ \-rRf ]
+.RB [ \-\- ]
+.IR file ...
+.SH DESCRIPTION
+.B rm
+removes each
+.I file
+with
+.BR unlink (2).
+Without
+.BR \-r ,
+a directory is not removed (the error from
+.B unlink
+is reported).
+.PP
+Options may be combined
+.RB ( \-rf ,
+.BR \-fr )
+and
+.B \-\-
+ends them, so that a file whose name starts with
+.B \-
+can be removed.
+.SH OPTIONS
+.TP
+.BR \-r ", " \-R
+Remove directories and everything in them, depth first.
+A symbolic link is removed itself; what it points to is never touched.
+The names in a directory are all read before any of them is removed.
+.B "rm \-r /"
+is refused.
+.TP
+.B \-f
+Do not complain about files that do not exist.
+Other errors are still reported.
+.SH EXIT STATUS
+0 if everything was removed, 1 if anything could not be, 2 for an
+unknown option.
+.SH EXAMPLES
+.EX
+rm /tmp/old.log
+rm \-rf /tmp/build
+rm \-\- \-oops
+.EE
+.SH SEE ALSO
+.BR rmdir (1),
+.BR unlink (2),
+.BR rmdir (2)
+.SH BUGS
+.B rm
+never asks: there is no
+.BR \-i ,
+and a file without write permission is removed without a question
+(as long as its directory is writable).
+There is no
+.B \-v
+or
+.BR \-d .

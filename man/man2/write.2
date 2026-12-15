@@ -1,0 +1,127 @@
+.TH WRITE 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+write \- write to a file descriptor
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "ssize_t write(int " fd ", const void *" buf ", size_t " count );
+.fi
+.SH DESCRIPTION
+.B write
+writes up to
+.I count
+bytes from
+.I buf
+to the open file
+.IR fd ,
+at the file's offset, and moves the offset on by the number of bytes
+written.
+.PP
+For a regular file the data is copied into the filesystem in pieces of
+16\~KiB, each one a transaction of the efs log
+.RB ( efs (5)),
+and into any cached pages of the file, so that
+.BR read (2)
+and
+.BR mmap (2)
+see it at once.
+Writing past the end makes the file longer; a gap left by
+.BR lseek (2)
+reads as zeros.
+If the file was opened with
+.BR O_APPEND ,
+every write first moves the offset to the end of the file.
+A write that has returned is in the log, but is only certain to be on the
+disk after the next commit (see
+.BR sync (2)).
+.PP
+For a pipe,
+.B write
+waits while the pipe's 4\~KiB buffer is full, and returns once all
+.I count
+bytes are in it.
+If every read end is closed, the caller is sent
+.B SIGPIPE
+and the call fails with
+.B EPIPE
+(or returns what it had written so far).
+.PP
+For the console
+.RB ( tty (4)),
+the bytes go to the terminal, with output processing
+.RB ( OPOST )
+if it is on.
+For a socket,
+.B write
+is
+.BR send (2)
+with no flags.
+Most files in
+.I /proc
+cannot be opened for writing
+.RB ( proc (5)).
+.SH RETURN VALUE
+The number of bytes written, or \-1 with
+.I errno
+set.
+A short count means that an error or a signal stopped the write part of
+the way.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor, or not open for writing.
+.TP
+.B EFAULT
+.I buf
+is not readable memory of the process.
+.TP
+.B EPIPE
+.I fd
+is a pipe whose read ends are all closed, or a stream socket that can no
+longer send.
+.B SIGPIPE
+is sent too.
+.TP
+.B EINTR
+A signal arrived while it was waiting for room in a pipe or socket, and its
+handler was not installed with
+.BR SA_RESTART .
+.TP
+.B EAGAIN
+.I fd
+is a socket with
+.B O_NONBLOCK
+set, and nothing could be queued.
+.TP
+.B ENOSPC
+The filesystem is full.
+.TP
+.B EFBIG
+The write would make the file larger than efs allows (about 4 GiB).
+.TP
+.B EPERM
+The file's filesystem cannot be written (a file in
+.I /dev
+other than a device, for instance).
+.TP
+.B EIO
+The disk could not be written.
+.TP
+.B ENOMEM
+The kernel could not allocate a buffer.
+.SH NOTES
+This is system call 64, as on Linux for RISC-V.
+.PP
+.B O_NONBLOCK
+only has an effect on sockets; a write to a full pipe always waits.
+.SH SEE ALSO
+.BR read (2),
+.BR open (2),
+.BR lseek (2),
+.BR pipe (2),
+.BR sync (2),
+.BR send (2),
+.BR printf (3),
+.BR tty (4)

@@ -1,0 +1,470 @@
+.TH FIND 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+find \- search for files in a directory tree
+.SH SYNOPSIS
+.B find
+.RB [ \-H " | " \-L " | " \-P ]
+.RI [ path ...]
+.RI [ expression ]
+.SH DESCRIPTION
+.B find
+walks the tree below each
+.I path
+(the working directory,
+.BR . ,
+if there is none), and evaluates
+.I expression
+for every file it meets, the
+.I path
+itself included: a directory first, then what is in it, unless
+.B \-depth
+is given.
+The
+.IR path s
+are the arguments up to the first one that starts with
+.BR \- ,
+or is
+.B (
+or
+.BR ! .
+.PP
+The expression is made of tests, which are true or false for the file,
+actions, which do something and are usually true, and options, which
+affect the whole walk and are always true; they are joined by operators.
+Terms written one after another are joined by
+.BR \-a .
+If the expression contains no action other than
+.B \-prune
+(that is, none of
+.BR \-print ,
+.BR \-print0 ,
+.BR \-printf ,
+.BR \-ls ,
+.BR \-exec ,
+.BR \-ok ,
+.B \-delete
+or
+.BR \-quit ),
+it is taken as
+.BI ( " expression " ") \-print"\fR.
+.PP
+A file is named in tests and output as the
+.I path
+it was found under followed by the names below it, as in
+.BR ./src/main.c .
+Numbers
+.I n
+in tests may be written
+.BI + n
+(more than
+.IR n ),
+.BI \- n
+(less than
+.IR n )
+or
+.I n
+(exactly).
+.PP
+Symbolic links are not followed unless
+.B \-L
+or
+.B \-H
+is given: a link is tested as a link.
+.SH OPTIONS
+These come before the paths.
+.TP
+.B \-P
+Do not follow symbolic links (the default).
+.TP
+.B \-L
+Follow all symbolic links: test, and walk into, what they point to.
+A link whose target does not exist is tested as a link.
+A link that leads back to a directory being walked is reported as a
+loop and not entered.
+.TP
+.B \-H
+Follow symbolic links named as
+.IR path s,
+but not those found in the walk.
+.SH EXPRESSION
+.SS Options
+.TP
+.BI \-maxdepth " n"
+Go at most
+.I n
+levels below the paths;
+.B \-maxdepth 0
+looks only at the paths themselves.
+.TP
+.BI \-mindepth " n"
+Evaluate the expression only for files at least
+.I n
+levels down.
+.TP
+.BR \-depth ", " \-d
+Visit what is in a directory before the directory itself.
+.TP
+.BR \-xdev ", " \-mount
+Do not enter directories on other file systems.
+.TP
+.B \-follow
+The same as
+.BR \-L .
+.TP
+.B \-noleaf
+Accepted and ignored.
+.SS Tests
+.TP
+.BI \-name " pattern"
+The last component of the name matches the shell
+.I pattern
+.RB ( fnmatch (3),
+.BR glob (7)).
+Quote the pattern so that the shell does not expand it.
+.TP
+.BI \-iname " pattern"
+The same, ignoring case.
+.TP
+.BI \-path " pattern\fR, " \-wholename " pattern"
+The whole name matches
+.IR pattern ;
+.B *
+and
+.B ?
+match slashes too.
+.TP
+.BI \-ipath " pattern"
+The same, ignoring case.
+.TP
+.BI \-type " c"
+The file is of type
+.IR c :
+.B f
+regular file,
+.B d
+directory,
+.B l
+symbolic link,
+.B c
+character device,
+.B b
+block device,
+.B p
+fifo, or
+.B s
+socket (never true: efs has none).
+.TP
+.BI \-size " n\fR[\fIunit\fR]"
+The size, rounded up to whole units, is
+.IR n .
+The
+.I unit
+is
+.B c
+(bytes),
+.B w
+(2 bytes),
+.B k
+(1024 bytes),
+.B M
+(1024\(mu1024),
+.B G
+(1024\(mu1024\(mu1024) or, if left out,
+.B b
+(blocks of 512 bytes).
+.TP
+.BI \-mtime " n"
+The file was modified
+.I n
+days ago (whole days of 24 hours, rounded down).
+.TP
+.BI \-mmin " n"
+The file was modified
+.I n
+minutes ago (rounded up).
+.TP
+.BI \-ctime " n\fR, " \-cmin " n"
+The same for the inode change time.
+.TP
+.BI \-atime " n\fR, " \-amin " n"
+The same as
+.B \-mtime
+and
+.BR \-mmin :
+access times are not kept.
+.TP
+.BI \-newer " file"
+The file was modified more recently than
+.IR file .
+.TP
+.BI \-perm " mode"
+The permission bits (with set-user-ID, set-group-ID and sticky) are
+exactly the octal
+.IR mode ;
+.BI \-perm " \-mode"
+is true if all the bits of
+.I mode
+are set,
+.BI \-perm " /mode"
+if any of them is.
+.TP
+.BI \-user " user\fR, " \-group " group"
+The file belongs to
+.I user
+or
+.IR group ,
+a name or a number.
+.TP
+.BI \-uid " n\fR, " \-gid " n"
+The file's owner, or group, has the number
+.IR n .
+.TP
+.BR \-nouser ", " \-nogroup
+No user, or group, in
+.I /etc/passwd
+or
+.I /etc/group
+has the file's number.
+.TP
+.BI \-links " n"
+The file has
+.I n
+links.
+.TP
+.BI \-inum " n"
+The file's inode number is
+.IR n .
+.TP
+.B \-empty
+An empty regular file, or a directory with nothing in it.
+.TP
+.BR \-readable ", " \-writable ", " \-executable
+This process may read, write or execute (search) the file, as
+.BR access (2)
+says.
+.TP
+.BR \-true ", " \-false
+Always true, never true.
+.SS Actions
+.TP
+.B \-print
+Print the name and a newline.
+.TP
+.B \-print0
+Print the name and a zero byte, for
+.BR "xargs \-0" .
+.TP
+.BI \-printf " format"
+Print
+.IR format ,
+in which
+.BR \en ,
+.B \et
+and
+.B \e0
+are a newline, a tab and a zero byte, a backslash before another
+character stands for it, and these directives are replaced:
+.RS
+.TP
+.B %p
+the name
+.TP
+.B %f
+the last component of the name
+.TP
+.B %h
+the name without its last component
+.RB ( .
+if there is no slash)
+.TP
+.B %s
+the size in bytes
+.TP
+.B %d
+the depth below the path
+.TP
+.BR %m ", " %M
+the permissions in octal, or as
+.B ls \-l
+shows them
+.TP
+.BR %u ", " %U
+the owner's name (or number), the owner's number
+.TP
+.BR %g ", " %G
+the group's name (or number), the group's number
+.TP
+.B %i
+the inode number
+.TP
+.B %n
+the number of links
+.TP
+.B %y
+the type, as a letter as for
+.B \-type
+.TP
+.B %l
+the target of a symbolic link (nothing for other files)
+.TP
+.B %t
+the modification time, as
+.B "Mon Dec 14 09:12:05 2026"
+.TP
+.BI %T c
+the modification time formatted by
+.BR strftime (3)
+with
+.BI % c\fR,
+or, for
+.BR %T@ ,
+in seconds since 1970
+.TP
+.B %%
+a percent sign
+.RE
+.IP
+No newline is added.
+.TP
+.B \-ls
+Print a line in the style of
+.BR "ls \-dils" :
+inode number, size in 1024-byte blocks, permissions, links, owner,
+group, size in bytes, modification time and name.
+.TP
+.BI \-exec " command " ;
+Run
+.I command
+(through
+.BR PATH ,
+not a shell) with its arguments, every
+.B {}
+in them replaced by the name; true if it exits with status 0.
+The
+.B ;
+must be quoted or escaped for the shell.
+.TP
+.BI \-exec " command " "{} +"
+Run
+.I command
+with as many names as possible added at the end (up to 1000 names or
+32 KB at a time); always true.
+The
+.B {}
+must come just before the
+.BR + .
+If a run of the command fails, the exit status of
+.B find
+is 1.
+.TP
+.BI \-ok " command " ;
+Like
+.BR \-exec ,
+but first print the command on standard error and run it only if the
+answer read from
+.I /dev/tty
+starts with
+.B y
+or
+.BR Y .
+.TP
+.B \-delete
+Remove the file
+.RB ( unlink (2))
+or empty directory
+.RB ( rmdir );
+false, with a message, if that fails.
+It implies
+.BR \-depth .
+The path
+.B .
+itself is never removed.
+.TP
+.B \-prune
+Do not walk into this directory; always true.
+It does nothing with
+.B \-depth
+(or
+.BR \-delete ).
+.TP
+.B \-quit
+Stop at once (after running the commands
+.B \-exec ... +
+has gathered).
+.SS Operators
+From tightest to loosest:
+.TP
+.BI ( " expression " )
+Grouping; the parentheses must be quoted for the shell.
+.TP
+.BI ! " expression\fR, " \-not " expression"
+True if
+.I expression
+is false.
+.TP
+.IB expr1 " \-a " expr2 "\fR, " expr1 " \-and " expr2 "\fR, " "expr1 expr2"
+True if both are;
+.I expr2
+is not evaluated if
+.I expr1
+is false.
+.TP
+.IB expr1 " \-o " expr2 "\fR, " expr1 " \-or " expr2
+True if either is;
+.I expr2
+is not evaluated if
+.I expr1
+is true.
+.TP
+.IB expr1 " , " expr2
+Evaluate both; the value is that of
+.IR expr2 .
+.SH EXIT STATUS
+0 on success; 1 if a file could not be examined, a directory could not
+be read, a file could not be deleted, a
+.B \-exec ... +
+command failed, or the expression was wrong.
+.SH EXAMPLES
+.EX
+find . \-name \(aq*.c\(aq
+find /usr/include \-type f \-newer /etc/passwd
+find /tmp \-mtime +7 \-type f \-delete
+find . \-name .git \-prune \-o \-type f \-print
+find . \-size +100k \-exec ls \-l {} +
+find / \-xdev \-perm \-4000
+find . \-type f \-print0 | xargs \-0 grep \-l main
+find src \-printf \(aq%s\et%p\en\(aq | sort \-n
+.EE
+.SH SEE ALSO
+.BR xargs (1),
+.BR ls (1),
+.BR grep (1),
+.BR stat (2),
+.BR fnmatch (3),
+.BR glob (7)
+.SH BUGS
+There are no
+.BR \-regex ,
+.BR \-samefile ,
+.BR \-newer XY,
+.BR \-anewer ,
+.BR \-execdir ,
+.BR \-okdir ,
+.B \-fprint
+or
+.BR \-fls ,
+and
+.B \-perm
+takes only octal modes.
+.B \-printf
+directives have no widths or flags, and an unknown directive is printed
+as it is.
+.B \-ls
+does not show the target of a symbolic link.
+.PP
+A
+.B \-size
+unit other than those above is silently taken as 512-byte blocks.
+A failing
+.BI \-exec " ... " ;
+makes the test false but does not change the exit status.

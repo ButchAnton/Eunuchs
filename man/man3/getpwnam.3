@@ -1,0 +1,75 @@
+.TH GETPWNAM 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getpwnam, getpwuid, getpwent, setpwent, endpwent \- look up users in the password file
+.SH SYNOPSIS
+.nf
+.B #include <pwd.h>
+.PP
+.BI "struct passwd *getpwnam(const char *" name );
+.BI "struct passwd *getpwuid(uid_t " uid );
+.B struct passwd *getpwent(void);
+.B void setpwent(void);
+.B void endpwent(void);
+.fi
+.SH DESCRIPTION
+These functions read
+.I /etc/passwd
+.RB ( passwd (5)),
+whose lines are
+.IP
+.IB name : password : uid : gid : gecos : home : shell
+.PP
+and return a line split into a
+.IR "struct passwd" :
+.PP
+.EX
+struct passwd {
+    char *pw_name;      /* login name */
+    char *pw_passwd;    /* password field */
+    uid_t pw_uid;       /* user id */
+    gid_t pw_gid;       /* group id */
+    char *pw_gecos;     /* full name, comments */
+    char *pw_dir;       /* home directory */
+    char *pw_shell;     /* login shell */
+};
+.EE
+.PP
+.B getpwnam
+returns the first entry whose name is
+.IR name ,
+and
+.B getpwuid
+the first whose user id is
+.IR uid ;
+each reads the file from the start and closes it.
+.PP
+.B getpwent
+returns the next entry of the file, opening it on the first call;
+.B setpwent
+goes back to the first entry, and
+.B endpwent
+closes the file.
+Lines with fewer than seven fields are skipped.
+.SH RETURN VALUE
+A pointer to the entry, or NULL if there is no such entry, the end of
+the file was reached, or the file cannot be opened.
+.PP
+The structure and its strings are static, and overwritten by the next
+call to any of these functions; copy what you need to keep.
+.SH FILES
+.TP
+.I /etc/passwd
+the user database.
+.SH SEE ALSO
+.BR getgrnam (3),
+.BR passwd (5),
+.BR getuid (2)
+.SH BUGS
+Lines are read into a 512-byte buffer; a longer line is split and
+misread.
+.B getpwnam
+and
+.B getpwuid
+close the file, ending a
+.B getpwent
+loop in progress.

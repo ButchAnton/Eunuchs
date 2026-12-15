@@ -1,0 +1,115 @@
+.TH FCNTL 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fcntl \- control a file descriptor
+.SH SYNOPSIS
+.nf
+.B #include <fcntl.h>
+.B #include <unistd.h>
+.PP
+.BI "int fcntl(int " fd ", int " cmd ", ... /* long " arg " */);"
+.fi
+.SH DESCRIPTION
+.B fcntl
+does
+.I cmd
+to the descriptor
+.IR fd :
+.TP
+.B F_DUPFD
+Make a new descriptor for the same open file, the lowest free one that is
+at least
+.IR arg ,
+as
+.BR dup (2)
+does; its close-on-exec flag is clear.
+.TP
+.B F_DUPFD_CLOEXEC
+The same, with close-on-exec set.
+.TP
+.B F_GETFD
+Return the descriptor flags:
+.B FD_CLOEXEC
+or 0.
+.TP
+.B F_SETFD
+Set the descriptor flags to
+.IR arg ;
+only
+.B FD_CLOEXEC
+means anything.
+A descriptor with
+.B FD_CLOEXEC
+is closed by
+.BR execve (2).
+.TP
+.B F_GETFL
+Return the file status flags: the
+.I flags
+the file was opened with
+.RB ( open (2)),
+as changed by
+.BR F_SETFL .
+.TP
+.B F_SETFL
+Set
+.B O_APPEND
+and
+.B O_NONBLOCK
+from
+.IR arg ;
+other bits of
+.I arg
+are ignored.
+The status flags belong to the open file, so they change for every
+descriptor that shares it.
+.SH RETURN VALUE
+For
+.B F_DUPFD
+and
+.BR F_DUPFD_CLOEXEC ,
+the new descriptor; for
+.B F_GETFD
+and
+.BR F_GETFL ,
+the flags; otherwise 0.
+On error, \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B EINVAL
+.I cmd
+is not one of the above, or
+.RB ( F_DUPFD )
+.I arg
+is negative or more than 31.
+.TP
+.B EMFILE
+.RB ( F_DUPFD )
+No descriptor from
+.I arg
+to 31 is free.
+.SH NOTES
+This is system call 25, as on Linux for RISC-V.
+.PP
+There are no file locks
+.RB ( F_GETLK ,
+.BR F_SETLK ),
+no
+.B F_GETOWN
+or
+.BR F_SETOWN ,
+and no
+.BR O_ASYNC .
+.SH SEE ALSO
+.BR open (2),
+.BR dup (2),
+.BR close (2),
+.BR execve (2)
+.SH BUGS
+.B O_NONBLOCK
+only has an effect on sockets; pipes and the terminal ignore it.

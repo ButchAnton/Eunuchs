@@ -1,0 +1,58 @@
+.TH INET_ATON 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+inet_aton, inet_addr, inet_ntoa \- convert IPv4 addresses
+.SH SYNOPSIS
+.nf
+.B #include <arpa/inet.h>
+.PP
+.BI "int inet_aton(const char *" s ", struct in_addr *" out );
+.BI "uint32_t inet_addr(const char *" s );
+.BI "char *inet_ntoa(struct in_addr " a );
+.fi
+.SH DESCRIPTION
+.B inet_aton
+converts the dotted-decimal address
+.I s
+.RB ( 10.0.2.15 )
+to a
+.I struct in_addr
+in network byte order, stored in
+.IR *out .
+.B inet_addr
+does the same and returns the address.
+.PP
+.B inet_ntoa
+converts an address in network byte order to dotted decimal, in a static
+buffer that the next call overwrites.
+.SH RETURN VALUE
+.B inet_aton
+returns 1 if
+.I s
+is a valid address, otherwise 0.
+.B inet_addr
+returns the address, or
+.B INADDR_NONE
+(0xffffffff, which is also the address 255.255.255.255) if it is not
+valid.
+.B inet_ntoa
+returns the string.
+.SH EXAMPLES
+.EX
+struct sockaddr_in sa = { .sin_family = AF_INET,
+                          .sin_port = htons(80) };
+if (!inet_aton("10.0.2.2", &sa.sin_addr))
+    fprintf(stderr, "bad address\en");
+.EE
+.SH NOTES
+Only the full four-part decimal form is accepted, with each part 0 to
+255 and nothing after it; the older forms with fewer parts, or with
+octal or hexadecimal parts, are not.
+There is no
+.B inet_pton
+or
+.BR inet_ntop ,
+and no IPv6.
+.SH SEE ALSO
+.BR byteorder (3),
+.BR resolve_host (3),
+.BR socket (2)

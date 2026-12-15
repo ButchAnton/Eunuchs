@@ -1,0 +1,698 @@
+.TH SED 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sed \- stream editor
+.SH SYNOPSIS
+.B sed
+.RB [ \-nEsuz ]
+.RB [ \-i \fR[\fIsuffix\fR]]
+.I script
+.RI [ file ...]
+.br
+.B sed
+.RB [ \-nEsuz ]
+.RB [ \-i \fR[\fIsuffix\fR]]
+.RB [ \-e
+.IR script ]...
+.RB [ \-f
+.IR script-file ]...
+.RI [ file ...]
+.SH DESCRIPTION
+.B sed
+reads its input a line at a time, edits each line with the commands of
+the
+.IR script ,
+and writes the result to standard output.
+The input is the
+.IR file s,
+one after the other as a single stream, or standard input if there are
+none (also for
+.BR \- ).
+.PP
+.B sed
+works in cycles.
+Each cycle reads the next input line, without its newline, into the
+.IR "pattern space" ,
+runs the script on it from the first command to the last, then writes the
+pattern space followed by a newline (unless
+.B \-n
+was given), and finally writes any text queued by the
+.B a
+and
+.B r
+commands.
+A second buffer, the
+.IR "hold space" ,
+starts empty and keeps its contents from one cycle to the next; the
+.BR h ,
+.BR H ,
+.BR g ,
+.B G
+and
+.B x
+commands move text between the two.
+If the last line of the input has no newline, none is added after it.
+.PP
+The script is the first argument that is not an option, unless
+.B \-e
+or
+.B \-f
+was given; several
+.B \-e
+and
+.B \-f
+options are joined into one script, each starting on a new line.
+If the script's first line is exactly
+.BR #n ,
+it acts like
+.BR \-n .
+.SS Scripts
+A script is a list of commands, each written as
+.IP
+.RI [ address [, address ]][ \fB!\fP ] command " " [ arguments ]
+.PP
+separated by newlines or semicolons; blanks before and after addresses
+and commands are ignored.
+A command with no address applies to every line; with one, to the lines
+it selects; with two, to the ranges they select (see
+.BR Addresses ).
+A
+.B !
+after the address (or addresses) applies the command to the lines
+.I not
+selected.
+.PP
+.B {
+starts a group of commands, ended by a matching
+.BR } ,
+which apply to the lines the address of
+.B {
+selects; groups may be nested.
+A
+.B }
+may follow a command directly, as in
+.BR "/x/{s/a/b/;p}" .
+A
+.B #
+starts a comment that runs to the end of the line.
+.PP
+The text of
+.BR a ,
+.B i
+and
+.BR c ,
+the file names of
+.BR r ,
+.B w
+and
+.BR s ///w,
+and labels are special: text and file names run to the end of the line
+(a semicolon is part of them), and labels to the next newline,
+semicolon or
+.BR } .
+In
+.B \-e
+arguments, the end of the argument ends the line.
+.SS Addresses
+.TP
+.I number
+The line with that number.
+Lines are counted from 1 across all the input files, or in each file
+with
+.B \-s
+or
+.BR \-i .
+.TP
+.B $
+The last line of the input (of each file with
+.B \-s
+or
+.BR \-i ).
+.TP
+.BI / regex /
+Lines that the regular expression matches.
+.TP
+.BI \e c regex c
+The same, with any character
+.I c
+as the delimiter instead of
+.BR / .
+.TP
+.IB first ~ step
+Lines
+.IR first ,
+.IR first + step ,
+.IR first +2 step ,
+\&...;
+.B 0~2
+is every even line.
+A
+.I step
+of 0 selects line
+.I first
+only.
+.PP
+A regex address may be followed by
+.B I
+to match without regard to case.
+.PP
+Two addresses separated by a comma select ranges of lines: a range starts
+at a line that the first address selects and ends at the next line that
+the second one selects, both included; then the first address is looked
+for again from the following line.
+The end of a range is only looked for in the lines after its start, so a
+range whose second address is a regex is always at least two lines long
+(unless the input ends); one whose second address is a line number not
+after the start line is just that one line.
+The second address may also be
+.TP
+.BI + n
+the start line and the
+.I n
+lines after it;
+.TP
+.BI ~ n
+up to the next line whose number is a multiple of
+.I n
+(just the start line if its number is one).
+.PP
+The first address may be
+.B 0
+when the second is a regex:
+.BI 0,/ regex /
+is like
+.BI 1,/ regex /
+except that a match on line 1 ends the range there.
+.SS Regular expressions
+Regular expressions are those of
+.BR regex (7):
+basic ones, in which
+.BR \e+ ,
+.B \e?
+and
+.B \e|
+also work as in extended ones, or extended ones with
+.BR \-E .
+Back-references
+.BR \e1 \&... \e9 ,
+.BR \e< ,
+.BR \e> ,
+.BR \eb ,
+.BR \eB ,
+.BR \ew ,
+.BR \eW ,
+.BR \es ,
+.BR \eS ,
+.B \ed
+and
+.B \eD
+are understood in both.
+.PP
+In a regex,
+.B \en
+matches a newline (as put in the pattern space by
+.B N
+or
+.BR G ),
+.B \et
+a tab, and a backslash before the delimiter a literal delimiter.
+The delimiter does not end the regex inside a bracket expression.
+An empty regex
+.RB ( // )
+stands for the last regex used, at run time, by an address or an
+.B s
+command.
+.SS Commands
+.B :
+and
+.B }
+take no address; every other command takes up to two.
+.TP
+.BI : label
+Mark a place for
+.BR b ,
+.B t
+and
+.B T
+to go to.
+.TP
+.BI { " commands " }
+Run the
+.I commands
+on the selected lines.
+.TP
+.B =
+Write the line number and a newline.
+.TP
+.BI a " text"
+Queue
+.I text
+and a newline, to be written at the end of the cycle (or when the next
+line is read by
+.B n
+or
+.BR N ).
+Blanks before the text are skipped.
+The command may also be written
+.B a\e
+at the end of a line, with the text on the lines after it; there, a line
+that ends with a backslash continues on the next.
+In the text, a backslash followed by
+.B t
+is a tab, and a backslash followed by any other character is that
+character.
+.TP
+.BI i " text"
+Write
+.I text
+and a newline now.
+The text is written as for
+.BR a .
+.TP
+.BI c " text"
+Delete the pattern space and start the next cycle, writing
+.I text
+and a newline: for a range, once, at its end; for a single address, or
+with
+.BR ! ,
+on each line.
+.TP
+.BR b " [\fIlabel\fP]"
+Branch to
+.IR label ,
+or to the end of the script if there is none.
+.TP
+.BR t " [\fIlabel\fP]"
+Branch if an
+.B s
+command has made a substitution since the cycle started or since the last
+.B t
+or
+.B T
+that branched; the flag is reset by branching.
+.TP
+.BR T " [\fIlabel\fP]"
+Branch if no substitution has been made (in the same sense as
+.BR t );
+if one has, reset the flag and go on.
+.TP
+.B d
+Delete the pattern space and start the next cycle (nothing is written).
+.TP
+.B D
+If the pattern space has no newline, the same as
+.BR d .
+Otherwise, delete it up to and including the first newline, and start
+the next cycle with what is left, without reading a new line.
+.TP
+.B g
+Copy the hold space to the pattern space.
+.TP
+.B G
+Append a newline and the hold space to the pattern space.
+.TP
+.B h
+Copy the pattern space to the hold space.
+.TP
+.B H
+Append a newline and the pattern space to the hold space.
+.TP
+.B l
+Write the pattern space unambiguously:
+.BR \e\e ,
+.BR \ea ,
+.BR \eb ,
+.BR \ef ,
+.BR \en ,
+.BR \er ,
+.B \et
+and
+.B \ev
+for those characters,
+.BI \e ooo
+in octal for other unprintable bytes, a
+.B \e
+at the end of each 69 characters to break long lines, and a
+.B $
+at the end.
+.TP
+.B n
+Write the pattern space (unless
+.BR \-n ),
+then replace it with the next line of input.
+If there is none,
+.B sed
+ends without running the rest of the script, writing the pattern space
+as at the end of a cycle.
+.TP
+.B N
+Append a newline and the next line of input to the pattern space.
+If there is none,
+.B sed
+ends as for
+.BR n .
+.TP
+.B p
+Write the pattern space.
+.TP
+.B P
+Write the pattern space up to its first newline.
+.TP
+.BR q " [\fIstatus\fP]"
+Quit: write the pattern space (unless
+.BR \-n )
+and the queued text, and exit with
+.I status
+(0 if left out).
+.TP
+.BR Q " [\fIstatus\fP]"
+Quit without writing anything.
+.TP
+.BI r " file"
+Queue the contents of
+.I file
+to be written at the end of the cycle.
+A file that cannot be read is silently ignored.
+.TP
+.BI s / regex / replacement / flags
+Substitute; see below.
+.TP
+.BI w " file"
+Write the pattern space and a newline to
+.IR file .
+Every file named by
+.B w
+or
+.BR s ///w
+is created (or truncated) when the script is read, and stays open;
+.I /dev/stdout
+and
+.I /dev/stderr
+mean
+.BR sed 's
+own standard output and error.
+.TP
+.B x
+Exchange the pattern space and the hold space.
+.TP
+.BI y / source / dest /
+Replace each character of the pattern space that is in
+.I source
+by the character in the same position of
+.IR dest ;
+the two must have the same length.
+Any character may be the delimiter;
+.BR \e\e ,
+.B \en
+and a backslash before the delimiter stand for a backslash, a newline and
+the delimiter.
+.TP
+.B z
+Empty the pattern space.
+.SS The s command
+.BI s / regex / replacement / flags
+replaces the first match of
+.I regex
+in the pattern space by
+.IR replacement .
+Any character but a backslash or a newline may take the place of
+.BR / .
+.PP
+In the
+.IR replacement :
+.TP
+.B &
+is the text matched;
+.TP
+.BR \e1 " ... " \e9
+the text matched by the first to ninth group
+.RB ( \e0
+is the same as
+.BR & );
+.TP
+.B \en
+is a newline, and so is a backslash at the end of a line;
+.TP
+.B \et
+is a tab;
+.TP
+.BR \eU ", " \eL
+make the rest of the replacement upper or lower case, up to
+.B \eE
+or the next
+.B \eU
+or
+.BR \eL ;
+.TP
+.BR \eu ", " \el
+make the next character upper or lower case;
+.TP
+.BI \e c
+for any other character
+.IR c ,
+is
+.I c
+itself, so
+.B \e&
+is a literal
+.BR & ,
+.B \e\e
+a backslash, and
+.BI \e /
+the delimiter.
+.PP
+The
+.I flags
+are any of:
+.TP
+.B g
+Replace every match, not just the first.
+.TP
+.I n
+Replace only the
+.IR n th
+match; with
+.BR g ,
+the
+.IR n th
+and every one after it.
+.TP
+.B p
+Write the pattern space if a substitution was made.
+.TP
+.BR i ", " I
+Match without regard to case.
+.TP
+.BI w " file"
+Write the pattern space to
+.I file
+if a substitution was made; this must be the last flag.
+.PP
+An empty match right after the previous match is not replaced, so
+.B s/x*/\-/g
+turns
+.B abc
+into
+.BR \-a\-b\-c\- .
+.SH OPTIONS
+Options must come before the script and the files; they may be combined
+(as
+.BR \-ne ),
+and
+.B \-\-
+ends them.
+.TP
+.BR \-n ", " \-\-quiet ", " \-\-silent
+Do not write the pattern space at the end of each cycle; only the
+.BR p ,
+.B P
+and similar commands write anything.
+.TP
+.BI \-e " script"
+Add
+.I script
+to the script.
+.TP
+.BI \-f " script-file"
+Add the contents of
+.I script-file
+to the script;
+.B \-
+means standard input.
+.TP
+.BR \-E ", " \-r ", " \-\-regexp\-extended
+Use extended regular expressions instead of basic ones.
+.TP
+.BR \-s ", " \-\-separate
+Treat each file as a stream of its own: line numbers start again at 1,
+and
+.B $
+is the last line of each file.
+.TP
+.BR \-i \fR[\fIsuffix\fR], " \-\-in\-place" \fR[\fB=\fIsuffix\fR]
+Edit each file in place: the output for a file goes to a temporary file
+.IB file .sed XXXXXX
+beside it, with the same permissions, which then replaces the file.
+With a
+.IR suffix ,
+which must be attached to the option, the original is kept as
+.I file
+followed by
+.IR suffix .
+Implies
+.BR \-s .
+At least one file must be named, and
+.B \-
+is a file name here.
+.TP
+.B \-u
+Accepted for compatibility; output is not buffered more than a line
+anyway.
+.TP
+.B \-z
+Lines are separated by NUL bytes instead of newlines, in the input and
+in the output.
+.SH EXIT STATUS
+0 on success; 1 for a bad option or an error in the script; 2 if an input
+file could not be read (the others are still processed); 4 if a temporary
+file for
+.B \-i
+could not be made; or the
+.I status
+given to
+.B q
+or
+.BR Q .
+.SH EXAMPLES
+Print lines 10 to 20:
+.IP
+.EX
+sed \-n 10,20p file
+.EE
+.PP
+Delete comment lines and blank lines:
+.IP
+.EX
+sed \-e \(aq/^#/d\(aq \-e \(aq/^$/d\(aq config
+.EE
+.PP
+Change every
+.B colour
+to
+.B color
+in place, keeping a backup in
+.IR notes.txt.bak :
+.IP
+.EX
+sed \-i.bak \(aqs/colour/color/g\(aq notes.txt
+.EE
+.PP
+Swap the first two words, and capitalise the first:
+.IP
+.EX
+sed \-E \(aqs/([a\-z]+) ([a\-z]+)/\eu\e2 \e1/\(aq
+.EE
+.PP
+Join all the lines into one, separated by commas:
+.IP
+.EX
+sed \(aq:a;N;$!ba;s/\en/,/g\(aq
+.EE
+.PP
+Print a file backwards (like
+.BR tac (1)):
+.IP
+.EX
+sed \-n \(aq1!G;h;$p\(aq
+.EE
+.PP
+Print the first line of each file, and append a line after each
+.BR [section] :
+.IP
+.EX
+sed \-s \-n 1p *.conf
+sed \(aq/^\e[section\e]$/a added = yes\(aq file.ini
+.EE
+.SH NOTES
+This
+.B sed
+follows GNU
+.B sed
+where it differs from POSIX: the one-line forms of
+.BR a ,
+.B i
+and
+.BR c ;
+.B N
+on the last line writes the pattern space before ending (POSIX says it
+should end without writing); the addresses
+.BR 0,/re/ ,
+.IB first ~ step\fR,\fP
+.BI addr ,+ n
+and
+.BI addr ,~ n\fR;\fP
+and the commands
+.BR T ,
+.B Q
+and
+.BR z .
+.SH SEE ALSO
+.BR awk (1),
+.BR grep (1),
+.BR tr (1),
+.BR edit (1),
+.BR regex (7)
+.SH BUGS
+The GNU commands
+.BR e ,
+.B F
+and
+.B v
+are accepted but do nothing, and the
+.BR M ,
+.B m
+and
+.B e
+flags are ignored.
+.B l
+takes no line length.
+There are no long options other than those listed, and no
+.BR \-\-posix ,
+.B \-\-debug
+or
+.BR \-l .
+.PP
+In
+.BR y ,
+escapes other than
+.BR \e\e ,
+.B \en
+and the delimiter are not understood:
+.B \et
+stands for
+.BR t .
+.PP
+The one-line text of
+.BR a ,
+.B i
+and
+.B c
+cannot start with a blank; use the
+.B a\e
+form, in which the text's own line keeps its leading blanks.
+.PP
+Regular expressions match the leftmost-first alternative, not the
+leftmost-longest one (see
+.BR regex (7)).
+.PP
+The flag tested by
+.B t
+is not reset when
+.B n
+or
+.B N
+reads a new line.
+A
+.B q
+or
+.B Q
+exit status replaces the status 2 of an unreadable file.

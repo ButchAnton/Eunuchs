@@ -1,0 +1,266 @@
+.TH PATH_RESOLUTION 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+path_resolution \- how the kernel finds a file from its path name
+.SH DESCRIPTION
+Every system call that takes a path name
+.RB ( open (2),
+.BR stat (2),
+.BR execve ,
+.BR mkdir ,
+.BR unlink ,
+.BR rename ,
+.BR symlink (2),
+.BR readlink (2),
+.BR mount (2),
+\&...) turns it into a file the same way, in
+.B walk
+.RI ( kernel/fs/vfs.c ).
+.SS Step 1: where to start
+A path starting with
+.B /
+is
+.IR absolute :
+the walk starts at the root directory.
+Any other path is
+.I relative
+and starts at the process's current directory.
+An empty path is an error
+.RB ( ENOENT ).
+.PP
+The
+.B *at
+system calls take a directory descriptor, but only
+.B AT_FDCWD
+(the current directory) is supported: another descriptor with a relative
+path fails with
+.BR EINVAL .
+There is no
+.BR chroot :
+every process has the same root.
+.SS Step 2: one component at a time
+The path is split at slashes into components; several slashes in a row
+count as one, and slashes at the end are ignored.
+For each component, in the current directory:
+.IP 1. 4
+The current file must be a directory
+.RB ( ENOTDIR )
+and the process must have search (execute) permission on it
+.RB ( EACCES ).
+.IP 2. 4
+A component longer than 59 bytes is
+.BR ENAMETOOLONG .
+.IP 3. 4
+.B .
+is the directory itself.
+.IP 4. 4
+.B ..
+is its parent.
+At the root of a mounted filesystem,
+.B ..
+leaves it for the parent of the directory it is mounted on, and
+.B ..
+of
+.B /
+is
+.B /
+itself.
+.IP 5. 4
+Otherwise the name is looked up in the directory
+.RB ( ENOENT
+if it is not there).
+.IP 6. 4
+If what was found is a symbolic link, it is followed (step 3).
+.IP 7. 4
+If what was found is a directory with a filesystem mounted on it, the walk
+continues at the root of that filesystem instead.
+.PP
+Calls that create, remove or rename an entry
+.RB ( mkdir ,
+.BR unlink ,
+.BR rmdir ,
+.BR link ,
+.BR rename ,
+.BR symlink ,
+and
+.BR open
+with
+.BR O_CREAT )
+walk only to the directory that holds the last component, then work on that
+name in it; the path
+.B /
+alone is
+.B EEXIST
+for them.
+.SS Step 3: symbolic links
+A symbolic link
+.RB ( symlink (2))
+holds a path.
+When the walk meets one, the link's target takes its place in what is left
+of the path: an absolute target starts again from
+.BR / ,
+a relative one from the directory that holds the link.
+So
+.B ..
+after a link goes to the parent of where the link led, not back where it
+came from.
+.PP
+A link in the middle of a path is always followed.
+A link that is the last component is followed by
+.BR open (2),
+.BR stat (2),
+.BR execve ,
+.BR chdir ,
+.BR chmod ,
+.BR chown ,
+.B truncate
+and
+.BR mount (2),
+but not by
+.B lstat
+.RB ( fstatat
+with
+.BR AT_SYMLINK_NOFOLLOW ),
+.BR readlink (2),
+.BR unlink ,
+.B rename
+or
+.BR symlink ,
+which act on the link itself;
+.B link
+follows it or not as asked.
+.B open
+with
+.B O_NOFOLLOW
+fails with
+.B ELOOP
+on a link.
+.PP
+More than 40 links in one walk (a loop, most likely) is
+.BR ELOOP .
+An empty target is
+.BR ENOENT .
+A link's own permissions are ignored (they are always 0777): what matters
+is the directories searched and the file it leads to.
+.SS Permissions
+Whose permissions count: the process's effective uid and gid.
+Root (uid 0) may do anything, except execute a regular file that has no
+execute bit at all.
+For anyone else exactly one set of bits of the file's mode applies: the
+owner's if the effective uid owns the file, else the group's if the
+effective gid is the file's group, else the others'.
+.PP
+What is checked:
+.TP
+.B each directory walked through
+search
+.RB ( x ).
+.TP
+.B creating or removing an entry
+write and search
+.RB ( wx )
+on the directory that holds it (both directories for
+.BR rename ).
+.TP
+.B open
+read for
+.B O_RDONLY
+and
+.BR O_RDWR ,
+write for
+.BR O_WRONLY ,
+.B O_RDWR
+or
+.BR O_TRUNC .
+A device or
+.I /proc
+file that cannot be written (or read) fails with
+.B EACCES
+for that access mode, even for root.
+.TP
+.B execve
+execute, on a regular file.
+.TP
+.B chmod
+being the owner or root;
+.B chown
+root only.
+.SS Limits
+A path name may be 255 bytes long
+.RB ( PATH_MAX
+is 256 with the terminating NUL), a component 59 bytes
+.RB ( NAME_MAX ),
+a symbolic link's target 255 bytes.
+.SH ERRORS
+.TP
+.B ENOENT
+A component does not exist, the path is empty, or a link's target is
+empty.
+.TP
+.B ENOTDIR
+A component used as a directory is not one.
+.TP
+.B EACCES
+Search permission is missing on a directory on the way, or the requested
+access to the file is not allowed.
+.TP
+.B ENAMETOOLONG
+A component is longer than 59 bytes, or a path, or a path made longer by a
+link, is too long.
+.TP
+.B ELOOP
+More than 40 symbolic links, or a final link with
+.BR O_NOFOLLOW .
+.TP
+.B EEXIST
+The path names
+.B /
+or only
+.B .
+components, for a call that creates an entry.
+.TP
+.B EINVAL
+A relative path with a directory descriptor other than
+.BR AT_FDCWD .
+.SH EXAMPLES
+.EX
+ln \-s /usr/src/eunuchs/kernel /tmp/k
+cd /tmp/k/fs && pwd       # /usr/src/eunuchs/kernel/fs
+ls /tmp/k/..               # /usr/src/eunuchs, not /tmp
+readlink /tmp/k            # the link itself
+.EE
+.SH SEE ALSO
+.BR open (2),
+.BR stat (2),
+.BR symlink (2),
+.BR readlink (2),
+.BR mount (2),
+.BR ln (1),
+.BR efs (5),
+.BR hier (7)
+.SH BUGS
+There are no supplementary groups and no sticky bit.
+.B faccessat
+checks the effective ids, where POSIX says the real ones.
+.B chdir
+does not need search permission on the directory itself.
+.PP
+A path ending in a slash is accepted even when the last component is not a
+directory
+.RB ( /etc/passwd/
+names the file), and a trailing slash does not make a final symbolic link
+be followed.
+.PP
+.B open
+with
+.B O_CREAT
+of a symbolic link whose target does not exist fails with
+.B ENOENT
+instead of creating the target.
+.PP
+Symbolic links exist only on efs: the host directory on
+.I /mnt/host
+shows the Mac's links as regular files, and
+.I /dev
+and
+.I /proc
+have none.

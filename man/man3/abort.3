@@ -1,0 +1,38 @@
+.TH ABORT 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+abort \- end the process abnormally
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.B void abort(void);
+.fi
+.SH DESCRIPTION
+.B abort
+flushes every stdio stream, restores the default action for
+.B SIGABRT
+and sends the process
+.BR SIGABRT ,
+which ends it as if killed by that signal (a shell shows an exit status
+of 134, 128 + 6).
+If the signal is blocked or does not end the process,
+.B abort
+calls
+.B _exit(134)
+instead.
+The
+.BR atexit (3)
+functions are not called.
+.SH RETURN VALUE
+.B abort
+does not return.
+.SH NOTES
+Unlike glibc's, this
+.B abort
+flushes output before it raises the signal, so what the program had
+printed is not lost.
+.SH SEE ALSO
+.BR assert (3),
+.BR exit (3),
+.BR raise (3),
+.BR signal (7)

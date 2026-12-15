@@ -1,0 +1,74 @@
+.TH MSYNC 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+msync \- write a shared file mapping back to its file
+.SH SYNOPSIS
+.nf
+.B #include <sys/mman.h>
+.PP
+.BI "int msync(void *" addr ", size_t " len ", int " flags );
+.fi
+.SH DESCRIPTION
+.B msync
+writes the pages changed through
+.B MAP_SHARED
+file mappings in the range of
+.I len
+bytes (rounded up to whole pages) at the page-aligned address
+.I addr
+back to their files, and waits until they are written.
+Pages of private and anonymous mappings in the range are skipped.
+The pages are made read-only again, so the next write to one marks it
+changed once more.
+.PP
+.I flags
+is
+.B MS_SYNC
+or
+.BR MS_ASYNC ,
+optionally with
+.BR MS_INVALIDATE .
+All three behave the same: there is no queue of pages to leave for later,
+so
+.B MS_ASYNC
+writes at once too, and
+.B MS_INVALIDATE
+has nothing to do, since mappings and
+.BR read (2)
+always share the page cache.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+A
+.I len
+of 0 does nothing and succeeds.
+.SH ERRORS
+.TP
+.B EINVAL
+.I addr
+is not page-aligned, the range goes past the end of the user address space,
+.I flags
+has unknown bits, or both
+.B MS_SYNC
+and
+.BR MS_ASYNC .
+.TP
+.B ENOMEM
+Part of the range is not mapped.
+.TP
+.B EIO
+A page could not be written to the disk.
+.SH NOTES
+This is system call 227, as on Linux for RISC-V.
+.PP
+Changed pages are also written back by
+.BR fsync (2)
+and
+.BR sync (2)
+on the file, before memory is reclaimed, and every 5 seconds.
+.SH SEE ALSO
+.BR mmap (2),
+.BR sync (2)
+.SH BUGS
+Only the first eight shared mappings in the range are written; pages of
+later ones are marked changed and left for the next writeback.

@@ -1,0 +1,60 @@
+.TH CHGRP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+chgrp \- change the group of files
+.SH SYNOPSIS
+.B chgrp
+.RB [ \-R ]
+.I group
+.IR file ...
+.SH DESCRIPTION
+.B chgrp
+sets the group of each
+.I file
+to
+.IR group ,
+which is a group name from
+.I /etc/group
+or a number, leaving the owner alone.
+It uses
+.BR chown (2),
+which only the superuser may call: on Eunuchs not even a file's owner
+can change its group.
+A symbolic link is followed: the file it points to changes.
+.SH OPTIONS
+.TP
+.B \-R
+Change directories and everything in them, recursively.
+.SH FILES
+.TP
+.I /etc/group
+Group names and numbers
+.RB ( group (5)).
+.SH EXIT STATUS
+0 on success; 1 for an unknown group, a file that could not be changed,
+or wrong arguments.
+.SH EXAMPLES
+.EX
+chgrp guest notes.txt
+chgrp \-R 1000 /home/guest/project
+.EE
+.SH SEE ALSO
+.BR chown (1),
+.BR chmod (1),
+.BR groups (1),
+.BR ls (1),
+.BR chown (2),
+.BR group (5)
+.SH BUGS
+With
+.BR \-R ,
+symbolic links to directories are followed too, so a link that points
+back up the tree makes it go round until the names grow too long.
+.PP
+There are no
+.BR \-h ,
+.BR \-v ,
+.BR \-c ,
+.B \-f
+or
+.B \-\-reference
+options.

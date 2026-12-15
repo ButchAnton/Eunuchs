@@ -1,0 +1,67 @@
+.TH REBOOT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+reboot \- restart or power off the machine
+.SH SYNOPSIS
+.nf
+.B #include <sys/reboot.h>
+.PP
+.BI "int reboot(int " how );
+.fi
+.SH DESCRIPTION
+.B reboot
+first writes everything to the disks, as
+.BR sync (2)
+does (file pages changed through shared mappings included), so that every
+write that has returned is on disk.
+Then, according to
+.IR how :
+.TP
+.B RB_AUTOBOOT
+restarts the machine through the firmware (OpenSBI's system reset): the
+firmware, the boot loader and the kernel run again;
+.TP
+.B RB_POWER_OFF
+stops the machine (QEMU exits).
+.PP
+Processes are not told: the call is the last step of
+.BR shutdown (8),
+which has
+.BR init (8)
+end every process first.
+Use
+.BR reboot (8)
+or
+.BR shutdown (8)
+rather than calling it directly.
+.PP
+The kernel logs which process asked.
+.SH RETURN VALUE
+On success the call does not return.
+On failure it returns \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+The caller's effective user ID is not 0.
+.TP
+.B EINVAL
+.I how
+is neither
+.B RB_AUTOBOOT
+nor
+.BR RB_POWER_OFF .
+.SH NOTES
+This is system call 142, as on Linux for RISC-V, with Linux's values for
+.IR how ,
+but with one argument instead of Linux's two magic numbers, command and
+argument.
+There is no
+.B RB_HALT_SYSTEM
+or
+.BR RB_ENABLE_CAD .
+.SH SEE ALSO
+.BR sync (2),
+.BR reboot (8),
+.BR shutdown (8),
+.BR init (8)

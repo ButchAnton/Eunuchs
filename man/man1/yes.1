@@ -1,0 +1,35 @@
+.TH YES 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+yes \- print a line over and over
+.SH SYNOPSIS
+.B yes
+.RI [ string ]
+.SH DESCRIPTION
+.B yes
+writes
+.I string
+(by default
+.BR y )
+and a newline to standard output, again and again, until it is killed.
+It is used to answer every question of a program that asks, or to make
+a stream of data.
+It usually ends when what reads its output exits, and the next write
+raises
+.BR SIGPIPE .
+.SH EXAMPLES
+.EX
+yes | head \-3
+yes "" | head \-100 | wc \-l
+.EE
+.SH SEE ALSO
+.BR head (1),
+.BR signal (7)
+.SH BUGS
+Only the first argument is used; GNU
+.B yes
+prints all of them, separated by spaces.
+Write errors are not checked, so with
+.B SIGPIPE
+ignored,
+.B yes
+runs forever after its reader has gone.

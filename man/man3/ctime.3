@@ -1,0 +1,159 @@
+.TH CTIME 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ctime, ctime_r, asctime, asctime_r, gmtime, gmtime_r, localtime, localtime_r, mktime, timegm, difftime, tzset, tzname, timezone, daylight \- convert between time values and calendar dates
+.SH SYNOPSIS
+.nf
+.B #include <time.h>
+.PP
+.BI "struct tm *gmtime(const time_t *" t );
+.BI "struct tm *gmtime_r(const time_t *" t ", struct tm *" out );
+.BI "struct tm *localtime(const time_t *" t );
+.BI "struct tm *localtime_r(const time_t *" t ", struct tm *" out );
+.BI "time_t mktime(struct tm *" tm );
+.BI "time_t timegm(struct tm *" tm );
+.BI "char *asctime(const struct tm *" tm );
+.BI "char *asctime_r(const struct tm *" tm ", char *" buf );
+.BI "char *ctime(const time_t *" t );
+.BI "char *ctime_r(const time_t *" t ", char *" buf );
+.BI "double difftime(time_t " a ", time_t " b );
+.B void tzset(void);
+.PP
+.B extern char *tzname[2];
+.B extern long timezone;
+.B extern int daylight;
+.fi
+.SH DESCRIPTION
+A
+.I time_t
+counts seconds since 1970-01-01 00:00:00 UTC (it is 64 bits).
+A
+.I "struct tm"
+holds the same moment broken down:
+.PP
+.EX
+struct tm {
+    int tm_sec;         /* seconds, 0\-60 */
+    int tm_min;         /* minutes, 0\-59 */
+    int tm_hour;        /* hours, 0\-23 */
+    int tm_mday;        /* day of the month, 1\-31 */
+    int tm_mon;         /* month, 0\-11 */
+    int tm_year;        /* year \- 1900 */
+    int tm_wday;        /* day of the week, 0\-6, Sunday = 0 */
+    int tm_yday;        /* day of the year, 0\-365 */
+    int tm_isdst;       /* always 0 */
+    long tm_gmtoff;     /* always 0 */
+    const char *tm_zone;/* always "UTC" */
+};
+.EE
+.PP
+Eunuchs has no time zones: local time is UTC.
+So
+.B localtime
+is
+.BR gmtime ,
+.B localtime_r
+is
+.BR gmtime_r ,
+.B mktime
+is
+.BR timegm ,
+both
+.B tzname
+strings are
+.BR UTC ,
+.B timezone
+and
+.B daylight
+are 0, and
+.B tzset
+does nothing; the
+.B TZ
+environment variable is ignored.
+.PP
+.B gmtime
+breaks
+.I *t
+down into a static structure, which the next call overwrites;
+.B gmtime_r
+fills in
+.I *out
+instead.
+.PP
+.B timegm
+and
+.B mktime
+do the reverse: they compute the
+.I time_t
+for the date in
+.I *tm
+(ignoring
+.I tm_wday
+and
+.IR tm_yday ),
+then normalize
+.IR *tm :
+fields out of their range carry over (the 32nd of January becomes the
+1st of February, minute \-1 the last minute of the hour before), and
+.I tm_wday
+and
+.I tm_yday
+are filled in.
+.PP
+.B asctime
+formats a date the traditional way, in 26 bytes including a newline and
+the NUL:
+.IP
+.B "Mon Dec 14 09:05:00 2026\en"
+.PP
+into a static buffer;
+.B asctime_r
+writes into
+.IR buf ,
+which must hold 26 bytes.
+.B ctime
+is
+.BR asctime(localtime(t)) ,
+and
+.B ctime_r
+the same into
+.IR buf .
+.PP
+.B difftime
+returns
+.IR a " \- " b
+in seconds.
+.SH RETURN VALUE
+The conversion functions return a pointer to the structure or string
+(the static one, or the caller's);
+.B mktime
+and
+.B timegm
+return the time.
+None of them fails.
+.SH EXAMPLES
+.EX
+time_t now = time(NULL);
+struct tm tm;
+gmtime_r(&now, &tm);
+tm.tm_mday += 30;               /* thirty days from now */
+time_t later = mktime(&tm);
+fputs(ctime(&later), stdout);
+.EE
+.SH SEE ALSO
+.BR time (3),
+.BR strftime (3),
+.BR clock_gettime (2),
+.BR date (1)
+.SH BUGS
+.B gmtime
+and
+.B gmtime_r
+give wrong dates for times before 1970, and so
+.B timegm
+and
+.B mktime
+normalize those dates wrongly (the returned
+.I time_t
+is right).
+.B tm_isdst
+is ignored and always 0.

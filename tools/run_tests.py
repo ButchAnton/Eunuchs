@@ -562,6 +562,23 @@ def main():
          "fl -> sub/f"),
         ("rm /tmp/sl && ls /tmp/ld/sub", "f"),
         ("file /tmp/dl", "broken symbolic link to nowhere"),
+        ("ln /proc/uptime /proc/up2", "Operation not permitted"),
+        ("mv /dev/null /dev/null2", "Operation not permitted"),
+    ])
+
+    # the manual: man, whatis, apropos over /usr/share/man
+    interactive("manual", [
+        ("man -w gunzip", "/usr/share/man/man1/gunzip.1"),
+        ("man ls | head -1", "LS(1)"),
+        ("man 2 read | grep -c 'RETURN VALUE'", "1"),
+        ("man 3 printf | head -1", "PRINTF(3)"),
+        ("man gunzip | head -1", "GZIP(1)"),
+        ("whatis ls", "ls (1)"),
+        ("apropos 'on-line manual'", "whatis (1)"),
+        ("man nosuchpage", "No manual entry for nosuchpage"),
+        ("man 5 ls", "No manual entry for ls in section 5"),
+        ("man -a intro | grep -c '^INTRO('", "7"),
+        ("MANWIDTH=40 man true | awk 'length > 40' | wc -l", "0"),
     ])
 
     interactive("toolchain and editors", [

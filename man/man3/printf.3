@@ -1,0 +1,341 @@
+.TH PRINTF 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+printf, fprintf, dprintf, sprintf, snprintf, asprintf, vprintf, vfprintf, vdprintf, vsprintf, vsnprintf, vasprintf, fprintf_fd, eprintf \- formatted output
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int printf(const char *" fmt ", ...);"
+.BI "int fprintf(FILE *" f ", const char *" fmt ", ...);"
+.BI "int dprintf(int " fd ", const char *" fmt ", ...);"
+.BI "int sprintf(char *" buf ", const char *" fmt ", ...);"
+.BI "int snprintf(char *" buf ", size_t " size ", const char *" fmt ", ...);"
+.BI "int asprintf(char **" out ", const char *" fmt ", ...);"
+.PP
+.B #include <stdarg.h>
+.PP
+.BI "int vprintf(const char *" fmt ", va_list " ap );
+.BI "int vfprintf(FILE *" f ", const char *" fmt ", va_list " ap );
+.BI "int vdprintf(int " fd ", const char *" fmt ", va_list " ap );
+.BI "int vsprintf(char *" buf ", const char *" fmt ", va_list " ap );
+.BI "int vsnprintf(char *" buf ", size_t " size ", const char *" fmt ", va_list " ap );
+.BI "int vasprintf(char **" out ", const char *" fmt ", va_list " ap );
+.PP
+.BI "int fprintf_fd(int " fd ", const char *" fmt ", ...);"
+.BI "eprintf(" fmt ", ...)"
+.fi
+.SH DESCRIPTION
+These functions write text built from the format string
+.I fmt
+and the arguments that follow it.
+.B printf
+writes to
+.IR stdout ,
+.B fprintf
+to the stream
+.IR f ,
+and
+.B dprintf
+straight to the file descriptor
+.I fd
+(without a stream's buffer; when
+.I fd
+is 1, standard output is flushed first, so the text stays in order).
+.B sprintf
+stores the text, with a terminating NUL, in
+.IR buf ,
+which must be big enough;
+.B snprintf
+stores at most
+.I size
+bytes including the NUL, which it always writes when
+.I size
+is not 0.
+.B asprintf
+allocates a buffer of the right size with
+.BR malloc (3)
+and stores its address in
+.IR *out ;
+free it with
+.BR free (3).
+The
+.B v
+forms take a
+.I va_list
+instead of the arguments themselves.
+.PP
+.B fprintf_fd
+and the macro
+.BR eprintf ,
+which is
+.BR "fprintf_fd(2, ...)" ,
+are Eunuchs additions used by the system's own programs for messages:
+they flush
+.I stdout
+first, then format straight to the descriptor, so an error message
+never overtakes output written before it.
+.SS The format
+Ordinary characters are copied.
+A conversion starts with
+.B %
+and has the form
+.RS
+.BI % "\fR[\fPflags\fR][\fPwidth\fR][\fP" . "precision\fR][\fPlength\fR]\fPconversion"
+.RE
+.PP
+The
+.I flags
+are:
+.TP
+.B \-
+Left-justify within the field (pad on the right).
+.TP
+.B +
+Always print a sign for a signed conversion.
+.TP
+.I space
+Print a space where a positive number has no sign.
+.TP
+.B #
+The alternative form:
+.B 0x
+or
+.B 0X
+before a non-zero
+.B %x
+or
+.BR %X ,
+a leading 0 for
+.BR %o ,
+and for the floating-point conversions a decimal point even with no
+digits after it (and, for
+.BR %g ,
+trailing zeros kept).
+.TP
+.B 0
+Pad with zeros instead of spaces (after the sign and prefix).
+Ignored with
+.BR \- ,
+and for an integer conversion that has a precision.
+.PP
+The
+.I width
+is the minimum field width, a decimal number or
+.BR * ,
+which takes it from an
+.I int
+argument (a negative one means
+.B \-
+and its absolute value).
+The
+.I precision
+is
+.B .
+followed by a number or
+.BR * ;
+it is the minimum number of digits for an integer, the number of digits
+after the point for
+.BR %f " and " %e ,
+the number of significant digits for
+.BR %g ,
+and the maximum number of bytes printed for
+.BR %s .
+A negative
+.B *
+precision counts as none.
+.PP
+The
+.I length
+modifiers are
+.B hh
+.RI ( char ),
+.B h
+.RI ( short ),
+.B l
+.RI ( long ),
+.B ll
+.RI ( "long long" ),
+.B z
+.RI ( size_t ),
+.B t
+.RI ( ptrdiff_t ),
+.B j
+.RI ( intmax_t )
+and
+.B L
+(a
+.I "long double"
+for the floating-point conversions; it is converted to
+.I double
+before it is formatted).
+.PP
+The conversions are:
+.TP
+.BR d ", " i
+A signed decimal integer.
+.TP
+.BR u ", " o ", " x ", " X
+An unsigned integer in decimal, octal, or hexadecimal with lower- or
+upper-case digits.
+.TP
+.B c
+The
+.I int
+argument as one character.
+.TP
+.B s
+A string; a NULL pointer prints
+.BR (null) .
+.TP
+.B p
+A pointer in hexadecimal, always with
+.BR 0x ,
+even for NULL
+.RB ( 0x0 ).
+.TP
+.BR f ", " F
+A double as
+.RB [ \- ] ddd.ddd ,
+with 6 digits after the point unless a precision is given.
+.TP
+.BR e ", " E
+A double as
+.RB [ \- ] d.ddd e \(+- dd ,
+with at least two exponent digits.
+.TP
+.BR g ", " G
+.B %e
+style if the exponent is below \-4 or at least the precision (6 by
+default; 0 counts as 1), otherwise
+.B %f
+style; trailing zeros are removed unless
+.B #
+is given.
+.TP
+.BR a ", " A
+A double in hexadecimal, such as
+.BR 0x1.8p+1 ;
+without a precision, just the digits needed.
+.TP
+.B n
+Store the number of characters written so far in the
+.I int
+that the argument points to.
+.TP
+.B %
+A
+.BR % .
+.PP
+Infinities and NaNs print as
+.B inf
+and
+.B nan
+.RB ( INF " and " NAN
+for the upper-case conversions), with a sign as for a number; the
+.B 0
+flag does not apply to them.
+.SH RETURN VALUE
+The number of characters written (for
+.BR sprintf ,
+.B vsprintf
+and
+.BR asprintf ,
+not counting the NUL).
+.B snprintf
+and
+.B vsnprintf
+return the length the whole text would have had, even if
+.I size
+cut it short, so the text was complete only if the result is less than
+.IR size .
+.BR printf ,
+.BR fprintf ,
+.B dprintf
+and
+.B fprintf_fd
+return \-1 if the stream's error indicator is set afterwards (see
+.BR ferror (3)).
+.B asprintf
+returns \-1 if memory could not be allocated.
+.SH EXAMPLES
+.EX
+char *s;
+printf("%\-8s|%5.2f|%#x|%lu\en", "name", 3.14159, 255, sizeof(long));
+if (asprintf(&s, "%s/%s", dir, file) < 0)
+    perror("asprintf");
+.EE
+.PP
+prints
+.EX
+name    | 3.14|0xff|8
+.EE
+.SH NOTES
+All of these go through one formatter, which is shared with the kernel
+.RI ( lib/printf.c );
+the floating-point conversions and
+.B %n
+exist only in the user-space copy.
+.B snprintf
+and
+.B vsnprintf
+are macros for that formatter's
+.B ksnprintf
+and
+.BR kvsnprintf .
+.B sprintf
+is
+.B vsnprintf
+with a limit of 1 GiB.
+.PP
+Because
+.B snprintf
+returns the untruncated length, code that does
+.B "n += snprintf(buf + n, size \- n, ...)"
+must check that
+.I n
+is still below
+.IR size .
+.PP
+There is no locale: the decimal point is always
+.BR . ,
+and there is no
+.B \(aq
+(thousands) flag.
+Not supported: positional arguments
+.RB ( %1$d ),
+.BR %m ,
+and the wide-character
+.B %lc
+and
+.BR %ls .
+.SH SEE ALSO
+.BR printf (1),
+.BR scanf (3),
+.BR fputs (3),
+.BR stdio (3),
+.BR malloc (3),
+.BR write (2)
+.SH BUGS
+At most 17 significant digits are produced; any further digits asked for
+are zeros, so
+.B %.20f
+of 0.1 ends in zeros and
+.B %f
+of 1e300 is not the exact decimal value of the double, as it is with
+glibc.
+.B %a
+with a precision rounds halfway cases up.
+A conversion produces at most about 350 digits, so a huge precision is
+silently cut.
+.PP
+An unknown conversion is printed as it was written (the
+.B %
+and the character), to make the mistake visible.
+.B %n
+always stores an
+.IR int ,
+whatever its length modifier.
+.PP
+.B vfprintf
+returns \-1 while an earlier error is still set on the stream, even if
+this call wrote everything.

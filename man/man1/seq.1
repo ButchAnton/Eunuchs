@@ -1,0 +1,94 @@
+.TH SEQ 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+seq \- print a sequence of numbers
+.SH SYNOPSIS
+.B seq
+.RB [ \-w ]
+.RB [ \-s
+.IR sep ]
+.RB [ \-f
+.IR format ]
+.RI [ first
+.RI [ increment ]]
+.I last
+.SH DESCRIPTION
+.B seq
+prints the numbers from
+.I first
+to
+.IR last ,
+stepping by
+.IR increment ,
+one per line.
+.I first
+and
+.I increment
+are 1 if they are left out; all three may be negative or have a
+fraction.
+If
+.I increment
+is negative the numbers count down; if
+.I last
+cannot be reached nothing is printed.
+.PP
+The numbers are printed with as many decimal places as the more precise
+of
+.I first
+and
+.I increment
+has:
+.B seq 0 0.25 1
+prints
+.BR 0.00 ,
+.BR 0.25 ,
+\&...
+.BR 1.00 .
+.PP
+Options must come before the numbers; an argument that starts with a
+minus sign followed by a digit or a dot is a number.
+.SH OPTIONS
+.TP
+.B \-w
+Pad the numbers with leading zeros to the same width.
+.TP
+.BI \-s " sep"
+Print
+.I sep
+between the numbers instead of a newline (a newline still ends the
+output).
+.TP
+.BI \-f " format"
+Print each number with the
+.BR printf (3)
+.IR format ,
+which must contain one floating-point conversion such as
+.BR %g ,
+.B %f
+or
+.BR %e ,
+as in
+.BR "seq \-f img%03.0f.png 1 10" .
+.SH EXIT STATUS
+0 on success; 1 for a bad number, an increment of zero, or wrong
+arguments.
+.SH EXAMPLES
+.EX
+seq 5
+seq 10 \-2 0
+seq \-s , 1 5        # 1,2,3,4,5
+seq \-w 8 11         # 08 09 10 11
+for i in $(seq 3); do echo $i; done
+.EE
+.SH SEE ALSO
+.BR printf (1),
+.BR expr (1),
+.BR printf (3)
+.SH BUGS
+The
+.B \-f
+format is not checked: a conversion other than a floating-point one, or
+more than one, prints garbage or worse.
+.PP
+Numbers are held as C doubles, so integers past about 9e15 lose
+precision.
+There are no long options.

@@ -1,0 +1,58 @@
+.TH GETUID 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getuid, geteuid, getgid, getegid \- get user and group IDs
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.B uid_t getuid(void);
+.B uid_t geteuid(void);
+.B gid_t getgid(void);
+.B gid_t getegid(void);
+.fi
+.SH DESCRIPTION
+.B getuid
+returns the caller's real user ID, and
+.B geteuid
+its effective user ID;
+.B getgid
+and
+.B getegid
+return the real and effective group IDs.
+.PP
+The effective IDs decide what the process may do: file permissions are
+checked against them (see
+.BR access (2)),
+new files are owned by them, and an effective user ID of 0 (root) may do
+anything.
+The real IDs say who started the process; they differ from the effective
+ones after running a set-user-ID or set-group-ID program
+.RB ( execve (2)).
+Each process also has a saved user and group ID, which
+.BR setuid (2)
+and
+.BR setgid (2)
+use.
+.SH RETURN VALUE
+The ID.
+These calls cannot fail.
+.SH ERRORS
+None.
+.SH NOTES
+These are system calls 174 to 177, as on Linux for RISC-V.
+.PP
+IDs are 16 bits (0 to 65535).
+A process has no supplementary groups: there is no
+.B getgroups
+or
+.BR setgroups .
+User and group names are in
+.I /etc/passwd
+and
+.IR /etc/group .
+.SH SEE ALSO
+.BR setuid (2),
+.BR setgid (2),
+.BR access (2),
+.BR chown (2),
+.BR execve (2)

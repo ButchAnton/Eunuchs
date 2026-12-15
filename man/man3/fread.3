@@ -1,0 +1,86 @@
+.TH FREAD 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fread, fwrite \- binary stream input and output
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "size_t fread(void *" p ", size_t " size ", size_t " n ", FILE *" f );
+.BI "size_t fwrite(const void *" p ", size_t " size ", size_t " n ", FILE *" f );
+.fi
+.SH DESCRIPTION
+.B fread
+reads up to
+.I n
+items of
+.I size
+bytes each from the stream
+.I f
+into
+.IR p .
+It takes what is in the stream's buffer first; a request of
+.B BUFSIZ
+(4096) bytes or more beyond that is read straight into
+.IR p ,
+without going through the buffer.
+It stops early at the end of the file or on an error.
+.PP
+.B fwrite
+writes
+.I n
+items of
+.I size
+bytes each from
+.I p
+to
+.IR f ,
+through the buffer.
+.SH RETURN VALUE
+.B fread
+returns the number of whole items read, which is less than
+.I n
+at the end of the file or after an error; use
+.BR feof (3)
+and
+.BR ferror (3)
+to tell which.
+A partial item at the end is stored but not counted.
+.PP
+.B fwrite
+returns
+.IR n ,
+or 0 if anything could not be written.
+Both return 0 if
+.I size
+or
+.I n
+is 0.
+.SH ERRORS
+The errors of
+.BR read (2)
+and
+.BR write (2);
+.B EBADF
+for writing a stream opened only for reading.
+.SH EXAMPLES
+.EX
+char buf[512];
+size_t n;
+while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+    fwrite(buf, 1, n, out);
+.EE
+.SH SEE ALSO
+.BR read (2),
+.BR write (2),
+.BR fgets (3),
+.BR fputs (3),
+.BR ferror (3),
+.BR stdio (3)
+.SH BUGS
+.B fread
+does not check
+.IB size " * " n
+for overflow.
+.B fwrite
+returns 0 rather than the number of items written when an error stops
+it part way.

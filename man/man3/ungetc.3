@@ -1,0 +1,60 @@
+.TH UNGETC 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ungetc \- push a character back onto a stream
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int ungetc(int " c ", FILE *" f );
+.fi
+.SH DESCRIPTION
+.B ungetc
+pushes the byte
+.I c
+(converted to
+.IR "unsigned char" )
+back onto the input stream
+.IR f ,
+so that the next read returns it.
+It clears the end-of-file indicator.
+The file itself is not changed.
+.PP
+If
+.I c
+is the byte just read and it is still in the stream's buffer,
+.B ungetc
+simply backs up over it; this can be repeated, which gives as many
+characters of pushback as were read from the buffer.
+.BR scanf (3)
+relies on this when it reads ahead: for
+.B %d
+on
+.BR 12abc ,
+it reads
+.B 12abc
+and pushes
+.B abc
+back.
+Otherwise one character is kept aside, and a second
+.B ungetc
+before it has been read fails.
+.PP
+.BR fseek (3)
+discards what was pushed back.
+.SH RETURN VALUE
+.IR c ,
+or
+.B EOF
+if
+.I c
+is
+.B EOF
+or there is no room to push it back.
+.SH SEE ALSO
+.BR fgets (3),
+.BR scanf (3),
+.BR stdio (3)
+.SH BUGS
+Pushing back a character other than the one just read works only once
+until it is read again; ISO C promises only one character of pushback
+anyway.

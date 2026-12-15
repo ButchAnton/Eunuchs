@@ -1,0 +1,115 @@
+.TH TIMEOUT 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+timeout \- run a command with a time limit
+.SH SYNOPSIS
+.B timeout
+.RB [ \-s
+.IR signal ]
+.RB [ \-k
+.IR duration ]
+.RB [ \-\-preserve\-status ]
+.RB [ \-\-foreground ]
+.I duration command
+.RI [ argument ...]
+.SH DESCRIPTION
+.B timeout
+runs
+.I command
+(found through
+.BR PATH )
+and waits for it.
+If it is still running after
+.IR duration ,
+.B timeout
+sends it a signal,
+.B SIGTERM
+unless
+.B \-s
+says otherwise, followed by
+.B SIGCONT
+so that a stopped command sees it.
+.PP
+A
+.I duration
+is a number, possibly with a fraction, followed by an optional unit:
+.B s
+(seconds, the default),
+.B m
+(minutes),
+.B h
+(hours) or
+.B d
+(days).
+A duration of 0 means no limit.
+.PP
+While it waits,
+.B timeout
+passes on
+.BR SIGINT ,
+.B SIGTERM
+and
+.B SIGHUP
+to the command.
+.SH OPTIONS
+Each option is a separate argument.
+.TP
+.BI \-s " signal"
+Send
+.I signal
+on timeout: a name, with or without
+.B SIG
+and in either case
+.RB ( KILL ,
+.BR sigint ),
+or a number.
+.TP
+.BI \-k " duration"
+If the command is still running
+.I duration
+after the first signal, send it
+.BR SIGKILL .
+.TP
+.B \-\-preserve\-status
+On timeout, exit with the command's own status instead of 124.
+.TP
+.B \-\-foreground
+Accepted for compatibility; it changes nothing.
+.SH EXIT STATUS
+.TP
+.B 124
+The command timed out (and
+.B \-\-preserve\-status
+was not given).
+.TP
+.B 125
+.B timeout
+itself failed: bad arguments, a bad signal or duration, or no process
+could be made.
+.TP
+.B 126
+The command was found but could not be run.
+.TP
+.B 127
+The command was not found.
+.PP
+Otherwise, the command's exit status, or 128 plus the signal number if a
+signal ended it.
+.SH EXAMPLES
+.EX
+timeout 5 nc host 80
+timeout \-s INT 1.5m make
+timeout \-k 2 10 ./stuck
+.EE
+.SH SEE ALSO
+.BR kill (1),
+.BR sleep (1),
+.BR nohup (1),
+.BR signal (7)
+.SH BUGS
+Options cannot be joined to their values
+.RB ( \-sKILL )
+and there are no long forms of
+.B \-s
+and
+.BR \-k .
+The command is polled every 10 milliseconds.

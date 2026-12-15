@@ -1,0 +1,98 @@
+.TH CUT 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+cut \- select parts of each line
+.SH SYNOPSIS
+.B cut \-b
+.I list
+.RI [ file ...]
+.br
+.B cut \-c
+.I list
+.RI [ file ...]
+.br
+.B cut \-f
+.I list
+.RB [ \-d
+.IR delim ]
+.RB [ \-s ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B cut
+writes the selected bytes or fields of each line of the
+.IR file s
+(standard input if there are none, or for
+.BR \- )
+to standard output, one output line per input line.
+.PP
+A
+.I list
+is a comma-separated list of numbers and ranges, counted from 1:
+.I n
+selects one,
+.IB n \- m
+those from
+.I n
+to
+.IR m ,
+.BI \- m
+those from 1 to
+.IR m ,
+and
+.IB n \-
+those from
+.I n
+to the end of the line.
+The parts are written in the order they appear in the line, whatever the
+order of the list, and each at most once.
+Up to 64 ranges may be given.
+.SH OPTIONS
+.TP
+.BI \-b " list"
+Select bytes.
+.TP
+.BI \-c " list"
+Select characters; the same as
+.B \-b
+(a character is a byte).
+.TP
+.BI \-f " list"
+Select fields, separated by the delimiter.
+The selected fields are written with the delimiter between them.
+A line with no delimiter in it is written whole, unless
+.BR \-s .
+.TP
+.BI \-d " delim"
+The field delimiter is the single character
+.I delim
+instead of a tab.
+.TP
+.B \-s
+With
+.BR \-f ,
+leave out lines that have no delimiter.
+.SH EXIT STATUS
+0, or 1 if a file could not be opened, 2 for a bad option or list.
+.SH EXAMPLES
+.EX
+cut \-d: \-f1,7 /etc/passwd
+cut \-c1\-8 file
+ls \-l | cut \-c 2\-10
+.EE
+.SH SEE ALSO
+.BR paste (1),
+.BR awk (1),
+.BR sed (1)
+.SH BUGS
+.B \-c
+counts bytes, so it splits multi-byte UTF-8 characters.
+There is no
+.B \-n
+or
+.BR \-\-complement ,
+and no output delimiter of its own.
+Giving more than one of
+.BR \-b ,
+.B \-c
+and
+.B \-f
+uses the last one, with the lists of all of them combined.

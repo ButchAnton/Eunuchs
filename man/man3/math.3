@@ -1,0 +1,316 @@
+.TH MATH 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+math, sqrt, cbrt, hypot, exp, exp2, expm1, log, log2, log10, log1p, pow, sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, fabs, floor, ceil, trunc, round, lround, rint, lrint, nearbyint, fmod, remainder, modf, frexp, ldexp, scalbn, copysign, fmin, fmax, fdim, fma, fpclassify, isnan, isinf, isfinite, isnormal, signbit, fabsf, sqrtf, floorf, ceilf, sinf, cosf, powf, expf, logf, sqrtl, ldexpl, frexpl \- mathematical functions
+.SH SYNOPSIS
+.nf
+.B #include <math.h>
+.PP
+.BI "double sqrt(double " x );
+.BI "double cbrt(double " x );
+.BI "double hypot(double " x ", double " y );
+.PP
+.BI "double exp(double " x );
+.BI "double exp2(double " x );
+.BI "double expm1(double " x );
+.BI "double log(double " x );
+.BI "double log2(double " x );
+.BI "double log10(double " x );
+.BI "double log1p(double " x );
+.BI "double pow(double " x ", double " y );
+.PP
+.BI "double sin(double " x );
+.BI "double cos(double " x );
+.BI "double tan(double " x );
+.BI "double asin(double " x );
+.BI "double acos(double " x );
+.BI "double atan(double " x );
+.BI "double atan2(double " y ", double " x );
+.BI "double sinh(double " x );
+.BI "double cosh(double " x );
+.BI "double tanh(double " x );
+.PP
+.BI "double fabs(double " x );
+.BI "double floor(double " x );
+.BI "double ceil(double " x );
+.BI "double trunc(double " x );
+.BI "double round(double " x );
+.BI "long lround(double " x );
+.BI "double rint(double " x );
+.BI "long lrint(double " x );
+.BI "double nearbyint(double " x );
+.BI "double fmod(double " x ", double " y );
+.BI "double remainder(double " x ", double " y );
+.BI "double modf(double " x ", double *" ip );
+.BI "double frexp(double " x ", int *" exp );
+.BI "double ldexp(double " x ", int " exp );
+.BI "double scalbn(double " x ", int " exp );
+.BI "double copysign(double " x ", double " y );
+.BI "double fmin(double " x ", double " y );
+.BI "double fmax(double " x ", double " y );
+.BI "double fdim(double " x ", double " y );
+.BI "double fma(double " x ", double " y ", double " z );
+.PP
+.BI "float fabsf(float " x );
+.BI "float sqrtf(float " x );
+.BI "float floorf(float " x );
+.BI "float ceilf(float " x );
+.BI "float sinf(float " x );
+.BI "float cosf(float " x );
+.BI "float powf(float " x ", float " y );
+.BI "float expf(float " x );
+.BI "float logf(float " x );
+.PP
+.BI "long double sqrtl(long double " x );
+.BI "long double ldexpl(long double " x ", int " exp );
+.BI "long double frexpl(long double " x ", int *" exp );
+.PP
+.BI "int fpclassify(" x );
+.BI "int isnan(" x );
+.BI "int isinf(" x );
+.BI "int isfinite(" x );
+.BI "int isnormal(" x );
+.BI "int signbit(" x );
+.fi
+.SH DESCRIPTION
+These are the usual C functions.
+All of them are in
+.IR libc.a :
+there is no separate
+.IR libm ,
+and no
+.B \-lm
+is needed.
+.SS Roots, powers and logarithms
+.TP
+.BR sqrt ", " cbrt
+The square root (by the processor's
+.B fsqrt.d
+instruction) and the cube root.
+.TP
+.B hypot
+The length of the hypotenuse,
+.RI sqrt( x \(ha2
++
+.IR y \(ha2),
+without overflow in the squares.
+.TP
+.BR exp ", " exp2 ", " expm1
+.IR e \(ha x ,
+2\(ha\fIx\fP, and
+.IR e \(ha x
+\- 1, accurate for small
+.IR x .
+.TP
+.BR log ", " log2 ", " log10 ", " log1p
+The natural, base-2 and base-10 logarithms, and log(1 +
+.IR x ).
+.TP
+.B pow
+.IR x \(ha y .
+An integer
+.I y
+up to 64 in magnitude is computed by repeated multiplication.
+.SS Trigonometry
+.TP
+.BR sin ", " cos ", " tan
+of
+.I x
+in radians.
+.TP
+.BR asin ", " acos ", " atan
+The inverse functions, in [\-pi/2, pi/2] (for
+.BR acos ,
+[0, pi]).
+.TP
+.B atan2
+The angle of the point
+.RI ( x ,
+.IR y ),
+in [\-pi, pi], with the signs of both arguments choosing the quadrant.
+.TP
+.BR sinh ", " cosh ", " tanh
+The hyperbolic functions.
+.SS Rounding and remainders
+.TP
+.BR floor ", " ceil ", " trunc
+Round down, up, and toward zero.
+.TP
+.BR round ", " lround
+Round to the nearest integer, halfway cases away from zero.
+.TP
+.BR rint ", " lrint ", " nearbyint
+Round to the nearest integer, halfway cases to the even one (there are
+no other rounding modes).
+.TP
+.B fmod
+The remainder of
+.IR x / y
+with the sign of
+.IR x ,
+computed exactly.
+.TP
+.B remainder
+The remainder of
+.IR x / y
+with the quotient rounded to the nearest integer (halfway to even), so
+in [\-|\fIy\fP|/2, |\fIy\fP|/2].
+.TP
+.B modf
+Splits
+.I x
+into an integer part, stored in
+.IR *ip ,
+and a fraction, returned; both have the sign of
+.IR x .
+.SS Manipulation
+.TP
+.B frexp
+Splits
+.I x
+into a fraction in [0.5, 1), returned, and a power of two, stored in
+.IR *exp .
+.TP
+.BR ldexp ", " scalbn
+.I x
+times 2\(ha\fIexp\fP.
+.TP
+.B copysign
+.I x
+with the sign of
+.IR y .
+.TP
+.BR fabs
+The absolute value.
+.TP
+.BR fmin ", " fmax
+The smaller and larger of two values; if one is a NaN, the other.
+.TP
+.B fdim
+.IR x " \- " y
+if positive, otherwise 0.
+.TP
+.B fma
+.IR x " * " y " + " z .
+.SS Float and long double versions
+The
+.B float
+functions are the
+.B double
+ones with their results converted, except
+.BR sqrtf ,
+which uses
+.BR fsqrt.s .
+.BR sqrtl ,
+.B ldexpl
+and
+.B frexpl
+are the only
+.I "long double"
+functions.
+.SS Classification
+These are macros that take any floating type.
+.B fpclassify
+returns
+.BR FP_NAN ,
+.BR FP_INFINITE ,
+.BR FP_ZERO ,
+.B FP_SUBNORMAL
+or
+.BR FP_NORMAL ;
+.BR isnan ,
+.BR isinf ,
+.BR isfinite ,
+.B isnormal
+and
+.B signbit
+test for one of those classes, or the sign bit.
+.SS Constants
+.B HUGE_VAL
+(positive infinity as a
+.IR double ),
+.BR HUGE_VALF ,
+.BR INFINITY ,
+.BR NAN ,
+and
+.BR M_E ,
+.BR M_LOG2E ,
+.BR M_LOG10E ,
+.BR M_LN2 ,
+.BR M_LN10 ,
+.BR M_PI ,
+.BR M_PI_2 ,
+.BR M_PI_4 ,
+.BR M_1_PI ,
+.BR M_2_PI ,
+.B M_SQRT2
+and
+.BR M_SQRT1_2 .
+.SH RETURN VALUE
+The result.
+Outside a function's domain (the square root or logarithm of a negative
+number,
+.B asin
+of 2,
+.B fmod
+by 0, a negative number to a fractional power) the result is a NaN;
+log(0) is \-\fBHUGE_VAL\fP, and a result too large is
+.BR \(+-HUGE_VAL .
+A NaN argument gives a NaN.
+.SH ERRORS
+None:
+.I errno
+is never set, and there are no floating-point exception flags to test.
+.SH EXAMPLES
+.EX
+double r = hypot(3, 4);                 /* 5 */
+double a = atan2(1, \-1) * 180 / M_PI;   /* 135 */
+printf("%.17g\en", sin(M_PI / 6));      /* 0.49999999999999994 */
+.EE
+.SH NOTES
+Each function reduces its argument, then sums a series in 128-bit
+.I "long double"
+arithmetic, and rounds the result to
+.IR double ;
+results are correct to the last bit or two.
+On RISC-V,
+.I "long double"
+arithmetic is done in software, so these functions are much slower than
+a usual libm: fine for occasional use, poor in a numerical inner loop.
+.PP
+The library uses no floating-point built-ins of the compiler, so GCC and
+.BR tcc (1)
+compile it to the same results; under tcc,
+.B HUGE_VAL
+and
+.B INFINITY
+are constants that overflow to infinity.
+.SH SEE ALSO
+.BR strtod (3),
+.BR printf (3)
+.SH BUGS
+Arguments of
+.BR sin ,
+.B cos
+and
+.B tan
+above 2\(ha60 are reduced modulo 2*pi with only the precision of a
+.IR "long double" ,
+so for example
+.B sin(1e300)
+is not correctly rounded.
+.B log1p
+loses about three digits for |\fIx\fP| from 1e\-5 up, and
+.B log
+of a number near 1e308 is slow.
+.B fma
+is computed in
+.IR "long double" ,
+not fused, so it is not always correctly rounded.
+.B lround
+and
+.B lrint
+of a value that does not fit a
+.I long
+are undefined, and
+.B isnan
+evaluates its argument twice.

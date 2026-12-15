@@ -1,0 +1,254 @@
+.TH OPEN 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+open, openat, creat \- open or create a file
+.SH SYNOPSIS
+.nf
+.B #include <fcntl.h>
+.PP
+.BI "int open(const char *" path ", int " flags );
+.BI "int open(const char *" path ", int " flags ", int " mode );
+.BI "int creat(const char *" path ", int " mode );
+.PP
+/* no libc wrapper: */
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_openat, int " dirfd ", const char *" path ", int " flags ,
+.BI "               int " mode ", 0, 0);"
+.fi
+.SH DESCRIPTION
+.B open
+opens the file
+.I path
+and returns a new file descriptor for it: the lowest number not in use
+(each process has 32, 0 to 31).
+The descriptor has its own file offset, starting at 0, and is shared with
+copies made by
+.BR dup (2)
+and
+.BR fork (2).
+Symbolic links in
+.I path
+are followed (see
+.BR path_resolution (7)).
+.PP
+.I flags
+is one of
+.B O_RDONLY
+(read only),
+.B O_WRONLY
+(write only) or
+.B O_RDWR
+(both), or'd with any of:
+.TP
+.B O_CREAT
+If the file does not exist, create it as a regular file with permissions
+.I mode
+less the process's
+.BR umask (2),
+owned by the caller's effective user and group IDs.
+Creating needs write and search permission on the directory.
+.TP
+.B O_EXCL
+With
+.BR O_CREAT ,
+fail with
+.B EEXIST
+if the file exists already.
+.TP
+.B O_TRUNC
+If the file is a regular file opened for writing, cut it to length 0.
+.TP
+.B O_APPEND
+Every
+.BR write (2)
+goes to the end of the file.
+.TP
+.B O_NONBLOCK
+Calls on the descriptor fail with
+.B EAGAIN
+instead of waiting (sockets only; see
+.BR fcntl (2)).
+.TP
+.B O_DIRECTORY
+Fail with
+.B ENOTDIR
+unless
+.I path
+is a directory.
+.TP
+.B O_NOFOLLOW
+Do not follow a symbolic link in the last component of
+.IR path :
+fail with
+.B ELOOP
+if it is one.
+.TP
+.B O_CLOEXEC
+Set the descriptor's close-on-exec flag
+.RB ( FD_CLOEXEC ),
+so that
+.BR execve (2)
+closes it.
+.PP
+Opening needs read permission for reading and write permission for
+writing or for
+.BR O_TRUNC .
+A directory can only be opened read only (to read it with
+.BR getdents64 (2)).
+.PP
+.B creat
+is
+.B open
+with
+.BR "O_WRONLY | O_CREAT | O_TRUNC" .
+.PP
+.B openat
+is
+.B open
+for a path relative to the directory open as
+.IR dirfd .
+On Eunuchs
+.I dirfd
+must be
+.BR AT_FDCWD ,
+meaning the working directory, unless
+.I path
+is absolute.
+.PP
+Opening a device in
+.I /dev
+.RB ( tty (4),
+.BR null (4),
+.BR disk (4))
+gives a descriptor on that device; opening
+.I /dev/tty
+gives the caller's controlling terminal.
+Opening a file in
+.I /proc
+.RB ( proc (5))
+makes a snapshot of its contents that later reads return.
+.SH RETURN VALUE
+The new file descriptor, or \-1 with
+.I errno
+set.
+.B __syscall
+returns the descriptor, or the negated error number (it does not set
+.IR errno ).
+.SH ERRORS
+.TP
+.B EACCES
+Permission is denied: to search a directory of
+.IR path ,
+to create the file in its directory, or to open the file as asked.
+Also for opening a read-only device or
+.I /proc
+file for writing.
+.TP
+.B EEXIST
+.B O_CREAT
+and
+.B O_EXCL
+were given, and the file exists.
+.TP
+.B EFAULT
+.I path
+is not readable memory of the process.
+.TP
+.B EINVAL
+.I dirfd
+is not
+.B AT_FDCWD
+and
+.I path
+is relative.
+.TP
+.B EISDIR
+.I path
+is a directory, and writing was asked for.
+.TP
+.B ELOOP
+.B O_NOFOLLOW
+was given and the last component is a symbolic link, or more than 40
+symbolic links were met resolving
+.IR path .
+.TP
+.B EMFILE
+The process has 32 descriptors open already.
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A directory in
+.I path
+does not exist, or the file does not exist and
+.B O_CREAT
+was not given, or
+.I path
+is empty.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one, or
+.B O_DIRECTORY
+was given and the file is not a directory.
+.TP
+.B ENOSPC
+The filesystem has no free inode or block for the new file.
+.TP
+.B ENXIO
+.I path
+is
+.I /dev/tty
+and the process has no controlling terminal.
+.TP
+.B EPERM
+The file would be created, or truncated, on a filesystem that does not
+allow it
+.RI ( /dev ,
+.IR /proc ).
+.TP
+.B ESTALE
+The file was removed on the host (a 9p filesystem).
+.TP
+.B EIO
+The disk could not be read, or the file's inode is bad.
+.TP
+.B ENOMEM
+The kernel is out of memory.
+.SH NOTES
+.B openat
+is system call 56, as on Linux for RISC-V; libc's
+.B open
+calls it with
+.BR AT_FDCWD .
+There is no separate
+.B open
+system call, as on Linux for RISC-V.
+.PP
+.B O_SYNC
+and the other Linux flags not listed here are not defined.
+.SH SEE ALSO
+.BR close (2),
+.BR read (2),
+.BR write (2),
+.BR lseek (2),
+.BR fcntl (2),
+.BR dup (2),
+.BR stat (2),
+.BR umask (2),
+.BR fopen (3),
+.BR path_resolution (7)
+.SH BUGS
+.B O_TRUNC
+with
+.B O_RDONLY
+still needs write permission, but truncates nothing.
+.PP
+.I dirfd
+other than
+.B AT_FDCWD
+is not supported.

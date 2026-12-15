@@ -1,0 +1,325 @@
+.TH SIGNAL 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+signal \- the signals and what sends them
+.SH SYNOPSIS
+.B #include <signal.h>
+.SH DESCRIPTION
+A signal is a small message to a process: a number from 1 to 31.
+The kernel sends one when a process faults or a terminal key is typed, and
+a process sends one with
+.BR kill (2)
+(and the
+.BR kill (1)
+command).
+The numbers are Linux's, from
+.IR lib/include/uapi/signal.h .
+.PP
+For each signal a process either takes the
+.I default action
+.RB ( SIG_DFL ),
+ignores it
+.RB ( SIG_IGN ),
+or runs a handler, as set with
+.BR sigaction (2)
+or
+.BR signal (3).
+A blocked signal
+.RB ( sigprocmask (2))
+stays pending until it is unblocked.
+.B SIGKILL
+and
+.B SIGSTOP
+cannot be caught, ignored or blocked.
+.PP
+The default actions are:
+.TP
+.B Term
+The process ends, killed by the signal; its parent sees
+.B WIFSIGNALED
+and the shell shows 128 plus the number as the status.
+.TP
+.B Core
+The same, with the core flag set in the wait status (no core file is
+written).
+When the signal comes from a fault, the kernel logs a report: the cause,
+the registers, a symbolized backtrace and the memory map
+.RB ( dmesg (1)).
+.TP
+.B Ign
+Nothing happens; the signal is thrown away.
+.TP
+.B Stop
+The process stops until it gets
+.BR SIGCONT ;
+its parent gets
+.B SIGCHLD
+and sees it with
+.BR WUNTRACED .
+.TP
+.B Cont
+A stopped process continues; one that is running is not affected.
+.SS The signals
+.TP
+.BR SIGHUP " 1 Term"
+Hangup.
+Sent by
+.BR init (8)
+to every process when the system shuts down, and by
+.BR esh (1)
+to its jobs when it exits (option
+.BR hup ).
+Never sent by the terminal, which cannot hang up.
+.B nohup
+ignores it.
+.TP
+.BR SIGINT " 2 Term"
+Interrupt: the terminal's
+.B ^C
+.RB ( VINTR )
+sends it to the foreground process group
+.RB ( tty (4)).
+.TP
+.BR SIGQUIT " 3 Core"
+Quit: the terminal's
+.B ^\e
+.RB ( VQUIT )
+sends it to the foreground process group.
+.TP
+.BR SIGILL " 4 Core"
+Illegal instruction: the program executed an instruction that does not
+exist or is not allowed in user mode.
+.TP
+.BR SIGTRAP " 5 Core"
+Breakpoint: the program executed
+.BR ebreak ,
+or, if it is being traced
+.RB ( ptrace (2)),
+it has just called
+.BR execve .
+A debugger such as
+.BR db (1)
+sees it instead of the program dying.
+.TP
+.BR SIGABRT " 6 Core"
+Abort: sent by a process to itself with
+.BR abort ,
+which a failed
+.B assert
+calls.
+.TP
+.BR SIGBUS " 7 Core"
+Bus error: a misaligned access the hardware would not do, a touch of a
+mapped file beyond its end, or a page that could not be had: no memory
+left (with swap full too) or an I/O error reading it back from swap or the
+file.
+.TP
+.BR SIGFPE " 8 Core"
+Arithmetic error.
+Never sent by the kernel: RISC-V does not trap on division by zero or
+floating-point errors.
+.TP
+.BR SIGKILL " 9 Term"
+Kill, which cannot be stopped.
+.B kill \-9
+sends it, as do
+.BR init (8)
+to whatever is left 5 seconds after asking everything to stop at shutdown,
+the monitor's
+.B kill
+command
+.RB ( monitor (7)),
+and a debugger's
+.BR PTRACE_KILL .
+.TP
+.BR SIGUSR1 " 10 Term"
+For programs to use.
+Sent to
+.BR init (8),
+it reboots the system
+.RB ( reboot (8)).
+.TP
+.BR SIGSEGV " 11 Core"
+Segmentation violation: a load, store or jump to an address that is not
+mapped or not allowed (writing read-only memory, executing data, touching
+the kernel).
+Also how the kernel kills a process whose signal handler it cannot start,
+for instance after a stack overflow.
+.TP
+.BR SIGUSR2 " 12 Term"
+For programs to use.
+Sent to
+.BR init (8),
+it powers the system off
+.RB ( shutdown (8),
+.BR poweroff ,
+.BR halt ).
+.TP
+.BR SIGPIPE " 13 Term"
+Broken pipe: a write to a pipe nobody can read any more, or a send on a TCP
+connection that was reset or shut down (unless the call says
+.BR MSG_NOSIGNAL ).
+The write fails with
+.B EPIPE
+if the signal is caught or ignored.
+.TP
+.BR SIGALRM " 14 Term"
+Alarm clock.
+There is no
+.B alarm
+or timer that sends it; only
+.BR kill (2)
+does.
+.TP
+.BR SIGTERM " 15 Term"
+Terminate: the polite request to stop.
+The default of
+.BR kill (1),
+.BR pkill ,
+.B killall
+and
+.BR timeout ;
+.BR init (8)
+sends it to every process at shutdown.
+.TP
+.BR SIGCHLD " 17 Ign"
+Child status changed: sent to a parent when a child exits or stops, and to
+a debugger when the process it traces stops.
+.BR init (8)
+and
+.BR esh (1)
+catch it to reap their children.
+.TP
+.BR SIGCONT " 18 Cont"
+Continue.
+.BR esh (1)
+sends it with
+.B fg
+and
+.BR bg ,
+and
+.BR init (8)
+at shutdown so that stopped processes can end.
+A stopped process continues as soon as it is sent, even if it is blocked
+or ignored.
+.TP
+.BR SIGSTOP " 19 Stop"
+Stop, which cannot be caught.
+.B kill \-STOP
+sends it, and so does
+.B PTRACE_ATTACH
+to the process it attaches to.
+.TP
+.BR SIGTSTP " 20 Stop"
+Terminal stop: the terminal's
+.B ^Z
+.RB ( VSUSP )
+sends it to the foreground process group.
+.TP
+.BR SIGTTIN " 21 Stop"
+A process in a background process group tried to read from the terminal; it
+is sent to that whole group
+.RB ( tty (4)).
+If the process ignores or blocks it, the read fails with
+.B EIO
+instead.
+.TP
+.BR SIGTTOU " 22 Stop"
+Background write to the terminal.
+Never sent by the kernel: background jobs may write.
+.TP
+.BR SIGWINCH " 28 Ign"
+The terminal's size changed.
+Never sent by the kernel: the serial console cannot report a new size.
+.PP
+The other numbers (16, 23\(en27, 29\(en31) have no names; they can be
+sent, and their default action is
+.BR Term .
+.SS Handlers
+A handler runs on the process's stack, in a frame the kernel builds, and
+returns through
+.BR sigreturn (2)
+(the C library arranges it).
+While it runs, the signals in its
+.I sa_mask
+are blocked, and so is the signal itself unless
+.B SA_NODEFER
+is given;
+.B SA_RESETHAND
+puts back the default action after one delivery.
+.PP
+A signal that arrives while a process waits in a system call (reading a
+terminal or a pipe, waiting for a child, sleeping) interrupts the call.
+If a handler runs, the call fails with
+.BR EINTR ,
+or with
+.B SA_RESTART
+is started again after the handler returns.
+If no handler runs (the process was stopped and continued, or the signal
+was ignored), the call starts again by itself.
+.B sigsuspend
+always returns early, with
+.BR EINTR .
+.SS Sending
+.BR kill (2)
+with a positive pid sends to that process; with 0, to the caller's process
+group; with \-1, to every process but init and the caller (root only); with
+a negative pid, to that process group.
+Only root may signal
+.BR init ;
+any other process may be signalled by anyone (see
+.BR BUGS ).
+Signal 0 only checks that the process exists.
+.PP
+.B kill \-l
+lists the names.
+The signals pending, blocked, caught and ignored by a process are in
+.IR /proc/ pid /status
+.RB ( proc (5)).
+.SH SEE ALSO
+.BR kill (1),
+.BR kill (2),
+.BR sigaction (2),
+.BR sigprocmask (2),
+.BR sigreturn (2),
+.BR signal (3),
+.BR tty (4),
+.BR proc (5),
+.BR esh (1)
+.SH BUGS
+There is no
+.BR SA_SIGINFO ,
+no
+.BR SA_ONSTACK
+(and so no alternate signal stack: a stack overflow cannot be caught),
+and
+.B SA_NOCLDSTOP
+is ignored.
+Signals are not queued: two of the same kind before delivery count as one.
+.PP
+There are no permission checks on signals: any user can stop or kill any
+process but init.
+.PP
+No signal is sent on terminal hangup, background write, window change,
+timer expiry or arithmetic error.
+.PP
+The
+.B kill
+command knows only the names
+.BR HUP ,
+.BR INT ,
+.BR QUIT ,
+.BR KILL ,
+.BR USR1 ,
+.BR SEGV ,
+.BR USR2 ,
+.BR PIPE ,
+.BR ALRM ,
+.BR TERM ,
+.BR CHLD ,
+.BR CONT ,
+.B STOP
+and
+.BR TSTP ;
+give the others by number (the shell's own
+.B kill
+knows them all).

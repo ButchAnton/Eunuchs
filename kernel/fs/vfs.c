@@ -1094,6 +1094,11 @@ int vfs_link(const char *oldpath, const char *newpath, bool follow)
         iput(dp);
         return -EXDEV;
     }
+    if (!sb->ops->link || !sb->ops->write_inode) {
+        iput(ip);
+        iput(dp);
+        return -EPERM;                  /* devfs, procfs */
+    }
     mutex_lock(&sb->ns_lock);
     fs_begin_op(sb);
     ilock(dp);
@@ -1173,6 +1178,11 @@ int vfs_rename(const char *oldpath, const char *newpath)
         iput(odp);
         iput(ndp);
         return -EINVAL;
+    }
+    if (!sb->ops->rename && (!sb->ops->link || !sb->ops->unlink || !sb->ops->write_inode)) {
+        iput(odp);
+        iput(ndp);
+        return -EPERM;                  /* devfs, procfs */
     }
 
     mutex_lock(&sb->ns_lock);

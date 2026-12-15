@@ -1,0 +1,137 @@
+.TH SWAPON 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+swapon, swapoff \- show, start or stop using swap space
+.SH SYNOPSIS
+.B swapon
+.br
+.B swapon
+.RI [ volume | \fB\-a\fP ]
+.br
+.B swapoff
+.RI [ volume | \fB\-a\fP ]
+.SH DESCRIPTION
+Swap space is a disk volume where the kernel writes pages of processes'
+memory that have not been used for a while, to make room when memory is
+short, and reads them back when they are touched again.
+The disk image has a 128 MiB partition named
+.B swap
+for it, and the kernel uses it from boot on (unless the
+.B noswap
+boot option is given,
+.BR bootparam (7)).
+.PP
+.B swapon
+alone shows the swap space in use and how much of it is used, in KiB:
+.PP
+.EX
+VOLUME     LABEL          SIZE       USED       PEAK  USE%
+disk0p5    swap        131068K      2048K     30720K    1%
+pages written 7680, read 1203; dropped unwritten 12
+slots referenced more than once (shared after fork, or cached): 3
+.EE
+.PP
+PEAK is the most that has been in use at once since boot.
+The last lines count pages written to and read from swap, pages of the
+swap cache dropped without being written because no process needed them,
+and slots shared by several processes.
+With no swap space in use it prints
+.BR "no swap space in use" .
+.PP
+.B swapon
+.I volume
+starts using
+.I volume
+as swap space and then shows it as above.
+The volume must begin with a swap header (written when the disk image is
+made), and only one volume is used at a time.
+.PP
+.B swapoff
+stops using the swap space: it reads every page that is in swap back into
+memory first, so it fails, and swap stays on, if they do not all fit.
+.PP
+A
+.I volume
+is named by its GPT partition name
+.RB ( swap ),
+its volume name
+.RB ( disk0p5 ,
+as the kernel's boot messages and
+.BR mount (8)
+call it) or
+.BR /dev/disk0p5 ;
+without one, or with
+.BR \-a ,
+it is the partition named
+.BR swap .
+Anyone may look; only root may turn swap on or off.
+.SH OPTIONS
+.TP
+.B \-a
+The same as giving no volume: the partition named
+.BR swap .
+.SH FILES
+.TP
+.I /proc/swaps
+What
+.B swapon
+shows.
+.SH EXIT STATUS
+0 on success; 1 if swap cannot be turned on or off; 2 for a usage error.
+.SH NOTES
+Errors are explained after the system's message:
+.TP
+.B (swap is on already)
+.RB ( EBUSY ,
+.BR swapon )
+A volume is in use already.
+.TP
+.B (no swap header there)
+.RB ( EINVAL ,
+.BR swapon )
+The volume is not swap space.
+.TP
+.B (not the swap in use)
+.RB ( EINVAL ,
+.BR swapoff )
+The volume is not the one in use, or no swap is on.
+.TP
+.B (the pages in swap don't fit in memory)
+.RB ( ENOMEM ,
+.BR swapoff )
+Swap stays on.
+.TP
+.B (still in use)
+.RB ( EBUSY ,
+.BR swapoff )
+Some pages were still in swap after several tries; swap stays on.
+.TP
+.B (root only)
+.RB ( EPERM )
+The caller is not root.
+.PP
+A volume that does not exist gives
+.BR "No such device" .
+.SH EXAMPLES
+.EX
+swapon
+swapoff
+swapon swap
+.EE
+.SH SEE ALSO
+.BR free (1),
+.BR top (1),
+.BR vmstat (8),
+.BR swapon (2),
+.BR disk (4),
+.BR proc (5),
+.BR bootparam (7)
+.SH BUGS
+There is one swap volume at a time and no priorities; swap files are not
+supported, there is no
+.BR mkswap ,
+and no
+.I /etc/fstab
+to name the swap space.
+.B swapoff
+brings the pages back one at a time in its own process, which can take a
+while with much in swap.

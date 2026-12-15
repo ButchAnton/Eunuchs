@@ -1,0 +1,134 @@
+.TH CONNECT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+connect \- connect a socket to a peer
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "int connect(int " fd ", const struct sockaddr *" addr ", socklen_t " len );
+.fi
+.SH DESCRIPTION
+.B connect
+connects the socket
+.I fd
+to the address and port in
+.IR addr ,
+a
+.B struct sockaddr_in
+(family
+.BR AF_INET ,
+in network byte order).
+An address of 0.0.0.0 means this host (127.0.0.1).
+.PP
+For a
+.B SOCK_STREAM
+socket it opens a TCP connection: it binds the socket to a free port if it
+is not bound, sends a SYN from the address of the interface that routes to
+the peer, and waits until the connection is established or fails.
+A SYN is sent again up to 5 times before the attempt fails with
+.BR ETIMEDOUT .
+With
+.B O_NONBLOCK
+set it fails at once with
+.B EINPROGRESS
+instead of waiting; the socket becomes writable
+.RB ( ppoll (2))
+when the attempt is over, and
+.B SO_ERROR
+.RB ( getsockopt (2))
+then gives its result.
+A socket whose earlier attempt failed can connect again.
+.PP
+For a
+.B SOCK_DGRAM
+socket it only records the peer: it becomes the destination of
+.BR send (2)
+without an address, and only datagrams from it are received.
+The socket is bound to a free port if it is not bound.
+For a
+.B SOCK_RAW
+socket it also records the peer, and only ICMP messages from it are
+received.
+Connecting a datagram socket again changes the peer.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTSOCK
+.I fd
+is not a socket.
+.TP
+.B EINVAL
+.I len
+is less than the size of a
+.BR "struct sockaddr_in" ,
+or the socket is listening.
+.TP
+.B EFAULT
+.I addr
+is not readable memory of the process.
+.TP
+.B EAFNOSUPPORT
+The address family is not
+.BR AF_INET .
+.TP
+.B EINPROGRESS
+The socket has
+.B O_NONBLOCK
+set and the connection is being made.
+.TP
+.B EALREADY
+A connection attempt on the socket is still in progress.
+.TP
+.B EISCONN
+The socket is connected already.
+.TP
+.B ECONNREFUSED
+The peer answered with a reset: nothing listens on that port.
+.TP
+.B ETIMEDOUT
+The peer did not answer.
+.TP
+.B ENETUNREACH
+No interface routes to the address.
+.TP
+.B EADDRINUSE
+The socket was not bound, and no ephemeral port is free.
+.TP
+.B EINTR
+A signal arrived while it was waiting, and its handler was not installed
+with
+.BR SA_RESTART .
+The connection attempt goes on.
+.TP
+.B ENOMEM
+The kernel is out of memory.
+.SH NOTES
+This is system call 203, as on Linux for RISC-V.
+.PP
+A datagram socket cannot be disconnected: Linux's
+.B AF_UNSPEC
+address is not supported.
+.SH SEE ALSO
+.BR socket (2),
+.BR bind (2),
+.BR accept (2),
+.BR send (2),
+.BR getsockname (2),
+.BR setsockopt (2),
+.BR ppoll (2)
+.SH BUGS
+A TCP connect interrupted by a signal and then restarted (after an
+.B SA_RESTART
+handler, or after the process was stopped and continued) does not wait for
+the attempt: the restarted call fails with
+.B EALREADY
+if it is still in progress, or
+.B EISCONN
+if it has succeeded.

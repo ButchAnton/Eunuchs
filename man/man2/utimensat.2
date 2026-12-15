@@ -1,0 +1,130 @@
+.TH UTIMENSAT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+utimensat, futimens \- change a file's modification time
+.SH SYNOPSIS
+.nf
+.B #include <sys/stat.h>
+.PP
+.BI "int utimensat(int " dirfd ", const char *" path ,
+.BI "              const struct timespec " times "[2], int " flags );
+.BI "int futimens(int " fd ", const struct timespec " times [2]);
+.fi
+.SH DESCRIPTION
+.B utimensat
+sets the modification time of the file
+.I path
+(following symbolic links) to
+.IR times[1] ,
+and its status change time to the current time.
+.I dirfd
+must be
+.BR AT_FDCWD .
+efs keeps no access time:
+.I times[0]
+is read but ignored.
+.PP
+If
+.I times
+is NULL, the modification time becomes the current time.
+If
+.I times[1].tv_nsec
+is
+.BR UTIME_NOW ,
+likewise;
+if it is
+.BR UTIME_OMIT ,
+nothing changes.
+.PP
+Setting a time of the caller's choosing needs the caller to own the
+file, or have effective user ID 0.
+Setting the current time is also allowed to a caller with write
+permission on the file.
+.PP
+.B futimens
+does the same to the open file
+.IR fd .
+It is
+.B utimensat
+with a NULL
+.I path
+and
+.I fd
+as
+.IR dirfd .
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+A time was given, and the caller is neither the owner nor root; or the
+file is on a filesystem whose files cannot be changed
+.RI ( /dev ,
+.IR /proc ).
+.TP
+.B EACCES
+The current time was asked for, and the caller is neither the owner nor
+root and has no write permission; or search permission is denied on a
+directory of
+.IR path .
+.TP
+.B EBADF
+.RB ( futimens )
+.I fd
+is not an open descriptor, or is a pipe or socket.
+.TP
+.B EINVAL
+.I dirfd
+is not
+.B AT_FDCWD
+and
+.I path
+is not NULL; or
+.I times[1]
+has a negative
+.IR tv_sec ,
+or a
+.I tv_nsec
+outside 0 to 999999999 that is not
+.B UTIME_NOW
+or
+.BR UTIME_OMIT .
+.TP
+.B EFAULT
+.I path
+or
+.I times
+is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A component of
+.I path
+does not exist.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.SH NOTES
+This is system call 88, as on Linux for RISC-V.
+.I flags
+is ignored:
+.B AT_SYMLINK_NOFOLLOW
+has no effect, and the time of a symbolic link itself cannot be set.
+.SH SEE ALSO
+.BR stat (2),
+.BR chmod (2),
+.BR open (2)
+.SH BUGS
+The write-permission check for setting the current time looks only at the
+group or others bits, never the owner's (an owner needs no permission
+anyway).

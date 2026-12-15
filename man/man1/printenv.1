@@ -1,0 +1,33 @@
+.TH PRINTENV 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+printenv \- print the environment
+.SH SYNOPSIS
+.B printenv
+.RI [ name ...]
+.SH DESCRIPTION
+Without arguments,
+.B printenv
+prints every environment variable, one
+.IB name = value
+per line.
+With arguments, it prints the value of each variable
+.IR name ,
+one per line, and nothing for those that are not set.
+.SH EXIT STATUS
+0 if every
+.I name
+is set (or none was given); 1 otherwise.
+.SH EXAMPLES
+.EX
+printenv PATH
+printenv | sort
+.EE
+.SH SEE ALSO
+.BR env (1),
+.BR sh (1),
+.BR getenv (3),
+.BR environ (7)
+.SH BUGS
+There is no
+.B \-0
+option.

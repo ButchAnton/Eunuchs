@@ -1,0 +1,90 @@
+.TH SIGPROCMASK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sigprocmask \- examine and change the blocked signals
+.SH SYNOPSIS
+.nf
+.B #include <signal.h>
+.PP
+.BI "int sigprocmask(int " how ", const sigset_t *" set ", sigset_t *" oldset );
+.PP
+.BI "int sigemptyset(sigset_t *" s );
+.BI "int sigfillset(sigset_t *" s );
+.BI "int sigaddset(sigset_t *" s ", int " sig );
+.BI "int sigdelset(sigset_t *" s ", int " sig );
+.BI "int sigismember(const sigset_t *" s ", int " sig );
+.fi
+.SH DESCRIPTION
+A blocked signal is not delivered: it stays pending until it is unblocked.
+.B sigprocmask
+stores the current mask of blocked signals in
+.I *oldset
+if
+.I oldset
+is not NULL, then, if
+.I set
+is not NULL, changes it according to
+.IR how :
+.TP
+.B SIG_BLOCK
+block the signals in
+.I *set
+as well;
+.TP
+.B SIG_UNBLOCK
+unblock the signals in
+.IR *set ;
+.TP
+.B SIG_SETMASK
+block exactly the signals in
+.IR *set .
+.PP
+.B SIGKILL
+and
+.B SIGSTOP
+cannot be blocked; they are left out of the mask silently.
+A signal unblocked here that is pending is delivered on the way back from
+the call.
+.PP
+A
+.B sigset_t
+is a 32-bit mask with bit
+.I n
+for signal
+.IR n ;
+the inline functions above build and test them.
+.PP
+The mask is inherited by
+.BR fork (2)
+and kept by
+.BR execve (2).
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I how
+is not one of the three values above.
+.TP
+.B EFAULT
+.I set
+or
+.I oldset
+is not valid memory of the process.
+.SH NOTES
+The system call is
+.BR rt_sigprocmask ,
+number 135, as on Linux for RISC-V, but with a 32-bit mask and no size
+argument.
+.SH SEE ALSO
+.BR sigaction (2),
+.BR sigsuspend (2),
+.BR kill (2),
+.BR signal (7)
+.SH BUGS
+.I *oldset
+is written before
+.I how
+is checked, so it is written even when the call fails with
+.BR EINVAL .

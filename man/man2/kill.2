@@ -1,0 +1,94 @@
+.TH KILL 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+kill \- send a signal to a process or a process group
+.SH SYNOPSIS
+.nf
+.B #include <signal.h>
+.PP
+.BI "int kill(pid_t " pid ", int " sig );
+.fi
+.SH DESCRIPTION
+.B kill
+sends signal
+.I sig
+(1 to 31; see
+.BR signal (7))
+to:
+.TP
+.RI > " 0"
+the process
+.IR pid ;
+.TP
+.B 0
+every process in the caller's process group;
+.TP
+.B \-1
+every process except init (process 1) and the caller (root only; this is
+how
+.BR shutdown (8)
+ends everything);
+.TP
+.RI < " \-1"
+every process in process group
+.RI \- pid .
+.PP
+If
+.I sig
+is 0, nothing is sent, but the checks are made: a way to ask whether a
+process exists.
+.PP
+A signal that is ignored when it arrives (its action is
+.BR SIG_IGN ,
+or it is
+.BR SIG_DFL
+and the default is to ignore) is discarded, except
+.B SIGKILL
+and
+.BR SIGSTOP .
+Otherwise it becomes pending, and a process waiting interruptibly is woken.
+.B SIGCONT
+and
+.B SIGKILL
+continue a stopped process and discard pending stop signals; a stop signal
+discards a pending
+.BR SIGCONT .
+A signal is delivered when the process next returns to user mode: at the
+end of its current system call or, if it is running on another processor,
+at its next interrupt (within 10\~ms).
+.SH RETURN VALUE
+0 if the signal was sent to at least one process, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I sig
+is not 0 to 31.
+.TP
+.B EPERM
+.I pid
+is 1 and the caller is neither root nor init itself (init takes its
+signals as requests to shut down), or
+.I pid
+is \-1 and the caller is not root.
+.TP
+.B ESRCH
+No process (or process group) matches
+.IR pid ,
+or the process is a zombie.
+.SH NOTES
+This is system call 129, as on Linux for RISC-V.
+.PP
+.B raise(sig)
+is
+.BR "kill(getpid(), sig)" .
+.SH SEE ALSO
+.BR sigaction (2),
+.BR sigprocmask (2),
+.BR getpid (2),
+.BR setpgid (2),
+.BR kill (1),
+.BR signal (7)
+.SH BUGS
+There is no permission check (other than for init): any process may
+signal any other, whatever their user IDs.

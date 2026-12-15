@@ -1,0 +1,65 @@
+.TH CAL 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+cal \- display a calendar
+.SH SYNOPSIS
+.B cal
+.RB [ \-y ]
+.RI [[ month ]
+.IR year ]
+.SH DESCRIPTION
+.B cal
+prints a calendar of one month, with weeks starting on Sunday:
+.PP
+.EX
+   December 2026
+Su Mo Tu We Th Fr Sa
+       1  2  3  4  5
+ 6  7  8  9 10 11 12
+13 14 15 16 17 18 19
+20 21 22 23 24 25 26
+27 28 29 30 31
+.EE
+.PP
+Without arguments it shows the current month.
+With a
+.I month
+(1 to 12) and a
+.I year
+(1 to 9999) it shows that month; with a
+.I year
+alone, the whole year, three months across.
+Write the year in full:
+.B cal 26
+is the year 26, not 2026.
+.PP
+When the output is a terminal, today's date is shown in reverse video.
+.SH OPTIONS
+.TP
+.B \-y
+Show the whole of the current year (or of
+.IR year ).
+.SH EXIT STATUS
+0 on success; 1 for a month or year out of range; 2 for wrong
+arguments.
+.SH EXAMPLES
+.EX
+cal
+cal 2 2028
+cal \-y
+.EE
+.SH SEE ALSO
+.BR date (1),
+.BR ctime (3)
+.SH BUGS
+The Gregorian calendar is used for every year, back to year 1: there is
+no change from the Julian calendar in September 1752 as in BSD and
+util-linux
+.BR cal .
+.PP
+Months must be numbers, not names, and there are no
+.BR \-m ,
+.BR \-j ,
+.B \-3
+or
+.B \-h
+options.

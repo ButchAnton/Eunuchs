@@ -1,0 +1,64 @@
+.TH REALPATH 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+realpath \- print the canonical absolute name of a file
+.SH SYNOPSIS
+.B realpath
+.RB [ \-e " | " \-m ]
+.RB [ \-q ]
+.IR path ...
+.SH DESCRIPTION
+For each
+.IR path ,
+.B realpath
+prints the absolute name of the file with every symbolic link resolved
+and no
+.BR . ,
+.B ..
+or repeated slashes, as
+.BR realpath (3)
+makes it.
+.PP
+By default every component but the last must exist: the last may be
+missing, so that a file about to be created can be named, and the name
+is then made by removing
+.BR . ,
+.B ..
+and repeated slashes from the path (relative paths are taken from the
+working directory).
+.SH OPTIONS
+.TP
+.B \-e
+Every component must exist.
+.TP
+.B \-m
+No component need exist.
+.TP
+.B \-q
+Print no message for a path that fails.
+.SH EXIT STATUS
+0 if every path was printed; 1 if any could not be (or for wrong
+arguments).
+.SH EXAMPLES
+.EX
+$ cd /usr/lib; realpath ../bin/../lib/libc.a
+/usr/lib/libc.a
+$ realpath \-m /no/such/../file
+/no/file
+.EE
+.SH SEE ALSO
+.BR readlink (1),
+.BR basename (1),
+.BR dirname (1),
+.BR realpath (3),
+.BR path_resolution (7)
+.SH BUGS
+When a path does not exist, symbolic links in the part that does exist
+are not resolved: the name is only tidied up, and
+.B ..
+after a symbolic link goes back up the link's name, not its target.
+.PP
+There are no
+.BR \-s ,
+.BR \-z ,
+.B \-\-relative\-to
+or other long options.

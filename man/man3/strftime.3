@@ -1,0 +1,196 @@
+.TH STRFTIME 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+strftime \- format a date and time
+.SH SYNOPSIS
+.nf
+.B #include <time.h>
+.PP
+.BI "size_t strftime(char *" s ", size_t " max ", const char *" fmt ,
+.BI "                const struct tm *" tm );
+.fi
+.SH DESCRIPTION
+.B strftime
+formats the broken-down time
+.I *tm
+(from
+.BR gmtime (3)
+or
+.BR localtime (3))
+as the format
+.I fmt
+says, into the buffer
+.I s
+of
+.I max
+bytes.
+Ordinary characters are copied; a
+.B %
+and a letter is replaced as follows.
+Names are in English (the "C" locale), and the time is UTC.
+.TP
+.B %a
+The abbreviated weekday name
+.RB ( Mon ).
+.TP
+.B %A
+The full weekday name
+.RB ( Monday ).
+.TP
+.BR %b ", " %h
+The abbreviated month name
+.RB ( Dec ).
+.TP
+.B %B
+The full month name
+.RB ( December ).
+.TP
+.B %c
+The date and time, as
+.BR "Mon Dec 14 09:05:00 2026" .
+.TP
+.B %C
+The century, two digits
+.RB ( 20 ).
+.TP
+.B %d
+The day of the month, 01 to 31.
+.TP
+.B %D
+.BR %m/%d/%y .
+.TP
+.B %e
+The day of the month, space-padded, 1 to 31.
+.TP
+.B %F
+.BR %Y\-%m\-%d ,
+the ISO 8601 date.
+.TP
+.B %H
+The hour, 00 to 23.
+.TP
+.B %I
+The hour, 01 to 12.
+.TP
+.B %j
+The day of the year, 001 to 366.
+.TP
+.B %k
+The hour, space-padded, 0 to 23.
+.TP
+.B %l
+The hour, space-padded, 1 to 12.
+.TP
+.B %m
+The month, 01 to 12.
+.TP
+.B %M
+The minute, 00 to 59.
+.TP
+.B %n
+A newline.
+.TP
+.BR %p ", " %P
+.B AM
+or
+.BR PM ;
+.B am
+or
+.BR pm .
+.TP
+.B %r
+.BR "%I:%M:%S %p" .
+.TP
+.B %R
+.BR %H:%M .
+.TP
+.B %s
+The number of seconds since 1970-01-01 00:00:00 UTC.
+.TP
+.B %S
+The second, 00 to 60.
+.TP
+.B %t
+A tab.
+.TP
+.B %T
+.BR %H:%M:%S .
+.TP
+.B %u
+The day of the week, 1 (Monday) to 7.
+.TP
+.B %w
+The day of the week, 0 (Sunday) to 6.
+.TP
+.B %U
+The week of the year, 00 to 53, weeks starting on Sunday (days before
+the first Sunday are in week 0).
+.TP
+.B %W
+The same with weeks starting on Monday.
+.TP
+.B %x
+The date,
+.BR %m/%d/%y .
+.TP
+.B %X
+The time,
+.BR %H:%M:%S .
+.TP
+.B %y
+The year in the century, 00 to 99.
+.TP
+.B %Y
+The year
+.RB ( 2026 ).
+.TP
+.B %z
+The offset from UTC, always
+.BR +0000 .
+.TP
+.B %Z
+The time zone name, always
+.BR UTC .
+.TP
+.B %%
+A
+.BR % .
+.PP
+The POSIX
+.B E
+and
+.B O
+modifiers
+.RB ( %Ey ,
+.BR %Od )
+are accepted and ignored.
+An unknown conversion is copied as it is.
+.SH RETURN VALUE
+The number of bytes stored, not counting the terminating NUL; or 0 if the
+result (with its NUL) does not fit in
+.I max
+bytes, in which case the contents of
+.I s
+are undefined.
+.SH EXAMPLES
+.EX
+char buf[64];
+time_t t = time(NULL);
+strftime(buf, sizeof(buf), "%Y\-%m\-%d %H:%M:%S %Z", gmtime(&t));
+.EE
+.SH SEE ALSO
+.BR date (1),
+.BR ctime (3),
+.BR time (3)
+.SH BUGS
+There is no
+.BR %G ,
+.B %g
+or
+.B %V
+(ISO 8601 week-based year and week number).
+Field widths and flags such as
+.B %\-d
+or
+.B %_H
+(GNU extensions) are not supported.
+A result of zero length cannot be told from one that did not fit.

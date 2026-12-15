@@ -1,0 +1,123 @@
+.TH NC 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+nc \- read and write data across the network
+.SH SYNOPSIS
+.B nc
+.RB [ \-uv ]
+.I host port
+.br
+.B nc \-l
+.RB [ \-ukv ]
+.I port
+.SH DESCRIPTION
+.B nc
+(netcat) connects to
+.I port
+on
+.I host
+over TCP (or UDP, with
+.BR \-u ),
+copies its standard input to the connection and what comes back to its
+standard output.
+.PP
+The
+.I host
+is a dotted IPv4 address,
+.B localhost
+(127.0.0.1), or
+.B host
+or
+.B gateway
+(10.0.2.2, the machine running QEMU, as QEMU's user network sees it);
+there is no DNS.
+The
+.I port
+is a number.
+.PP
+When standard input ends,
+.B nc
+shuts down its side of a TCP connection and goes on printing until the
+other side closes the connection too.
+For UDP, which has no end, it waits until a second passes with nothing
+received.
+.PP
+With
+.BR \-l ,
+.B nc
+listens on
+.I port
+on every address instead.
+For TCP it accepts one connection and serves it as above (or, with
+.BR \-k ,
+one after another, for ever).
+For UDP it prints every datagram received and sends its input to
+whoever sent the first one.
+.SH OPTIONS
+Options may come anywhere on the line, and may be combined.
+.TP
+.B \-l
+Listen instead of connecting.
+.TP
+.B \-u
+Use UDP instead of TCP.
+.TP
+.B \-k
+With
+.B \-l
+and TCP, accept another connection when one ends.
+.TP
+.B \-v
+Report on standard error where it is listening, whom it connected to
+or was connected from, and errors in sending or receiving.
+.SH EXIT STATUS
+0 when the other side has closed the connection (or, for UDP, after the
+quiet second); 1 if the socket could not be made, bound or connected,
+the host is unknown, or sending or receiving failed; 2 for wrong
+arguments.
+.SH EXAMPLES
+Fetch a web page from
+.BR httpd (8)
+on this machine:
+.PP
+.EX
+printf \(aqGET / HTTP/1.0\er\en\er\en\(aq | nc localhost 80
+.EE
+.PP
+Send a file to the machine running QEMU, where
+.B "nc \-l 9000 > copy"
+is waiting:
+.PP
+.EX
+nc host 9000 < file
+.EE
+.PP
+Talk to
+.BR echod (8):
+.PP
+.EX
+nc localhost 7
+.EE
+.SH SEE ALSO
+.BR httpd (8),
+.BR echod (8),
+.BR rshd (8),
+.BR ping (8),
+.BR netstat (8),
+.BR ifconfig (8),
+.BR socket (2)
+.SH BUGS
+Error messages and the usage line go to standard output, not standard
+error, and errors in sending or receiving are reported only with
+.BR \-v .
+Unknown options are ignored.
+.PP
+When listening for UDP, input typed before the first datagram arrives
+is thrown away, and replies always go to the first sender, not the
+latest.
+There is no IPv6, no
+.BR \-z ,
+.BR \-w ,
+.BR \-p ,
+.B \-e
+or
+.BR \-c .

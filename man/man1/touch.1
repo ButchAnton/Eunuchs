@@ -1,0 +1,40 @@
+.TH TOUCH 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+touch \- set a file's modification time to now, or create it
+.SH SYNOPSIS
+.B touch
+.RB [ \-c ]
+.IR file ...
+.SH DESCRIPTION
+.B touch
+sets the modification time of each
+.I file
+to the current time
+.RB ( utimensat (2)
+with no times); the filesystem keeps no access time
+.RB ( efs (5)).
+This needs write permission on the file, or owning it.
+A file that does not exist is created, empty, with mode 0644 less the
+.BR umask (2).
+.SH OPTIONS
+.TP
+.B \-c
+Do not create missing files; skip them silently.
+.B \-c
+is recognized only as the first argument.
+.SH EXIT STATUS
+0 on success, 1 if any file could not be touched or created.
+.SH SEE ALSO
+.BR ls (1),
+.BR stat (1),
+.BR utimensat (2)
+.SH BUGS
+Only the current time can be set: there is no
+.BR \-a ,
+.BR \-m ,
+.BR \-d ,
+.B \-t
+or
+.B \-r
+as in POSIX and GNU
+.BR touch .

@@ -1,0 +1,155 @@
+.TH MAN 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+man, apropos, whatis \- the on-line manual
+.SH SYNOPSIS
+.B man
+.RB [ \-a ]
+.RB [ \-w ]
+.RI [ section ]
+.IR name ...
+.br
+.B man \-l
+.IR file ...
+.br
+.B man \-k
+.IR regex ...
+.br
+.B apropos
+.IR regex ...
+.br
+.B man \-f
+.IR name ...
+.br
+.B whatis
+.IR name ...
+.SH DESCRIPTION
+.B man
+formats and shows the manual page called
+.IR name .
+With a
+.IR section ,
+only that section is searched; otherwise the sections are tried in the
+order 1, 8, 2, 3, 4, 5, 7, and the first page found is shown.
+.PP
+The manual is divided into sections:
+.TP
+.B 1
+Commands anyone can run.
+.TP
+.B 2
+System calls: the kernel's interface.
+.TP
+.B 3
+Library functions: the C library in
+.IR /usr/lib/libc.a .
+.TP
+.B 4
+Devices: the files in
+.IR /dev .
+.TP
+.B 5
+File formats: configuration files, the efs disk layout,
+.IR /proc .
+.TP
+.B 7
+Overviews and conventions.
+.TP
+.B 8
+Commands for the system's administrator.
+.PP
+Each section has a page called
+.B intro
+that lists what is in it:
+.B man 2 intro
+says what a system call is and lists them all.
+.PP
+On a terminal, the page is shown through a pager (see
+.BR ENVIRONMENT ),
+with bold text in bold and italic text underlined, fitted to the
+terminal's width. Written to a pipe or a file, it is plain text.
+.SH OPTIONS
+.TP
+.B \-a
+Show every page called
+.IR name ,
+in section order, not only the first.
+.TP
+.B \-w
+Print where the pages are instead of showing them.
+.TP
+.B \-l
+The arguments are page files to format, not names to look up.
+.TP
+.B \-k
+Search the one-line descriptions (the
+.B NAME
+sections) of every page for each extended regular expression, ignoring
+case; the same as
+.BR apropos .
+.TP
+.B \-f
+Print the one-line description of each page called
+.IR name ;
+the same as
+.BR whatis .
+.SH FILES
+.TP
+.BI /usr/share/man/man N / name . N
+The page called
+.I name
+in section
+.IR N ,
+in the format described in
+.BR man (7).
+A page whose only line is
+.BI ".so man" N / other . N
+stands for that other page; that is how
+.B gunzip
+and
+.B zcat
+share the page of
+.BR gzip .
+.SH ENVIRONMENT
+.TP
+.B MANPATH
+Colon-separated directories to search instead of
+.IR /usr/share/man .
+.TP
+.BR MANPAGER ", " PAGER
+The pager to use (the first that is set), run with
+.BR "sh \-c" ;
+the default is
+.BR "less \-R" .
+.B cat
+means no pager.
+.TP
+.B MANWIDTH
+The width to format for, instead of the terminal's (at most 100 columns
+are used otherwise).
+.TP
+.B MAN_PLAIN
+When set, no bold or underlining even on a terminal.
+.SH EXIT STATUS
+0 if every page was found, 1 otherwise.
+.SH EXAMPLES
+.EX
+man ls
+man 2 read
+man \-k compress
+whatis printf
+man \-w gunzip
+.EE
+.SH SEE ALSO
+.BR less (1),
+.BR man (7),
+.BR intro (1)
+.SH BUGS
+.B man
+knows the
+.BR man (7)
+macros but not the
+.B mdoc
+ones, nor tables
+.RB ( tbl )
+or equations.
+Text is set ragged right, not justified, and is not hyphenated.

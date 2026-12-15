@@ -1,0 +1,50 @@
+.TH SLEEP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sleep \- wait for a while
+.SH SYNOPSIS
+.B sleep
+.IR seconds [. fraction ]
+.SH DESCRIPTION
+.B sleep
+waits for
+.I seconds
+seconds, plus a decimal
+.IR fraction ,
+and exits.
+The time is kept to the millisecond: digits of the fraction after the
+third are ignored, so
+.B "sleep 0.25"
+waits 250 ms and
+.B "sleep 1.0005"
+one second.
+The wait is a single
+.BR nanosleep (2).
+.SH EXIT STATUS
+0 after the full time; 1 if the wait was cut short (a signal whose
+handler returned) or the time was invalid; 2 if no argument was given.
+.SH EXAMPLES
+.EX
+sleep 5
+sleep 0.1
+(sleep 10; echo done) &
+.EE
+.SH SEE ALSO
+.BR timeout (1),
+.BR nanosleep (2),
+.BR sleep (3)
+.SH BUGS
+Only the first argument is used, and its whole seconds are read with
+.BR atoi ,
+as by
+.BR strtol (3):
+there are no unit suffixes
+.RB ( s ,
+.BR m ,
+.BR h ,
+.BR d ),
+so
+.B "sleep 1m"
+waits one second, and text that is not a number means 0.
+A negative time makes
+.B nanosleep
+fail at once (status 1).

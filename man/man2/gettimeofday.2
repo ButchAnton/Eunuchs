@@ -1,0 +1,48 @@
+.TH GETTIMEOFDAY 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+gettimeofday \- get the time of day
+.SH SYNOPSIS
+.nf
+.B #include <sys/time.h>
+.PP
+.BI "int gettimeofday(struct timeval *" tv ", void *" tz );
+.PP
+struct timeval {
+    int64_t tv_sec;    /* seconds since 1970-01-01 00:00 UTC */
+    int64_t tv_usec;   /* microseconds */
+};
+.fi
+.SH DESCRIPTION
+.B gettimeofday
+stores the time of day, read from the real-time clock, in
+.I *tv
+if
+.I tv
+is not NULL.
+It is
+.B CLOCK_REALTIME
+of
+.BR clock_gettime (2)
+in microseconds.
+.PP
+.I tz
+is ignored: Eunuchs has no time zones, and keeps UTC.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EFAULT
+.I tv
+is not writable memory of the process.
+.SH NOTES
+This is system call 169, as on Linux for RISC-V.
+The libc wrapper always passes NULL for
+.IR tz .
+There is no
+.BR settimeofday .
+.SH SEE ALSO
+.BR clock_gettime (2),
+.BR uptime_ms (2),
+.BR times (2)

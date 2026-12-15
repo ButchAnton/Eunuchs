@@ -1,0 +1,54 @@
+.TH ECHO 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+echo \- write the arguments to standard output
+.SH SYNOPSIS
+.B echo
+.RI [ arg ...]
+.SH DESCRIPTION
+.B echo
+writes its arguments to standard output, separated by single spaces and
+followed by a newline.
+With no arguments it writes just the newline.
+.PP
+This
+.B echo
+has no options and does not interpret backslashes:
+.B "echo \-n hi"
+prints
+.B "\-n hi"
+and a newline, and
+.B "echo 'a\enb'"
+prints the four characters
+.B a\enb
+as they are.
+.SH EXIT STATUS
+Always 0.
+.SH EXAMPLES
+.EX
+$ /bin/echo one   two
+one two
+.EE
+.SH NOTES
+.BR esh (1)
+has a built-in
+.B echo
+that is run instead of this program unless a path is given
+.RB ( /bin/echo ).
+The built-in takes
+.BR \-n ,
+.B \-e
+and
+.B \-E
+and interprets escapes such as
+.BR \en .
+For portable output, use
+.BR printf (1).
+.SH SEE ALSO
+.BR printf (1),
+.BR esh (1)
+.SH BUGS
+No
+.B \-n
+(no newline) and no escapes, unlike both GNU and BSD
+.BR echo .
+Write errors are not reported.

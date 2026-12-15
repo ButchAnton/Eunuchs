@@ -1,0 +1,84 @@
+.TH REBOOT 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+reboot, poweroff, halt \- restart or stop the machine
+.SH SYNOPSIS
+.B reboot
+.RB [ \-f ]
+.br
+.B poweroff
+.RB [ \-f ]
+.br
+.B halt
+.RB [ \-f ]
+.SH DESCRIPTION
+.B reboot
+restarts the machine: QEMU runs the firmware (OpenSBI) and the boot
+loader again, which boots the kernel in
+.I /boot
+\(em the way to start a kernel installed with
+.BR kinstall (8).
+.B poweroff
+stops the machine, and QEMU exits.
+Eunuchs has no halted state, so
+.B halt
+is the same as
+.BR poweroff .
+Only root may use them.
+.PP
+They are
+.B "shutdown \-r now"
+and
+.B "shutdown \-p now"
+without the warning on the console
+.RB ( shutdown (8)):
+each calls
+.BR sync (2),
+sends
+.B SIGUSR1
+(reboot) or
+.B SIGUSR2
+(power off) to
+.BR init (8),
+and waits.
+.B init
+hangs up and terminates every process (this one included), syncs and
+calls
+.BR reboot (2),
+which syncs every filesystem once more, waiting until every completed
+write is on the disk.
+.SH OPTIONS
+.TP
+.B \-f
+Force: call
+.BR reboot (2)
+at once, without
+.BR init .
+The kernel still syncs every filesystem first, so every write that has
+returned survives, but no process is told: programs that keep data in
+memory lose it.
+.SH EXIT STATUS
+They do not return when they work.
+1 if the caller is not root or
+.B init
+(or, with
+.BR \-f ,
+.BR reboot (2))
+cannot be reached; 2 for a usage error.
+.SH SEE ALSO
+.BR shutdown (8),
+.BR init (8),
+.BR kinstall (8),
+.BR reboot (2),
+.BR sync (1)
+.SH BUGS
+Unlike Linux,
+.B halt
+powers the machine off instead of stopping it with the power on, and none
+of them takes
+.B \-p
+or
+.BR \-n .
+.PP
+If the firmware cannot reset the machine (it has no SBI system reset
+extension), the kernel logs that it cannot, and a reboot powers off
+instead.

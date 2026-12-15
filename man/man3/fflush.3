@@ -1,0 +1,66 @@
+.TH FFLUSH 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fflush, fflush_stdout \- flush a stream
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int fflush(FILE *" f );
+.B void fflush_stdout(void);
+.fi
+.SH DESCRIPTION
+For a stream with output waiting in its buffer,
+.B fflush
+writes it to the descriptor, retrying until everything is written.
+For an input stream with unread data in its buffer, it moves the
+descriptor's offset back over that data with
+.BR lseek (2)
+and empties the buffer, so another process (or a descriptor shared after
+.BR fork (2))
+reads on from where the program stopped.
+.PP
+With a NULL
+.IR f ,
+.B fflush
+flushes
+.IR stdout ,
+.I stderr
+and every stream opened with
+.BR fopen (3),
+.B fdopen
+or
+.BR tmpfile (3)
+(but not
+.IR stdin ).
+.PP
+.B fflush_stdout
+is a Eunuchs addition, kept for older programs; it is
+.BR fflush(stdout) .
+.SH RETURN VALUE
+0, or
+.B EOF
+if a write failed (with
+.I errno
+set and the stream's error indicator on).
+The output that could not be written is dropped.
+.SH ERRORS
+The errors of
+.BR write (2).
+.SH NOTES
+Call
+.B fflush(NULL)
+before
+.BR fork (2),
+or output still in a buffer is written by both processes;
+.BR system (3)
+does this itself.
+.SH SEE ALSO
+.BR setvbuf (3),
+.BR fclose (3),
+.BR stdio (3),
+.BR write (2)
+.SH BUGS
+The read-ahead of an input stream is given back only if some of it is
+unread; the
+.BR lseek (2)
+fails silently for a pipe or a terminal, where the data is then lost.

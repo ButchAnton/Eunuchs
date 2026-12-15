@@ -46,7 +46,7 @@ typedef void (*sighandler_t)(int);
 #define SIG_ERR ((sighandler_t)-1)
 
 #define SA_NOCLDSTOP 0x00000001
-#define SA_RESTART   0x10000000     /* accepted; interrupted calls still fail with EINTR */
+#define SA_RESTART   0x10000000     /* restart a system call the handler interrupted */
 #define SA_NODEFER   0x40000000
 #define SA_RESETHAND 0x80000000
 

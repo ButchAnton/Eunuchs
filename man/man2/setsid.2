@@ -1,0 +1,66 @@
+.TH SETSID 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+setsid, getsid \- start a session, or get a process's session
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.B pid_t setsid(void);
+.BI "pid_t getsid(pid_t " pid );
+.fi
+.SH DESCRIPTION
+A session is a set of process groups (see
+.BR setpgid (2)),
+normally everything started from one terminal login, identified by the
+process ID of its leader.
+.PP
+.B setsid
+makes the caller the leader of a new session and of a new process group in
+it, both with the caller's process ID.
+The new session has no controlling terminal: the leader gets one with the
+.B TIOCSCTTY
+.BR ioctl (2)
+on the terminal (see
+.BR tty (4)).
+The caller must not be a process group leader already; a program forks
+first and calls
+.B setsid
+in the child.
+.PP
+.B getsid
+returns the session of process
+.I pid
+(0: the caller).
+.PP
+A child created by
+.BR fork (2)
+is in its parent's session.
+.SH RETURN VALUE
+.B setsid
+returns the new session ID,
+.B getsid
+the session ID; on failure they return \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+.RB ( setsid )
+The caller is a process group leader.
+.TP
+.B ESRCH
+.RB ( getsid )
+There is no process
+.IR pid .
+.SH NOTES
+These are system calls 157 and 156, as on Linux for RISC-V.
+.PP
+The kernel starts
+.BR init (8)
+as a session leader with the console as its controlling terminal.
+.SH SEE ALSO
+.BR setpgid (2),
+.BR fork (2),
+.BR ioctl (2),
+.BR tty (4),
+.BR init (8)

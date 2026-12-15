@@ -1,0 +1,56 @@
+.TH HEAD 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+head \- the first lines of a file
+.SH SYNOPSIS
+.B head
+.RB [ \-n
+.IR count ]
+.RI [ file ]
+.br
+.B head
+.BI \- count
+.RI [ file ]
+.SH DESCRIPTION
+.B head
+copies the first 10 lines of
+.I file
+to standard output; with no
+.IR file ,
+or with
+.BR \- ,
+it reads standard input.
+It reads one byte at a time, so it stops exactly after the last line it
+copies and leaves the rest of a pipe unread.
+.SH OPTIONS
+.TP
+.BI "\-n " count "\fR, \fP\-" count
+Copy the first
+.I count
+lines instead.
+The option must come first, and
+.B \-n
+must be a separate argument from its number.
+.SH EXIT STATUS
+0, or 1 if
+.I file
+could not be opened.
+.SH EXAMPLES
+.EX
+head /etc/passwd
+ls \-l /bin | head \-n 5
+dmesg | head \-3
+.EE
+.SH SEE ALSO
+.BR tail (1),
+.BR more (1),
+.BR sed (1)
+.SH BUGS
+Only one file is read; further arguments are ignored.
+There is no
+.B \-c
+(bytes),
+.BR \-q / \-v ,
+or negative count.
+.B \-n5
+(the number attached) is taken as a file name.
+Reading a byte per system call is slow on large inputs.

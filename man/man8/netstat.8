@@ -1,0 +1,131 @@
+.TH NETSTAT 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+netstat \- show network connections, sockets, interfaces and statistics
+.SH SYNOPSIS
+.B netstat
+.RB [ \-tusia ]
+.SH DESCRIPTION
+.B netstat
+prints the kernel's tables of network state from
+.IR /proc/net ,
+each under a title.
+Without options it shows the TCP connections and the UDP and raw sockets.
+Whatever the order of the options, the tables come in this order:
+.TP
+.B TCP connections:
+Every TCP connection, listening socket and connection still closing:
+an id, the local and remote addresses and ports, the state
+.RB ( LISTEN ,
+.BR ESTABLISHED ,
+.BR TIME_WAIT ,
+\&...), the bytes queued to send and received but not yet read, the peer's
+window, the congestion window, the retransmission timeout and smoothed
+round-trip time in milliseconds, the number of retransmissions, and who
+owns it
+.RB ( socket ;
+.B backlog
+for a connection waiting to be accepted;
+.B orphan
+for one that has been closed and is finishing by itself).
+.TP
+.B UDP and raw sockets:
+Every datagram and raw socket: an id, its type
+.RB ( udp
+or
+.BR raw ),
+the local address and the remote one
+.RB ( *
+if not connected), datagrams queued, bytes received and sent, and the
+process that made it.
+.TP
+.B Interfaces:
+Each interface's addresses and packet, byte and drop counts, as
+.BR ifconfig (8)
+shows them.
+.TP
+.B ARP table:
+Each IPv4 address whose Ethernet address is known or being looked up:
+the Ethernet address, the interface, its state
+.RB ( ok
+or
+.BR resolving ),
+its age in seconds, and the packets waiting for it.
+.TP
+.B Statistics:
+Counters for IP, ICMP, UDP, TCP and ARP (packets in and out, errors,
+retransmissions, resets, and so on), the network buffers in use, and the
+receive queue.
+.SH OPTIONS
+.TP
+.B \-t
+The TCP connections.
+.TP
+.B \-u
+The UDP and raw sockets.
+.TP
+.B \-i
+The interfaces.
+.TP
+.B \-a
+The ARP table.
+.TP
+.B \-s
+The protocol statistics.
+.SH FILES
+.TP
+.I /proc/net/tcp
+TCP connections.
+.TP
+.I /proc/net/udp
+UDP and raw sockets.
+.TP
+.I /proc/net/dev
+Interfaces.
+.TP
+.I /proc/net/arp
+The ARP table.
+.TP
+.I /proc/net/stats
+Statistics.
+.PP
+See
+.BR proc (5).
+.SH EXIT STATUS
+0.
+.SH EXAMPLES
+.EX
+netstat
+netstat \-s
+netstat \-ia
+.EE
+.SH SEE ALSO
+.BR ifconfig (8),
+.BR ping (8),
+.BR nc (1),
+.BR socket (2),
+.BR proc (5)
+.SH BUGS
+The options mean different things from Linux's
+.BR netstat :
+.B \-a
+is the ARP table (not all sockets: listening sockets are always shown),
+and
+.B \-i
+shows the interfaces' settings as well as their counters.
+There is no
+.B \-n
+(addresses are always numbers),
+.B \-p
+(the process is always shown for UDP and raw sockets, never for TCP),
+.B \-r
+or
+.BR \-l .
+.PP
+Letters it does not know are ignored, as is a leading
+.BR \- :
+.B "netstat tu"
+works and
+.B "netstat \-x"
+shows the default tables.
+A file that cannot be opened is reported in the output, and the exit
+status is still 0.

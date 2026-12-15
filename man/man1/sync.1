@@ -1,0 +1,39 @@
+.TH SYNC 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sync \- write cached data to the disk
+.SH SYNOPSIS
+.B sync
+.SH DESCRIPTION
+.B sync
+calls
+.BR sync (2),
+which writes back file pages changed through shared memory mappings and
+waits until every change already made to a file system is on the disk
+(for efs, until its log has been committed).
+Arguments are ignored.
+.PP
+The kernel commits file-system changes by itself as operations finish,
+and writes back changed mapped pages every five seconds;
+.BR reboot (8)
+and
+.BR shutdown (8)
+sync before stopping.
+So
+.B sync
+is needed only before something drastic, such as stopping QEMU by hand.
+.SH EXIT STATUS
+Always 0.
+.SH SEE ALSO
+.BR sync (2),
+.BR fsync (2),
+.BR dropcache (8),
+.BR shutdown (8)
+.SH BUGS
+There are no
+.B \-d
+or
+.B \-f
+options for syncing single files; use
+.B dd conv=fsync
+or
+.BR fsync (2).

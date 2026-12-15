@@ -920,7 +920,7 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 **Limits:**
 - 32 descriptors per process. `PATH_MAX` 256. Names up to 59 bytes, but `struct dirent.d_name` is 59 bytes including the NUL, so `getdents64` truncates a 59-byte name to 58 bytes (`do_getdents64` uses `strlcpy`).
 - The inode count is fixed when mkfs makes the disk (one per 32 KiB, at least 1024). A 64-block log per filesystem.
-- Up to four disks (`MAX_DISKS`) and 16 volumes (`MAX_VOLUMES`), but only four volumes are ever mounted, by name: `root` (or the first non-boot efs volume, else volume 0) on `/`, and `home`, `boot`, `boot.old` on their directories. There is no way to mount another volume or another path, and only disks 0 and 1 have whole-disk `/dev` nodes. If two volumes carry the same name, the lower-numbered one wins silently. The kernel uses the backup GPT when the primary is damaged, but never repairs the primary.
+- Up to four disks (`MAX_DISKS`) and 16 volumes (`MAX_VOLUMES`), of which four are mounted at boot, by name: `root` (or the first non-boot efs volume, else volume 0) on `/`, and `home`, `boot`, `boot.old` on their directories; others with `mount(2)`. Only disks 0 and 1 have whole-disk `/dev` nodes (and their partitions `disk0p1`, ...). If two volumes carry the same name, the lower-numbered one wins silently. The kernel uses the backup GPT when the primary is damaged, but never repairs the primary.
 - All volumes share the 128 buffers of the cache.
 - Directories never shrink.
 

@@ -1,0 +1,53 @@
+.TH DROPCACHE 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+dropcache \- empty the page cache
+.SH SYNOPSIS
+.B dropcache
+.SH DESCRIPTION
+.B dropcache
+frees every page of the page cache that no process is using, so that the
+next reads come from the disk: for measuring something with a cold
+cache.
+Changed (dirty) pages are written to their files first, so nothing is
+lost; pages that a process has mapped, or that are being read, stay.
+It drops pages of the swap cache the same way.
+.PP
+It prints how much was dropped and how much is still cached:
+.PP
+.EX
+dropcache: 18244 KiB dropped; 412 KiB still cached (in use)
+.EE
+.PP
+It does this by writing to
+.IR /proc/drop_caches ,
+which only root may do; any arguments are ignored.
+.SH FILES
+.TP
+.I /proc/drop_caches
+Writing anything drops the cache; reading it says how many pages are
+cached, dirty and in use.
+.TP
+.I /proc/vmstat
+Where the amounts cached come from
+.RB ( file_pages
+and
+.BR swapcache_pages ).
+.SH EXIT STATUS
+0 on success; 1 if
+.I /proc/drop_caches
+cannot be written (for instance, the caller is not root).
+.SH EXAMPLES
+.EX
+dropcache; time grep \-r main /usr/src
+.EE
+.SH SEE ALSO
+.BR free (1),
+.BR vmstat (8),
+.BR proc (5),
+.BR sync (1)
+.SH BUGS
+Unlike Linux's
+.IR /proc/sys/vm/drop_caches ,
+there is no choice of what to drop: the value written does not matter.
+The kernel's own buffer cache of disk blocks (used for directories,
+inodes and the log) is not dropped.

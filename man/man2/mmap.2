@@ -1,0 +1,193 @@
+.TH MMAP 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mmap \- map files or memory into the address space
+.SH SYNOPSIS
+.nf
+.B #include <sys/mman.h>
+.PP
+.BI "void *mmap(void *" addr ", size_t " len ", int " prot ", int " flags ,
+.BI "           int " fd ", long " offset );
+.fi
+.SH DESCRIPTION
+.B mmap
+makes a new mapping of
+.I len
+bytes (rounded up to whole 4\~KiB pages) in the calling process's address
+space, and returns its address.
+Pages are brought in when first touched.
+.PP
+.I prot
+is
+.B PROT_NONE
+or any of
+.B PROT_READ
+(the pages can be read),
+.B PROT_WRITE
+(written) and
+.B PROT_EXEC
+(executed), but never both
+.B PROT_WRITE
+and
+.BR PROT_EXEC :
+user memory is never writable and executable at once (W^X).
+.BR mprotect (2)
+changes the protection later.
+.PP
+.I flags
+has exactly one of:
+.TP
+.B MAP_PRIVATE
+Writes go to private copies of the pages (copy-on-write); the file is not
+changed, and other processes do not see them.
+.TP
+.B MAP_SHARED
+The pages are the file's pages in the page cache: writes change the file
+(written back by
+.BR msync (2),
+.BR sync (2),
+.BR fsync (2),
+when memory is reclaimed, and every 5 seconds), and every other mapping of
+the file and every
+.BR read (2)
+sees them.
+Only for files: shared anonymous memory is not supported.
+.PP
+and any of:
+.TP
+.B MAP_ANONYMOUS
+Zero-filled memory, not backed by a file;
+.I fd
+and
+.I offset
+are ignored.
+.TP
+.B MAP_FIXED
+Map exactly at
+.IR addr ,
+which must be page-aligned and at least 0x10000, first unmapping whatever
+is there.
+.PP
+Without
+.BR MAP_FIXED ,
+.I addr
+is a hint: it is used if it is page-aligned, at least 0x10000, and the whole
+range there is free.
+Otherwise the kernel picks the lowest free range from 0x2000000000 up, with
+an unmapped guard page on each side, below the stack; ranges freed by
+.BR munmap (2)
+are used again.
+.PP
+A file mapping (without
+.BR MAP_ANONYMOUS )
+maps
+.I len
+bytes of the regular file open as
+.I fd
+starting at
+.IR offset ,
+a multiple of the page size.
+The descriptor must be open for reading, and for writing too for a
+.B MAP_SHARED
+mapping with
+.BR PROT_WRITE .
+The mapping keeps its own reference to the file, so
+.I fd
+can be closed afterwards.
+Touching a page that lies wholly past the end of the file sends
+.BR SIGBUS ;
+the part of the last page past the end reads as zeros.
+.PP
+Mappings are inherited by
+.BR fork (2)
+(private pages copy-on-write, shared ones shared) and removed by
+.BR execve (2)
+and
+.BR exit (2).
+.SH RETURN VALUE
+The address of the mapping, or
+.B MAP_FAILED
+(that is,
+.BR "(void *)\-1" )
+with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I len
+is 0 or larger than the user address space;
+.I prot
+or
+.I flags
+has unknown bits; not exactly one of
+.B MAP_SHARED
+and
+.B MAP_PRIVATE
+was given;
+.B MAP_SHARED
+with
+.BR MAP_ANONYMOUS ;
+.I offset
+is not page-aligned; or, with
+.BR MAP_FIXED ,
+.I addr
+is not page-aligned, is below 0x10000, or the range goes past the end of the
+user address space.
+.TP
+.B EACCES
+.I prot
+has both
+.B PROT_WRITE
+and
+.BR PROT_EXEC ;
+or
+.I fd
+is not open for reading; or a
+.B MAP_SHARED
+mapping with
+.B PROT_WRITE
+of a file not open for writing.
+.TP
+.B EBADF
+.I fd
+is not an open descriptor (and
+.B MAP_ANONYMOUS
+was not given).
+.TP
+.B ENODEV
+.I fd
+is not a regular file: a directory, device, pipe, socket or
+.I /proc
+file.
+.TP
+.B ENOMEM
+There is no free range of that size in the mapping area, or the kernel is
+out of memory.
+.SH NOTES
+This is system call 222, as on Linux for RISC-V.
+.PP
+Only the flags above exist:
+.BR MAP_GROWSDOWN ,
+.BR MAP_POPULATE ,
+.B MAP_NORESERVE
+and the other Linux flags are not defined.
+There is no
+.B MAP_ANON
+spelling.
+.PP
+Memory is committed only when touched, and there is no OOM killer: when
+memory and swap are exhausted, a process that touches a new page gets
+.BR SIGBUS .
+.SH SEE ALSO
+.BR munmap (2),
+.BR mprotect (2),
+.BR msync (2),
+.BR mincore (2),
+.BR brk (2),
+.BR open (2),
+.BR malloc (3)
+.SH BUGS
+Shared anonymous memory
+.RB ( "MAP_SHARED | MAP_ANONYMOUS" )
+is not supported, so there is no way for related processes to share
+writable memory except through a file.

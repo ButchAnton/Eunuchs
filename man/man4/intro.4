@@ -1,0 +1,62 @@
+.TH INTRO 4 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+intro \- introduction to devices
+.SH DESCRIPTION
+Section 4 describes the device files in
+.IR /dev .
+They are made by
+.BR devfs ,
+a filesystem the kernel mounts on
+.I /dev
+at boot: the files are not on the disk, and none can be created or
+removed.
+All of them are character devices; programs use them with
+.BR open (2),
+.BR read (2),
+.BR write (2),
+.BR ioctl (2)
+and
+.BR close (2),
+like any other file.
+.PP
+.BR ls (1)
+.B \-l /dev
+lists them:
+.TP
+.BR console ", " tty0
+The system console: the serial port, and the only terminal
+.RB ( console (4)).
+.TP
+.B tty
+The controlling terminal of the process that opens it; the line
+discipline, job control and terminal settings
+.RB ( tty (4)).
+.TP
+.BR null ", " zero
+Empty on reading and a sink for writing; an endless supply of zero bytes
+.RB ( null (4)).
+.TP
+.B kmsg
+The kernel log
+.RB ( kmsg (4)).
+.TP
+.BR disk0 ", " disk1 ", " disk0p1 " ..."
+Whole disks and their partitions, read-only
+.RB ( disk (4)).
+.PP
+The kernel's other state is not in
+.I /dev
+but in the text files of
+.I /proc
+.RB ( proc (5)).
+.SH FILES
+.TP
+.I /dev
+.SH SEE ALSO
+.BR console (4),
+.BR tty (4),
+.BR null (4),
+.BR kmsg (4),
+.BR disk (4),
+.BR proc (5),
+.BR hier (7)

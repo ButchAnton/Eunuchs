@@ -1,0 +1,448 @@
+.TH LS 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ls \- list directory contents
+.SH SYNOPSIS
+.B ls
+.RI [ option ...]
+.RI [ file ...]
+.SH DESCRIPTION
+For each
+.I file
+that is a directory,
+.B ls
+lists the names in it; for each other
+.IR file ,
+it lists the file itself.
+Without a
+.IR file ,
+it lists the working directory.
+Files named on the command line come first, then the directories, each
+under a heading
+.IB directory :
+if there is more than one argument.
+.PP
+Names starting with a dot are left out unless
+.B \-a
+or
+.B \-A
+is given.
+Names are sorted by name, byte by byte, unless an option says
+otherwise.
+.PP
+When standard output is a terminal, names are set in columns across the
+width of the terminal and a name with unusual characters is shown in
+single quotes, ready to be typed to the shell (see
+.BR \-N ).
+Otherwise there is one name per line, exactly as it is.
+.PP
+.B ls
+is modelled on GNU
+.BR ls ,
+and takes most of its options.
+Short options may be combined
+.RB ( \-la ),
+and long options may be given as
+.BI \-\- option = value
+or as
+.BI \-\- option " value"\fR.
+.SS The long format
+With
+.B \-l
+each file is shown on a line like
+.PP
+.EX
+\-rwxr\-xr\-x 1 root root 51240 Dec 14 09:12 ls
+.EE
+.PP
+giving the type
+.RB ( d
+directory,
+.B c
+character device,
+.B p
+fifo,
+.B l
+symbolic link,
+.B \-
+anything else), the permissions (with
+.B s
+or
+.B S
+for set-user-ID and set-group-ID), the number of links, the owner and
+group, the size in bytes (a device's major and minor numbers instead),
+the modification time, and the name.
+A symbolic link is followed by
+.B \->
+and its target.
+A file that cannot be examined is shown with question marks.
+Before the files of a directory comes a line
+.BI total " n"
+with the blocks they take, in units of 1024 bytes.
+.PP
+A time within the last six months is shown as month, day and time of
+day; an older one (or one more than a minute in the future) as month,
+day and year.
+Times are in UTC.
+User and group names come from
+.I /etc/passwd
+and
+.IR /etc/group .
+.SH OPTIONS
+.SS Which files
+.TP
+.BR \-a ", " \-\-all
+Include names starting with a dot
+.RB ( .
+and
+.B ..
+too).
+.TP
+.BR \-A ", " \-\-almost\-all
+Include names starting with a dot, except
+.B .
+and
+.B ..
+themselves.
+.TP
+.BR \-B ", " \-\-ignore\-backups
+Leave out names ending in
+.BR ~ .
+.TP
+.BI \-I " pattern\fR, " \-\-ignore= pattern\fR, " \-\-hide= pattern
+Leave out names matching the shell
+.IR pattern ,
+in which
+.B *
+and
+.B ?
+are the only special characters.
+The pattern applies even with
+.B \-a
+and
+.BR \-A .
+.TP
+.BR \-d ", " \-\-directory
+List directories themselves, not their contents.
+.TP
+.BR \-R ", " \-\-recursive
+List the directories inside each directory too, after it, recursively.
+.TP
+.B \-L
+Follow every symbolic link: show what it points to instead.
+.TP
+.B \-H
+Follow symbolic links named on the command line.
+A link to a directory named on the command line is followed anyway,
+unless
+.B \-l
+or
+.B \-d
+is given.
+.SS Format
+.TP
+.B \-l
+The long format, described above.
+.TP
+.B \-o
+The long format without the group.
+.TP
+.B \-g
+The long format without the owner.
+.TP
+.BR \-n ", " \-\-numeric\-uid\-gid
+The long format, with user and group IDs as numbers.
+.TP
+.B \-1
+One name per line.
+.TP
+.B \-C
+Columns, sorted down each column (the default on a terminal).
+.TP
+.B \-x
+Columns, sorted across each row.
+.TP
+.B \-m
+Names separated by commas, filling each line.
+.TP
+.BI \-\-format= word
+.BR long " or " verbose
+.RB ( \-l ),
+.B single\-column
+.RB ( \-1 ),
+.B commas
+.RB ( \-m ),
+.BR across " or " horizontal
+.RB ( \-x ),
+anything else
+.RB ( \-C ).
+.TP
+.BI \-w " cols\fR, " \-\-width= cols
+Fit the output to
+.I cols
+columns, instead of the terminal's width.
+.TP
+.BR \-h ", " \-\-human\-readable
+Show sizes as
+.BR 1.5K ,
+.BR 23M
+and so on (powers of 1024, rounded up).
+.TP
+.BR \-s ", " \-\-size
+Show before each name the space the file takes, in blocks of 1024
+bytes (or, with
+.BR \-h ,
+human-readable).
+.TP
+.B \-k
+Blocks are 1024 bytes; this is always so.
+.TP
+.BR \-i ", " \-\-inode
+Show each file's inode number before it.
+.TP
+.BR \-F ", " \-\-classify
+Append
+.B /
+to directories,
+.B *
+to executable regular files,
+.B |
+to fifos and
+.B @
+to symbolic links.
+.TP
+.B \-\-file\-type
+The same, without
+.BR * .
+.TP
+.B \-p
+Append
+.B /
+to directories.
+.TP
+.B \-\-full\-time
+The long format with times as
+.BR "2026\-12\-14 09:12:05.123456789 +0000" .
+.TP
+.BI \-\-time\-style= style
+How the long format shows times:
+.B full\-iso
+(as
+.BR \-\-full\-time ),
+.B long\-iso
+.RB ( "2026\-12\-14 09:12" ),
+.B iso
+.RB ( "12\-14 09:12" ,
+or
+.B 2025\-03\-01
+for an old file),
+or
+.B locale
+(the default).
+.SS Colour
+.TP
+.BI \-\-color\fR[\fB= when\fR]
+Colour the names by file type:
+.BR always " (also " yes ", " force ,
+and the default if
+.I when
+is left out),
+.BR never " (" no ", " none ),
+or
+.BR auto " (" tty ", " if\-tty ):
+only if standard output is a terminal.
+.B \-\-colour
+is the same.
+Names are not coloured unless this or
+.B \-G
+is given.
+.TP
+.B \-G
+The same as
+.BR \-\-color=auto .
+.SS Quoting names
+.TP
+.BR \-N ", " \-\-literal
+Print names exactly as they are (the default when not writing to a
+terminal).
+On a terminal the default is to quote a name containing anything but
+letters, digits and
+.B ._+,:@%/=\-
+in single quotes, as the shell would need it, with control characters
+written as
+.BI $\(aq\e NNN \(aq\fR.
+.TP
+.BR \-Q ", " \-\-quote\-name
+Put names in double quotes, with C escapes
+.RB ( \en ,
+.BR \et ,
+.BR \e" ,
+.BR \e\e ,
+.BI \e NNN\fR).
+.TP
+.BR \-b ", " \-\-escape
+C escapes without quotes, and a backslash before spaces.
+.TP
+.BR \-q ", " \-\-hide\-control\-chars
+Show control characters as
+.BR ? .
+.SS Sorting
+.TP
+.B \-t
+By modification time, newest first.
+.TP
+.B \-S
+By size, largest first.
+.TP
+.B \-X
+By extension (the part from the last dot); names without one first.
+.TP
+.B \-v
+In natural order: runs of digits compare as numbers, so
+.B file9
+comes before
+.BR file10 .
+.TP
+.B \-U
+Not at all: in the order the directory holds them.
+.TP
+.B \-f
+The same as
+.B \-U
+with
+.BR \-a ,
+and no colour.
+.TP
+.BI \-\-sort= word
+.BR time ,
+.BR size ,
+.BR extension ,
+.B version
+or
+.BR none ;
+anything else sorts by name.
+.TP
+.BR \-r ", " \-\-reverse
+Reverse the order.
+.TP
+.B \-\-group\-directories\-first
+Directories before other files, each group sorted as usual.
+.TP
+.B \-c
+Use the inode change time instead of the modification time, for
+.B \-t
+and in the long format; without
+.BR \-l ,
+also sort by it.
+.PP
+Names that compare equal by time, size or extension are sorted by name.
+.SS Others
+.TP
+.BR \-u ", " \-T
+Accepted and ignored: there is no access time, and no tabs are used.
+.TP
+.B \-\-help
+Print a summary of the options and exit.
+.TP
+.B \-\-version
+Print the version and exit.
+.SH ENVIRONMENT
+.TP
+.B COLUMNS
+The width to fit, if there is no
+.BR \-w ;
+otherwise the terminal's width, or 80.
+.TP
+.B LS_COLORS
+Colours, as a colon-separated list of
+.IB key = sgr
+pairs added to the built-in ones, where
+.I sgr
+is the parameter of an ANSI colour sequence (such as
+.BR 01;34 ).
+The keys used are
+.B di
+(directory),
+.B ow
+(directory writable by others),
+.B ln
+(symbolic link),
+.B cd
+(character device),
+.B pi
+(fifo),
+.B su
+and
+.B sg
+(set-user-ID and set-group-ID files),
+.B ex
+(executable),
+.B or
+(a file that cannot be examined),
+.B fi
+(other files), and
+.BI *. ext
+for names ending in
+.BI . ext\fR.
+.SH FILES
+.TP
+.IR /etc/passwd ", " /etc/group
+User and group names for the long format.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+A directory could not be read.
+.TP
+.B 2
+A file named on the command line could not be examined, or an option
+was wrong.
+.SH EXAMPLES
+.EX
+ls \-l /bin
+ls \-lah
+ls \-lt \-\-time\-style=long\-iso | head
+ls \-R \-\-color=auto src
+ls \-d */
+ls \-1S
+.EE
+.SH SEE ALSO
+.BR find (1),
+.BR du (1),
+.BR stat (1),
+.BR file (1),
+.BR chmod (1),
+.BR stat (2),
+.BR getdents64 (2),
+.BR glob (7)
+.SH BUGS
+The long format has no letters for block devices or sockets (they show
+as
+.BR \- ),
+does not show the sticky bit, and shows times only in UTC.
+.PP
+The
+.B \-\-hide
+patterns are not cancelled by
+.B \-a
+or
+.B \-A
+as in GNU; at most 16 patterns are kept, and they do not understand
+.BR [ ... ] .
+\fB\-\-time\-style=+\fIformat\fR is not supported, and
+.B \-w 0
+does not mean unlimited width.
+.PP
+Only the first 64 entries (and 8 KB) of
+.I /etc/passwd
+and
+.I /etc/group
+are read.
+There are no
+.BR \-Z ,
+.BR \-D ,
+.B \-\-indicator\-style
+or
+.B \-\-block\-size
+options.

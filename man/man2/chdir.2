@@ -1,0 +1,66 @@
+.TH CHDIR 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+chdir \- change the working directory
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int chdir(const char *" path );
+.fi
+.SH DESCRIPTION
+.B chdir
+makes the directory
+.I path
+(following symbolic links) the process's working directory, where
+relative paths start
+.RB ( path_resolution (7)).
+The working directory is inherited by
+.BR fork (2)
+and kept across
+.BR execve (2).
+While it is a process's working directory, a directory's filesystem cannot
+be unmounted.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B ENOTDIR
+.I path
+is not a directory, or a component used as a directory is not one.
+.TP
+.B ENOENT
+.I path
+does not exist, or is empty.
+.TP
+.B EACCES
+Search permission is denied on a directory above
+.IR path .
+.TP
+.B EFAULT
+.I path
+is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.SH NOTES
+This is system call 49, as on Linux for RISC-V.
+There is no
+.B fchdir
+and no
+.BR chroot .
+.SH SEE ALSO
+.BR getcwd (2),
+.BR open (2),
+.BR path_resolution (7),
+.BR sh (1)
+.SH BUGS
+Search permission on
+.I path
+itself is not checked.

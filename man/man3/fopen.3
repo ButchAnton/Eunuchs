@@ -1,0 +1,128 @@
+.TH FOPEN 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fopen, fdopen, freopen \- open a stream
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "FILE *fopen(const char *" path ", const char *" mode );
+.BI "FILE *fdopen(int " fd ", const char *" mode );
+.BI "FILE *freopen(const char *" path ", const char *" mode ", FILE *" f );
+.fi
+.SH DESCRIPTION
+.B fopen
+opens the file
+.I path
+and returns a new stream for it.
+The
+.I mode
+starts with one of:
+.TP
+.B r
+Read.
+The file is opened with
+.BR O_RDONLY .
+.TP
+.B w
+Write, creating the file or truncating it to nothing
+.RB ( O_WRONLY | O_CREAT | O_TRUNC ).
+.TP
+.B a
+Append: every write goes to the end of the file
+.RB ( O_WRONLY | O_CREAT | O_APPEND ).
+.PP
+The characters that may follow, in any order, are:
+.TP
+.B +
+Read and write
+.RB ( O_RDWR ),
+with the creation, truncation or appending of the first letter.
+.TP
+.B b
+Ignored: there is no difference between text and binary files.
+.TP
+.B x
+Fail if the file exists
+.RB ( O_EXCL ).
+.TP
+.B e
+Close the descriptor on
+.BR execve (2)
+.RB ( O_CLOEXEC ).
+.PP
+A new file gets mode 0666, less the process's umask.
+.PP
+.B fdopen
+makes a stream for the descriptor
+.I fd
+that is already open; the
+.I mode
+gives the stream's direction, but nothing is done to the descriptor
+(it is not truncated, and its flags are not checked against the mode).
+.PP
+.B freopen
+flushes the stream
+.IR f ,
+opens
+.I path
+with
+.IR mode ,
+and moves the new descriptor onto the stream's descriptor with
+.BR dup (2),
+so the stream (and its descriptor number) now refers to the new file.
+This is the usual way to point
+.I stdin
+or
+.I stdout
+at a file.
+.PP
+A stream on a terminal is line-buffered; any other is fully buffered
+(see
+.BR stdio (3)).
+.SH RETURN VALUE
+The stream, or NULL with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+The
+.I mode
+does not start with
+.BR r ,
+.B w
+or
+.BR a .
+.PP
+.B fopen
+and
+.B freopen
+also fail with the errors of
+.BR open (2),
+and
+.B fopen
+and
+.B fdopen
+when there is no memory for the stream.
+.SH EXAMPLES
+.EX
+FILE *f = fopen("/etc/passwd", "r");
+if (!f) {
+    perror("/etc/passwd");
+    exit(1);
+}
+.EE
+.SH SEE ALSO
+.BR fclose (3),
+.BR stdio (3),
+.BR setvbuf (3),
+.BR open (2),
+.BR dup (2)
+.SH BUGS
+.B freopen
+does not accept a NULL
+.I path
+(to change the mode of the open file), and it keeps the stream's old
+buffering mode.
+If the new file cannot be opened, the stream is left open on the old
+file, not closed.

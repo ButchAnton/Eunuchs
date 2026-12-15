@@ -1,0 +1,118 @@
+.TH TRUNCATE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+truncate \- shrink or extend files to a given size
+.SH SYNOPSIS
+.B truncate
+.RB [ \-c ]
+.B \-s
+.RI [ op ] size
+.IR file ...
+.br
+.B truncate
+.RB [ \-c ]
+.B \-r
+.I reffile
+.IR file ...
+.SH DESCRIPTION
+.B truncate
+sets the length of each
+.I file
+with
+.BR truncate (2).
+Data past the new length is lost; a file made longer reads as zero bytes
+in the new part.
+A
+.I file
+that does not exist is created (mode 0666, less the umask) unless
+.B \-c
+is given.
+.PP
+Exactly one of
+.B \-s
+and
+.B \-r
+must be given.
+.SH OPTIONS
+.TP
+.BI \-s " size"
+The new length in bytes.
+.I size
+is a number, optionally followed by a unit:
+.BR K ,
+.BR M ,
+.B G
+or
+.B T
+(or
+.BR KiB ,
+.BR MiB ", ...)"
+for powers of 1024, or
+.BR KB ,
+.BR MB ,
+.B GB
+or
+.B TB
+for powers of 1000; the letter may be in either case.
+It may be preceded by an
+.I op
+that makes it relative to the file's current length:
+.RS
+.TP
+.B +
+longer by
+.IR size ;
+.TP
+.B \-
+shorter by
+.I size
+(not below 0);
+.TP
+.B <
+at most
+.IR size ;
+.TP
+.B >
+at least
+.IR size ;
+.TP
+.B /
+rounded down to a multiple of
+.IR size ;
+.TP
+.B %
+rounded up to a multiple of
+.IR size .
+.RE
+.TP
+.BI \-r " reffile"
+Make each file as long as
+.IR reffile .
+.TP
+.B \-c
+Do not create files that do not exist (and say nothing about them).
+.SH EXIT STATUS
+0 on success; 1 if a size is bad or a file could not be created or
+truncated; 2 for wrong arguments.
+.SH EXAMPLES
+.EX
+truncate \-s 0 log.txt
+truncate \-s 1M big
+truncate \-s +4K data
+truncate \-s %4096 image
+.EE
+.SH SEE ALSO
+.BR dd (1),
+.BR ls (1),
+.BR truncate (2)
+.SH BUGS
+.B \-r
+cannot be combined with
+.B \-s
+to size files relative to the reference file, and there is no
+.BR \-o .
+.PP
+A file that cannot be examined for a reason other than not existing
+(such as a directory in its path that may not be searched) is skipped
+silently, and does not change the exit status.
+.PP
+Wrong arguments give exit status 2, where GNU gives 1.

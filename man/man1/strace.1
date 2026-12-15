@@ -1,0 +1,100 @@
+.TH STRACE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+strace \- trace the system calls of a command
+.SH SYNOPSIS
+.B strace
+.I command
+.RI [ arg ...]
+.SH DESCRIPTION
+.B strace
+turns on system call tracing for itself and then executes
+.I command
+(found through
+.BR PATH ),
+which keeps the tracing across the
+.BR execve (2).
+The kernel then logs one line for each system call the command makes,
+decoded from the system call table:
+.PP
+.EX
+[4 hello] write(1, "hello from pid 4 (parent 3), 1 a"..., 45) = 45
+[5 cat] openat(\-100, "/nonexistent", 0, 0) = \-1 ENOENT (No such file or directory)
+.EE
+.PP
+Each line has the process id and name, the call and its arguments
+(strings up to 40 bytes, buffers up to 32, argument vectors up to 6
+entries, with
+.B ...
+after anything cut short), and the result; a failure shows
+.BR \-1 ,
+the
+.B E
+name and its message.
+.BR brk (2)
+and
+.BR mmap (2)
+results are shown in hexadecimal, and
+.BR exit (2)
+as
+.BR "= ?" .
+.PP
+The trace goes to the kernel log, which is printed on the console and
+kept in
+.I /dev/kmsg
+(see
+.BR dmesg (1)),
+not to
+.BR strace 's
+standard error; the command's own output is not mixed with it in a pipe.
+.PP
+Only the command's own process is traced: the tracing is inherited by
+.BR execve (2)
+but not by
+.BR fork (2),
+so the children of a shell script, for example, are not traced.
+.SH EXIT STATUS
+The exit status of
+.IR command ;
+1 if it could not be executed; 2 if no command was given.
+.SH EXAMPLES
+.EX
+strace cat /etc/motd
+strace ls /tmp > /dev/null; dmesg | tail \-20
+.EE
+.SH NOTES
+To follow forks too, a program can call
+.B dbg_strace(2)
+.RB ( dbg (3)),
+or, in the kernel monitor
+.RB ( monitor (7)),
+.B strace
+.I pid
+.B follow
+traces a process that is already running
+.RB ( on
+and
+.B off
+also work there).
+.SH SEE ALSO
+.BR dbg (1),
+.BR dmesg (1),
+.BR db (1),
+.BR debug (2),
+.BR ptrace (2),
+.BR dbg (3),
+.BR monitor (7)
+.SH BUGS
+There are no options: no
+.B \-f
+(follow forks),
+.B \-p
+(attach to a process),
+.B \-o
+(output file),
+.B \-e
+(filter), or timing.
+Commands that read or write one byte per call, such as
+.BR head (1)
+and
+.BR grep (1),
+make very long traces.

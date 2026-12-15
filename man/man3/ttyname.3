@@ -1,0 +1,36 @@
+.TH TTYNAME 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ttyname \- the name of a terminal
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "char *ttyname(int " fd );
+.fi
+.SH DESCRIPTION
+.B ttyname
+returns the path name of the terminal open on
+.IR fd .
+Eunuchs has one terminal, the console (which
+.I /dev/tty0
+and, as the controlling terminal,
+.I /dev/tty
+also open), so the name is always
+.IR /dev/console .
+.SH RETURN VALUE
+.I /dev/console
+(a static string), or NULL (with
+.I errno
+set by
+.BR isatty (3))
+if
+.I fd
+is not a terminal.
+.SH FILES
+.TP
+.I /dev/console
+the console terminal.
+.SH SEE ALSO
+.BR isatty (3),
+.BR console (4),
+.BR tty (4)

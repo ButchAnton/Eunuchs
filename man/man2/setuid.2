@@ -1,0 +1,48 @@
+.TH SETUID 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+setuid \- set the user ID
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int setuid(uid_t " uid );
+.fi
+.SH DESCRIPTION
+If the caller's effective user ID is 0 (root),
+.B setuid
+sets its real, effective and saved user IDs to
+.IR uid :
+a program such as a login program gives up root for good this way.
+.PP
+Otherwise only the effective user ID changes, and only to the real or the
+saved user ID: a set-user-ID program can switch between the user who ran it
+and the file's owner.
+.PP
+The group IDs are not changed (see
+.BR setgid (2)).
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+The caller is not root, and
+.I uid
+is neither its real nor its saved user ID.
+.SH NOTES
+This is system call 146, as on Linux for RISC-V.
+.PP
+There is no
+.BR seteuid ,
+.B setreuid
+or
+.BR setresuid .
+.SH SEE ALSO
+.BR getuid (2),
+.BR setgid (2),
+.BR execve (2)
+.SH BUGS
+User IDs are 16 bits:
+.I uid
+is cut to its low 16 bits without an error.

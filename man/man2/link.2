@@ -1,0 +1,116 @@
+.TH LINK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+link, linkat \- make a hard link to a file
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int link(const char *" oldpath ", const char *" newpath );
+.PP
+/* no libc wrapper: */
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_linkat, int " olddirfd ", const char *" oldpath ,
+.BI "               int " newdirfd ", const char *" newpath ", int " flags ", 0);"
+.fi
+.SH DESCRIPTION
+.B link
+makes
+.I newpath
+a new name for the existing file
+.IR oldpath .
+Both names refer to the same inode, whose link count goes up by one; the
+file lasts until every name is removed
+.RB ( unlink (2)).
+The two must be on the same filesystem.
+Directories cannot be linked.
+Making the link needs write and search permission on the directory of
+.IR newpath .
+.PP
+If
+.I oldpath
+is a symbolic link,
+.B link
+links the symbolic link itself, as on Linux.
+.PP
+.B linkat
+is the system call under
+.BR link .
+With
+.B AT_SYMLINK_FOLLOW
+in
+.I flags
+a symbolic link
+.I oldpath
+is followed, and the link is made to what it points to.
+.I olddirfd
+and
+.I newdirfd
+must be
+.B AT_FDCWD
+unless the path that goes with each is absolute.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EEXIST
+.I newpath
+exists already.
+.TP
+.B EXDEV
+The two paths are on different filesystems.
+.TP
+.B EPERM
+.I oldpath
+is a directory, or the file system cannot make links
+.RI ( /dev
+and
+.IR /proc ).
+.TP
+.B EACCES
+Write or search permission is denied on the directory of
+.IR newpath ,
+or search permission on a directory above either path.
+.TP
+.B ENOENT
+.I oldpath
+or a directory of
+.I newpath
+does not exist.
+.TP
+.B ENOTDIR
+A component used as a directory is not one.
+.TP
+.B EINVAL
+A directory descriptor is not
+.B AT_FDCWD
+and its path is relative.
+.TP
+.B EFAULT
+A path is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving a path.
+.TP
+.B ENAMETOOLONG
+A path is 256 bytes or longer, or one of its components is longer than 59
+bytes.
+.TP
+.B ENOSPC
+The directory of
+.I newpath
+has no room for the entry.
+.SH NOTES
+.B linkat
+is system call 37, as on Linux for RISC-V; there is no
+.B link
+system call.
+.SH SEE ALSO
+.BR symlink (2),
+.BR unlink (2),
+.BR rename (2),
+.BR stat (2)

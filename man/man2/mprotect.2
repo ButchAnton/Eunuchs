@@ -1,0 +1,76 @@
+.TH MPROTECT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mprotect \- change the protection of memory
+.SH SYNOPSIS
+.nf
+.B #include <sys/mman.h>
+.PP
+.BI "int mprotect(void *" addr ", size_t " len ", int " prot );
+.fi
+.SH DESCRIPTION
+.B mprotect
+gives the pages in the range of
+.I len
+bytes (rounded up to whole pages) at the page-aligned address
+.I addr
+the protection
+.IR prot :
+.B PROT_NONE
+or any of
+.BR PROT_READ ,
+.B PROT_WRITE
+and
+.BR PROT_EXEC ,
+as for
+.BR mmap (2).
+The whole range must be mapped.
+Mappings that reach outside the range are split, and their outside parts
+keep their old protection.
+.PP
+A page that becomes writable is still shared copy-on-write if it was (after
+.BR fork (2));
+its first write takes a private copy.
+When execute permission is added, the instruction caches of every hart are
+synchronized, so freshly written code can be run (this is how
+.B tcc \-run
+runs what it compiles).
+A touch the new protection does not allow sends
+.BR SIGSEGV .
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+A
+.I len
+of 0 does nothing and succeeds.
+.SH ERRORS
+.TP
+.B EINVAL
+.I addr
+is not page-aligned,
+.I prot
+has unknown bits, or the range goes past the end of the user address space.
+.TP
+.B EACCES
+.I prot
+has both
+.B PROT_WRITE
+and
+.B PROT_EXEC
+(W^X), or
+.B PROT_WRITE
+was asked for a
+.B MAP_SHARED
+mapping of a file not open for writing.
+.TP
+.B ENOMEM
+Part of the range is not mapped, or splitting a mapping needed memory the
+kernel does not have.
+.SH NOTES
+This is system call 226, as on Linux for RISC-V.
+.SH SEE ALSO
+.BR mmap (2),
+.BR munmap (2)
+.SH BUGS
+If an error is found part of the way through the range, the mappings
+before it have already been changed.

@@ -1,0 +1,180 @@
+.TH XARGS 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+xargs \- build and run command lines from standard input
+.SH SYNOPSIS
+.B xargs
+.RB [ \-0rtpx ]
+.RB [ \-d
+.IR delim ]
+.RB [ \-n
+.IR max ]
+.RB [ \-L
+.IR lines ]
+.RB [ \-I
+.IR str ]
+.RB [ \-s
+.IR size ]
+.RB [ \-P
+.IR n ]
+.RI [ command
+.RI [ argument ...]]
+.SH DESCRIPTION
+.B xargs
+reads items from standard input and runs
+.I command
+(found through
+.BR PATH ;
+.B echo
+if none is given) with the
+.IR argument s
+followed by as many items as fit, as many times as needed to use them
+all.
+.PP
+Items are separated by blanks (spaces and tabs) and newlines.
+Single or double quotes keep blanks inside an item (a quoted item may
+not run over a line), and a backslash takes the next character as it is.
+.PP
+Each command is run with standard input from
+.IR /dev/null ,
+one at a time unless
+.B \-P
+is given.
+If there are no items at all, the command is still run once, without
+them, unless
+.B \-r
+or
+.B \-I
+is given.
+.SH OPTIONS
+.TP
+.B \-0
+Items are separated by zero bytes, and quotes and backslashes are not
+special (for
+.B find \-print0
+output).
+.TP
+.BI \-d " delim"
+Items are separated by the character
+.I delim
+(or
+.BR \en ,
+.BR \et ,
+.B \e0
+written as such); quotes and backslashes are not special.
+.TP
+.BI \-n " max"
+Use at most
+.I max
+items per command.
+.TP
+.BI \-L " lines\fR, " \-l " lines"
+Use the items of at most
+.I lines
+input lines per command.
+A line that ends in a blank goes on into the next.
+.TP
+.BI \-I " str\fR, " \-i " str"
+Run the command once for each input line, with every occurrence of
+.I str
+in the
+.IR argument s
+replaced by the line (without its leading blanks).
+Blank lines are skipped; quotes and backslashes are not special.
+.TP
+.BI \-s " size"
+Keep each command line (the command, arguments and items, each counted
+with a terminating byte) under
+.I size
+bytes; the default is 65536.
+.TP
+.BI \-P " n"
+Run up to
+.I n
+commands at the same time; 0 means 64.
+.TP
+.B \-r
+Do not run the command if there are no items.
+.TP
+.B \-t
+Print each command line on standard error before running it.
+.TP
+.B \-p
+Print each command line on standard error followed by
+.B ?...
+and run it only if the answer, read from
+.IR /dev/tty ,
+starts with
+.B y
+or
+.BR Y .
+.TP
+.B \-x
+Exit if a command line would be longer than
+.I size
+(see
+.BR \-s ),
+instead of splitting it.
+.TP
+.BI \-E " str\fR, " \-e " str"
+Accepted and ignored: there is no end-of-input string.
+.SH EXIT STATUS
+.TP
+.B 0
+Every command exited with status 0.
+.TP
+.B 1
+Wrong arguments, an unmatched quote, a command line too long with
+.BR \-x ,
+or no process could be made.
+.TP
+.B 123
+A command exited with a status from 1 to 125.
+.TP
+.B 124
+A command exited with status 255;
+.B xargs
+stops at once.
+.TP
+.B 125
+A command was killed by a signal;
+.B xargs
+stops at once.
+.TP
+.B 126
+A command could not be run.
+.TP
+.B 127
+A command was not found.
+.SH EXAMPLES
+.EX
+find . \-name \(aq*.o\(aq | xargs rm
+find . \-type f \-print0 | xargs \-0 grep \-l TODO
+ls *.c | xargs \-n 1 wc \-l
+cat hosts | xargs \-I HOST ping \-c 1 HOST
+seq 8 | xargs \-P 4 \-n 1 ./work
+.EE
+.SH SEE ALSO
+.BR find (1),
+.BR sh (1),
+.BR echo (1)
+.SH BUGS
+.B \-i
+and
+.B \-l
+need their value, unlike GNU's, where it is optional.
+There is no
+.BR \-a ,
+.BR \-o ,
+.B \-\-process\-slot\-var
+or other long options, and
+.B \-E
+does nothing.
+.PP
+A single item longer than
+.I size
+is passed anyway, even with
+.BR \-x ,
+and the size is not checked against the kernel's limit on arguments.
+After a command fails with status 126 or 127,
+.B xargs
+goes on running the others.

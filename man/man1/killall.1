@@ -1,0 +1,73 @@
+.TH KILLALL 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+killall \- signal processes by name
+.SH SYNOPSIS
+.B killall
+.RB [ \-q ]
+.RB [ \-v ]
+.RI [ \-signal " | " "\fB\-s\fP signal" ]
+.IR name ...
+.br
+.B killall \-l
+.SH DESCRIPTION
+.B killall
+sends a signal,
+.B SIGTERM
+by default, to every process running a program called
+.IR name .
+A process matches if
+.I name
+is exactly its name (as in
+.IR /proc/ pid /status ,
+at most 15 characters) or the last component of its first argument
+.RI ( argv [0]).
+.B killall
+does not signal itself, but it does signal the shell that ran it if the
+shell matches.
+.SH OPTIONS
+Each option is a separate argument.
+.TP
+.BI \- signal "\fR, " "\fB\-s " signal
+The signal to send: a number or a name, with or without
+.BR SIG ,
+in either case
+.RB ( \-9 ,
+.BR \-HUP ,
+.BR "\-s int" ).
+.TP
+.B \-q
+Print no message when no process matches or signalling fails.
+.TP
+.B \-v
+Print a line for each process signalled.
+.TP
+.B \-l
+List the signal names and exit.
+.SH EXIT STATUS
+0 if every
+.I name
+matched a process that could be signalled; 1 otherwise, or for an
+unknown signal; 2 for wrong arguments.
+.SH EXAMPLES
+.EX
+killall spin
+killall \-v \-KILL stress
+killall \-HUP httpd
+.EE
+.SH SEE ALSO
+.BR kill (1),
+.BR pkill (1),
+.BR pidof (1),
+.BR ps (1),
+.BR signal (7)
+.SH BUGS
+An unknown option is taken for a signal name and reported as an unknown
+signal.
+There are no
+.BR \-e ,
+.BR \-i ,
+.BR \-u ,
+.B \-w
+or
+.B \-r
+options.

@@ -1,0 +1,84 @@
+.TH BIND 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+bind \- give a socket a local address
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "int bind(int " fd ", const struct sockaddr *" addr ", socklen_t " len );
+.fi
+.SH DESCRIPTION
+.B bind
+gives the socket
+.I fd
+the local address and port in
+.IR addr ,
+a
+.B struct sockaddr_in
+(family
+.BR AF_INET ;
+address and port in network byte order).
+.PP
+An address of
+.B INADDR_ANY
+(0.0.0.0) accepts traffic to any of the host's addresses; otherwise it must
+be one of the host's addresses (including 127.0.0.1) or 255.255.255.255.
+A port of 0 picks a free port from 49152 up (for raw sockets the port means
+nothing).
+Ports below 1024 need an effective user ID of 0.
+A port is in use if another socket of the same type has it bound on an
+overlapping address; a TCP port whose connection is in TIME_WAIT is not in
+use, so
+.B SO_REUSEADDR
+is never needed.
+.PP
+A socket that is not bound gets an address of its own when it first needs
+one: at
+.BR connect (2),
+.BR listen (2)
+or the first
+.BR send (2)
+of a UDP socket.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTSOCK
+.I fd
+is not a socket.
+.TP
+.B EINVAL
+.I len
+is less than the size of a
+.BR "struct sockaddr_in" ,
+or the socket is already bound.
+.TP
+.B EFAULT
+.I addr
+is not readable memory of the process.
+.TP
+.B EAFNOSUPPORT
+The address family is not
+.BR AF_INET .
+.TP
+.B EADDRNOTAVAIL
+The address is not one of the host's.
+.TP
+.B EACCES
+The port is below 1024 and the caller's effective user ID is not 0.
+.TP
+.B EADDRINUSE
+The port is in use, or (for port 0) no ephemeral port is free.
+.SH NOTES
+This is system call 200, as on Linux for RISC-V.
+.SH SEE ALSO
+.BR socket (2),
+.BR listen (2),
+.BR connect (2),
+.BR getsockname (2)

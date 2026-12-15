@@ -1,0 +1,79 @@
+.TH MEMHOG 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+memhog \- use a lot of memory and check every word of it
+.SH SYNOPSIS
+.B memhog
+.RB [ \-q ]
+.RB [ \-h
+.IR seconds ]
+.I mb
+.SH DESCRIPTION
+.B memhog
+maps
+.I mb
+MiB of anonymous memory, writes into every word a value computed from
+its address, and checks it all.
+Then it forks: the child checks everything again and rewrites a quarter
+of the pages (copies on write, possibly of pages in swap that it shares
+with the parent) and checks again; the parent waits for it, then checks
+that its own pages are unchanged.
+.PP
+Asked for more memory than the machine has, it is a test of swapping:
+pages go out to the swap partition and must come back intact.
+Up to five wrong words are reported, then a summary with the changes in
+the paging counters of
+.I /proc/vmstat
+.RB ( swap_outs ,
+.BR swap_ins ,
+.BR major_faults ,
+.BR unmapped ,
+.BR direct_reclaims ):
+.PP
+.EX
+memhog: ok: 80 MiB, 0 wrong words; swap_outs 9121 swap_ins 6650 ...
+.EE
+.SH OPTIONS
+.TP
+.B \-q
+Do not print the
+.B filling
+line.
+.TP
+.BI \-h " seconds"
+After filling the memory, wait this long before checking it, so that
+another program can watch it, or try
+.BR swapoff (8),
+meanwhile.
+.SH EXIT STATUS
+0 if every word was right; 1 if any was wrong, the child failed, or the
+memory could not be mapped; 2 for a usage error.
+.SH EXAMPLES
+.EX
+memhog 16
+memhog \-q \-h 10 70 & vmstat 1
+.EE
+.SH NOTES
+The test suite boots a 64 MiB machine and runs
+.BR "memhog 80" ,
+then, with
+.B "memhog \-q \-h 10 70"
+in the background, checks that
+.BR swapoff (8)
+is refused while the swapped-out pages cannot fit in memory, and works
+once they are gone.
+.SH SEE ALSO
+.BR free (1),
+.BR top (1),
+.BR stress (1),
+.BR mmap (2),
+.BR proc (5),
+.BR vmstat (8),
+.BR swapon (8)
+.SH BUGS
+Options must come before
+.IR mb .
+A size larger than the memory and swap together is not refused when it
+is mapped: the pages are allocated as they are first written, and when
+none is left the process is killed with
+.B SIGBUS
+while filling.

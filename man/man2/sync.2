@@ -1,0 +1,68 @@
+.TH SYNC 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sync, fsync \- write changes to the disk
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.B void sync(void);
+.BI "int fsync(int " fd );
+.fi
+.SH DESCRIPTION
+efs
+.RB ( efs (5))
+writes each change through its log: a system call that changes the
+filesystem is committed when it ends, but one that ends while other such
+calls are running waits in the log for the last of them, and is only then
+written to the disk.
+.PP
+.B sync
+first writes back the pages of every file changed through shared
+.BR mmap (2)
+mappings, then waits until every mounted filesystem has committed what is
+in its log.
+When it returns, every write that had returned before it is on the disk.
+.PP
+.B fsync
+does the same for the filesystem that holds the open file
+.IR fd :
+it writes back the file's pages changed through mappings, then waits for
+that filesystem's commit.
+For a pipe, socket or device it does nothing.
+.PP
+.BR reboot (2)
+and
+.BR umount2 (2)
+sync before they act.
+.SH RETURN VALUE
+.B sync
+returns nothing.
+.B fsync
+returns 0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.RB ( fsync )
+.I fd
+is not an open descriptor.
+.TP
+.B EIO
+.RB ( fsync )
+A page of the file could not be written.
+.SH NOTES
+.B sync
+is system call 81 and
+.B fsync
+system call 82, as on Linux for RISC-V.
+There is no
+.BR fdatasync ;
+.B fsync
+commits every change on the filesystem, not only the file's.
+.SH SEE ALSO
+.BR write (2),
+.BR msync (2),
+.BR umount2 (2),
+.BR reboot (2),
+.BR efs (5)

@@ -1,0 +1,62 @@
+.TH CMP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+cmp \- compare two files byte by byte
+.SH SYNOPSIS
+.B cmp
+.RB [ \-l " | " \-s ]
+.I file1 file2
+.RI [ skip1
+.RI [ skip2 ]]
+.SH DESCRIPTION
+.B cmp
+compares two files and, at the first byte that differs, writes
+.IP
+.IB file1 " " file2 " differ: byte " n ", line " m
+.PP
+to standard output, counting bytes and lines from 1.
+Either file may be
+.B \-
+for standard input.
+If one file is a prefix of the other,
+.BI "cmp: EOF on " name " after byte " n
+goes to standard error instead.
+.PP
+.I skip1
+and
+.I skip2
+are numbers of bytes to skip at the start of each file before comparing;
+byte numbers count from the first byte compared.
+They may be written in decimal, in octal with a leading 0, or in
+hexadecimal with
+.BR 0x .
+.SH OPTIONS
+.TP
+.B \-l
+List every differing byte, one per line: its number in decimal and the
+two bytes' values in octal.
+.TP
+.B \-s
+Silent: write nothing, only set the exit status.
+.SH EXIT STATUS
+0 if the files are the same, 1 if they differ, 2 if a file could not be
+opened or the arguments were wrong.
+.SH EXAMPLES
+.EX
+cmp old.bin new.bin
+cmp \-s a b && echo same
+cmp \-l a b | wc \-l
+.EE
+.SH SEE ALSO
+.BR diff (1),
+.BR comm (1),
+.BR od (1)
+.SH BUGS
+There are no
+.BR \-b ,
+.B \-i
+or
+.B \-n
+options, and no suffixes such as
+.B K
+on the skip counts.
+Skipping reads the bytes one at a time.

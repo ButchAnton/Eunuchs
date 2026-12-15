@@ -1,0 +1,160 @@
+.TH IOCTL 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ioctl \- control a device
+.SH SYNOPSIS
+.nf
+.B #include <termios.h>
+.PP
+.BI "int ioctl(int " fd ", unsigned long " request ", ... /* long " arg " */);"
+.fi
+.SH DESCRIPTION
+.B ioctl
+asks the device or socket open as
+.I fd
+to do
+.IR request ,
+with
+.I arg
+(usually a pointer to a structure).
+Only two kinds of file take requests.
+.SS The console
+These are the
+.BR tty (4)
+requests, with Linux's numbers; most programs use the
+.BR termios (3)
+functions that make them.
+.TP
+.B TCGETS
+Store the terminal's
+.B struct termios
+at
+.IR arg .
+.TP
+.BR TCSETS ", " TCSETSW ", " TCSETSF
+Set the terminal from the
+.B struct termios
+at
+.IR arg .
+.B TCSETSF
+first throws away input not yet read.
+Output is written at once, so
+.B TCSETSW
+does not wait.
+Leaving canonical mode hands a partly typed line over to readers.
+.TP
+.B TIOCGPGRP
+Store the foreground process group (an
+.BR int )
+at
+.IR arg .
+.TP
+.B TIOCSPGRP
+Make the
+.B int
+at
+.I arg
+the foreground process group.
+The console must be the caller's controlling terminal, in its session.
+.TP
+.B TIOCSCTTY
+Make the console the caller's controlling terminal, with the caller's
+session and process group in the foreground.
+The caller must be a session leader
+.RB ( setsid (2)).
+.TP
+.B TIOCNOTTY
+Give up the controlling terminal.
+.TP
+.B TIOCGWINSZ
+Store the window size
+.RB ( "struct winsize" )
+at
+.IR arg .
+.TP
+.B TIOCSWINSZ
+Record the window size at
+.I arg
+(a size with 0 rows or columns is ignored).
+The serial line cannot report a size: the shell measures the terminal and
+records it here.
+.TP
+.B FIONREAD
+Store the number of bytes waiting to be read (an
+.BR int )
+at
+.IR arg .
+.SS Sockets
+Any socket
+.RB ( socket (2))
+takes these, used by
+.BR ifconfig (8):
+.TP
+.B NET_IOC_GETIF
+Fill in the
+.B struct netif_req
+at
+.I arg
+for the interface whose number is in its
+.I index
+field (0, 1, ...): name, MAC address, whether it is up, address, netmask,
+gateway, MTU and packet counts.
+.TP
+.B NET_IOC_SETIF
+Set the address, netmask, gateway and up flag of the interface named in the
+.B struct netif_req
+at
+.IR arg .
+Root only.
+Setting the loopback interface does nothing.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTTY
+.I fd
+is not the console or a socket, or
+.I request
+is not one it knows, or
+.RB ( TIOCSPGRP )
+the console is not the caller's controlling terminal.
+.TP
+.B EFAULT
+.I arg
+is not accessible memory of the process.
+.TP
+.B EPERM
+.RB ( TIOCSCTTY )
+The caller is not a session leader, or
+.RB ( NET_IOC_SETIF )
+not root.
+.TP
+.B ENODEV
+.RB ( NET_IOC_GETIF ,
+.BR NET_IOC_SETIF )
+There is no such interface.
+.SH NOTES
+This is system call 29, as on Linux for RISC-V.
+The requests are in
+.I <uapi/termios.h>
+and
+.IR <uapi/net.h> .
+.SH SEE ALSO
+.BR termios (3),
+.BR isatty (3),
+.BR tty (4),
+.BR console (4),
+.BR setsid (2),
+.BR ifconfig (8)
+.SH BUGS
+.B FIONREAD
+on a socket fails with
+.BR ENOTTY .
+.PP
+.B TIOCSPGRP
+does not check that the process group exists.

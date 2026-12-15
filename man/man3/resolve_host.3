@@ -1,0 +1,54 @@
+.TH RESOLVE_HOST 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+resolve_host \- turn a host name into an IPv4 address
+.SH SYNOPSIS
+.nf
+.B #include <netdb.h>
+.PP
+.BI "int resolve_host(const char *" name ", struct in_addr *" out );
+.fi
+.SH DESCRIPTION
+.B resolve_host
+is Eunuchs's stand-in for
+.BR gethostbyname :
+there is no DNS client.
+It stores in
+.I *out
+(in network byte order) the address for
+.IR name ,
+which is one of:
+.TP
+.B localhost
+127.0.0.1;
+.TP
+.BR host " or " gateway
+10.0.2.2, the machine QEMU runs on, as seen from its user-mode network;
+.TP
+a dotted-decimal address
+as
+.BR inet_aton (3)
+reads it.
+.SH RETURN VALUE
+0, or \-1 if
+.I name
+is none of these.
+.I errno
+is not set.
+.SH EXAMPLES
+.EX
+struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons(8080) };
+if (resolve_host(argv[1], &sa.sin_addr) < 0) {
+    fprintf(stderr, "%s: unknown host\en", argv[1]);
+    exit(1);
+}
+.EE
+.SH NOTES
+There is no
+.BR gethostbyname ,
+.BR getaddrinfo ,
+.I /etc/hosts
+or
+.IR /etc/resolv.conf .
+.SH SEE ALSO
+.BR inet_aton (3),
+.BR socket (2)

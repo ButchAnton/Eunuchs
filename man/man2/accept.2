@@ -1,0 +1,108 @@
+.TH ACCEPT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+accept, accept4 \- take a connection from a listening socket
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "int accept(int " fd ", struct sockaddr *" addr ", socklen_t *" len );
+.BI "int accept4(int " fd ", struct sockaddr *" addr ", socklen_t *" len ,
+.BI "            int " flags );
+.fi
+.SH DESCRIPTION
+.B accept
+takes the first established connection from the queue of the listening
+socket
+.I fd
+.RB ( listen (2))
+and returns a new socket descriptor for it.
+If the queue is empty it waits for a connection, or fails with
+.B EAGAIN
+if
+.I fd
+has
+.B O_NONBLOCK
+set.
+.PP
+If
+.I addr
+and
+.I len
+are not null, the peer's address is stored at
+.I addr
+as a
+.B struct sockaddr_in
+(cut to
+.I *len
+bytes), and
+.I *len
+is set to its full size.
+.PP
+.B accept4
+is
+.B accept
+with
+.IR flags :
+.B SOCK_NONBLOCK
+sets
+.B O_NONBLOCK
+on the new descriptor, and
+.B SOCK_CLOEXEC
+sets its close-on-exec flag.
+The new socket from
+.B accept
+has neither; it does not inherit
+.B O_NONBLOCK
+from
+.IR fd .
+.SH RETURN VALUE
+The new descriptor, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTSOCK
+.I fd
+is not a socket.
+.TP
+.B EINVAL
+The socket is not listening.
+.TP
+.B EAGAIN
+No connection is waiting, and
+.B O_NONBLOCK
+is set.
+.TP
+.B EINTR
+A signal arrived while it was waiting, and its handler was not installed
+with
+.BR SA_RESTART .
+.TP
+.B EMFILE
+The process has 32 descriptors open already (the connection is closed).
+.TP
+.B ENOMEM
+The kernel is out of memory (the connection is closed).
+.SH NOTES
+These are system calls 202 and 242, as on Linux for RISC-V.
+.PP
+Other bits in
+.I flags
+are ignored, where Linux fails with
+.BR EINVAL .
+.SH SEE ALSO
+.BR socket (2),
+.BR listen (2),
+.BR connect (2),
+.BR getsockname (2),
+.BR ppoll (2)
+.SH BUGS
+A fault storing the address at
+.I addr
+or
+.I len
+is not reported: the call still returns the new descriptor.

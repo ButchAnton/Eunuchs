@@ -1,0 +1,124 @@
+.TH CONSOLE 4 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+console, tty0 \- the system console
+.SH SYNOPSIS
+.B /dev/console
+.br
+.B /dev/tty0
+.SH DESCRIPTION
+The console is the machine's serial port, a 16550 UART on QEMU's
+.B virt
+board.
+Under
+.B make run
+QEMU connects it to the terminal it was started from
+.RB ( \-nographic ),
+so what you type there is the console's input and the console's output
+appears there.
+It is the only terminal Eunuchs has.
+.PP
+.I /dev/console
+and
+.I /dev/tty0
+are two names for the same device, a character device of mode 0620
+owned by root.
+Reading and writing them goes through the terminal line discipline
+described in
+.BR tty (4):
+line editing, echo, the special characters and job control.
+.I /dev/tty
+is also the console, for any process whose controlling terminal it is.
+.PP
+At boot the kernel opens
+.I /dev/console
+three times as the standard input, output and error of
+.BR init (8),
+makes init a session leader and gives it the console as its
+controlling terminal.
+Every process started from there inherits those descriptors.
+.SS Output
+Output is written synchronously: a
+.BR write (2)
+returns once the UART has accepted every byte.
+Writes are serialized with the kernel's own log messages, so a line from
+a program and a line from the kernel do not interleave in the middle.
+Every newline is sent as carriage return and newline, whatever the
+.B OPOST
+and
+.B ONLCR
+flags say.
+.PP
+Kernel log messages at or above the console level are also written to the
+console as they happen; the boot option
+.B quiet
+.RB ( bootparam (7))
+shows only warnings and errors there.
+Everything logged is kept in the log ring, which
+.BR dmesg (1)
+and
+.BR kmsg (4)
+read.
+.SS Input
+Characters arrive by interrupt and are handed to the line discipline one at
+a time, except
+.B Ctrl\-]
+(byte 0x1d), which is taken before the line discipline in every mode and
+enters the kernel debug monitor
+.RB ( monitor (7));
+.B c
+there continues.
+No program can read that byte.
+.PP
+QEMU itself watches for its escape character,
+.B Ctrl\-^
+(the Makefile's
+.BR QEMU_ECHR );
+.B Ctrl\-^ x
+quits QEMU, and
+.B Ctrl\-^ Ctrl\-^
+sends a
+.B Ctrl\-^
+to the console.
+.SS Window size
+A serial line cannot report the terminal's size.
+The kernel keeps a size that starts as 24 rows by 80 columns and can be set
+with the
+.B TIOCSWINSZ
+.BR ioctl (2);
+.BR esh (1)
+asks the terminal for its size (by a cursor-position query) and sets it, so
+.BR top (1),
+.BR more (1)
+and others see the real size.
+.SH FILES
+.TP
+.I /dev/console
+The console.
+.TP
+.I /dev/tty0
+The same device.
+.TP
+.I /proc/tty
+The terminal's state: session, foreground process group, size, termios
+flags, the line being edited and the counters
+.RB ( proc (5)).
+.SH SEE ALSO
+.BR tty (4),
+.BR kmsg (4),
+.BR termios (3),
+.BR esh (1),
+.BR dmesg (1),
+.BR init (8),
+.BR monitor (7),
+.BR bootparam (7)
+.SH BUGS
+There is one terminal: no pseudo-terminals and no other serial lines, so
+sessions started by
+.BR rshd (8)
+have no terminal at all.
+.PP
+Output is polled with interrupts off, 256 bytes at a time, so a large write
+delays interrupts on its CPU while the UART drains.
+.PP
+.B Ctrl\-]
+cannot be passed through to a program.

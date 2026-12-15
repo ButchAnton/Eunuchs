@@ -1,0 +1,43 @@
+.TH DMESG 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+dmesg \- print the kernel's log
+.SH SYNOPSIS
+.B dmesg
+.SH DESCRIPTION
+.B dmesg
+copies
+.I /dev/kmsg
+to standard output: the kernel's log messages, from boot (or from as far
+back as the 64 KiB log buffer reaches) to the moment
+.B dmesg
+opened it.
+The log includes the output of
+.BR strace (1)
+and
+.BR dbg (1)
+.BR mark .
+Arguments are ignored.
+.SH FILES
+.TP
+.I /dev/kmsg
+A snapshot of the kernel's log buffer, taken when it is opened
+.RB ( kmsg (4)).
+.SH EXIT STATUS
+0, or 1 if
+.I /dev/kmsg
+could not be opened.
+.SH EXAMPLES
+.EX
+dmesg | tail
+dmesg | grep virtio
+.EE
+.SH SEE ALSO
+.BR strace (1),
+.BR dbg (1),
+.BR kmsg (4)
+.SH BUGS
+No options: the log cannot be cleared
+.RB ( \-c ),
+followed
+.RB ( \-w ),
+or filtered by level.

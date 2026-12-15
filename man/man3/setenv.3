@@ -1,0 +1,85 @@
+.TH SETENV 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+setenv, unsetenv, putenv \- change the environment
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "int setenv(const char *" name ", const char *" value ", int " overwrite );
+.BI "int unsetenv(const char *" name );
+.BI "int putenv(char *" s );
+.fi
+.SH DESCRIPTION
+.B setenv
+sets the variable
+.I name
+to
+.IR value ,
+adding it if it is not set.
+If it is set and
+.I overwrite
+is 0, nothing changes.
+The string
+.IB name = value
+is copied into memory from
+.BR malloc (3),
+so the caller's strings may be reused.
+.PP
+.B unsetenv
+removes
+.I name
+from the environment; it is not an error if it was not set.
+.PP
+.B putenv
+takes a string
+.IB name = value
+and sets the variable as
+.B setenv
+does, overwriting it; a string without
+.B =
+removes the variable.
+.PP
+The first change copies the environment the program started with into a
+table of the library's own, which
+.I environ
+then points to; it has room for 63 variables.
+The new environment is passed on by
+.BR execv ,
+.B execvp
+and the other
+.BR exec (3)
+functions that do not take an environment.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B ENOMEM
+The table of 63 variables is full.
+.SH NOTES
+POSIX's
+.B putenv
+puts the caller's string itself into the environment, so that changing
+the string later changes the variable; this one copies it.
+.SH SEE ALSO
+.BR getenv (3),
+.BR environ (7),
+.BR exec (3)
+.SH BUGS
+.B setenv
+does not check that
+.BR malloc (3)
+succeeded, does not reject a
+.I name
+that is empty or contains
+.BR = ,
+and the strings removed by
+.B unsetenv
+(or replaced by
+.BR setenv )
+are never freed.
+If the starting environment has more than 63 variables, the extra ones
+are lost at the first change.
+.B putenv
+handles names of at most 127 bytes.

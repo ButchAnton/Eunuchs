@@ -1,0 +1,56 @@
+.TH MINCORE 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mincore \- find out which pages are in memory
+.SH SYNOPSIS
+.nf
+.B #include <sys/mman.h>
+.PP
+.BI "int mincore(void *" addr ", size_t " len ", unsigned char *" vec );
+.fi
+.SH DESCRIPTION
+.B mincore
+reports, for each page of the range of
+.I len
+bytes (rounded up to whole pages) at the page-aligned address
+.IR addr ,
+whether it is in memory: byte
+.I i
+of
+.I vec
+gets bit 0 set if page
+.I i
+is mapped in the process, or, for a page of a file mapping not mapped yet,
+if that page of the file is in the page cache (so touching it would not read
+the disk).
+Other bits are 0.
+A page swapped out, or anonymous memory never touched, reports 0.
+.I vec
+must have room for one byte per page.
+.PP
+The answer is a snapshot: pages can come and go at any time.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I addr
+is not page-aligned, or the range goes past the end of the user address
+space.
+.TP
+.B ENOMEM
+Part of the range is not mapped.
+.TP
+.B EFAULT
+.I vec
+is not writable memory of the process.
+.SH NOTES
+This is system call 232, as on Linux for RISC-V.
+The range is looked at 256 pages at a time, so an error may come after
+part of
+.I vec
+was filled in.
+.SH SEE ALSO
+.BR mmap (2),
+.BR swapon (2)

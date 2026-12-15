@@ -1,0 +1,98 @@
+.TH DF 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+df \- report free space on mounted file systems
+.SH SYNOPSIS
+.B df
+.RB [ \-ahikT ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B df
+prints, for each mounted file system, its size, the space used and the
+space available, in units of 1024 bytes:
+.PP
+.EX
+Filesystem     1K\-blocks      Used Available Use% Mounted on
+disk0p3           65536     20112     45424  31% /
+.EE
+.PP
+The list of mounts comes from
+.I /proc/mounts
+and the numbers from
+.BR statfs (2).
+.B Use%
+is the used space as a share of used plus available, rounded up.
+File systems with no blocks at all (the device and process file systems)
+are left out unless
+.B \-a
+is given.
+.PP
+With
+.I file
+arguments, only the file systems those files are on are shown, each
+once.
+.SH OPTIONS
+.TP
+.B \-a
+Show every mounted file system, even those with no blocks.
+.TP
+.B \-h
+Human-readable sizes, with a suffix
+.BR K ,
+.BR M ,
+.B G
+or
+.B T
+(powers of 1024) and one decimal place below 10; the size column is
+headed
+.BR Size .
+.TP
+.B \-k
+Sizes in units of 1024 bytes (the default); cancels an earlier
+.BR \-h .
+.TP
+.B \-i
+Report inodes (files) instead of blocks: columns
+.BR Inodes ,
+.BR IUsed ,
+.B IFree
+and
+.BR IUse% .
+.TP
+.B \-T
+Add a
+.B Type
+column with each file system's type
+.RB ( efs ,
+.BR proc ,
+.BR devfs ).
+.SH FILES
+.TP
+.I /proc/mounts
+The mounted file systems: source, mount point and type on each line.
+.SH EXIT STATUS
+0 on success; 1 if a
+.I file
+does not exist, a file system could not be examined, or
+.I /proc/mounts
+could not be read.
+.SH EXAMPLES
+.EX
+df \-h
+df \-iT /
+df .
+.EE
+.SH SEE ALSO
+.BR du (1),
+.BR mount (8),
+.BR statfs (2),
+.BR efs (5),
+.BR proc (5)
+.SH BUGS
+There are no long options, and no
+.BR \-t ,
+.BR \-x ,
+.B \-P
+or
+.BR \-H .
+The column widths are fixed, so long device names push the columns
+along.

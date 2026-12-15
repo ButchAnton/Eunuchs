@@ -1,0 +1,44 @@
+.TH SYSCONF 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sysconf \- system configuration values
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "long sysconf(int " name );
+.fi
+.SH DESCRIPTION
+.B sysconf
+returns a configuration value of the system.
+Two names are known:
+.TP
+.B _SC_PAGESIZE
+The size of a memory page, 4096.
+.TP
+.B _SC_CLK_TCK
+The number of clock ticks per second used by
+.BR times (2),
+100.
+.SH RETURN VALUE
+The value, or \-1 with
+.I errno
+set to
+.B EINVAL
+for any other name.
+.SH ERRORS
+.TP
+.B EINVAL
+.I name
+is not one of the two above.
+.SH SEE ALSO
+.BR times (2),
+.BR mmap (2)
+.SH BUGS
+None of the other POSIX names is defined, not even
+.B _SC_PAGE_SIZE
+or
+.BR _SC_OPEN_MAX ,
+and there is no
+.B getpagesize
+or
+.BR pathconf .

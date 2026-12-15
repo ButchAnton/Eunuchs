@@ -1,0 +1,111 @@
+.TH MKDIR 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mkdir, mkdirat \- create a directory
+.SH SYNOPSIS
+.nf
+.B #include <sys/stat.h>
+.PP
+.BI "int mkdir(const char *" path ", int " mode );
+.PP
+/* no libc wrapper: */
+.B #include <unistd.h>
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_mkdirat, int " dirfd ", const char *" path ", int " mode ", 0, 0, 0);"
+.fi
+.SH DESCRIPTION
+.B mkdir
+creates the directory
+.I path
+with permissions
+.I mode
+less the process's
+.BR umask (2),
+owned by the caller's effective user and group IDs.
+The new directory holds the entries
+.B .
+and
+.BR .. ;
+the parent's link count goes up by one.
+Creating it needs write and search permission on the parent directory.
+.PP
+.B mkdirat
+is
+.B mkdir
+for a path relative to the directory open as
+.IR dirfd ,
+which on Eunuchs must be
+.B AT_FDCWD
+unless
+.I path
+is absolute.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EEXIST
+.I path
+exists already (as anything, including a symbolic link), or is
+.IR / .
+.TP
+.B EACCES
+Write or search permission is denied on the parent, or search permission
+on a directory above it.
+.TP
+.B EFAULT
+.I path
+is not readable memory of the process.
+.TP
+.B EINVAL
+.I dirfd
+is not
+.B AT_FDCWD
+and
+.I path
+is relative.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A directory above
+.I path
+does not exist, or
+.I path
+is empty.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.TP
+.B ENOSPC
+The filesystem has no free inode, or no room for the entry.
+.TP
+.B EPERM
+The parent is on a filesystem where directories cannot be made
+.RI ( /dev ,
+.IR /proc ).
+.TP
+.B EIO
+The disk could not be read or written.
+.SH NOTES
+.B mkdirat
+is system call 34, as on Linux for RISC-V; there is no
+.B mkdir
+system call.
+.SH SEE ALSO
+.BR unlink (2),
+.BR rename (2),
+.BR chdir (2),
+.BR umask (2),
+.BR stat (2)

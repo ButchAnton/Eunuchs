@@ -1,0 +1,31 @@
+.TH SCHED_YIELD 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sched_yield \- give up the processor
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.B int sched_yield(void);
+.fi
+.SH DESCRIPTION
+.B sched_yield
+puts the caller at the back of the run queue (one queue shared by all
+processors), so that threads waiting to run go first.
+The caller stays runnable: if nothing else is waiting, it carries on at
+once.
+.SH RETURN VALUE
+0.
+.SH ERRORS
+None.
+.SH NOTES
+This is system call 124, as on Linux for RISC-V.
+.PP
+Eunuchs has one scheduling policy, round robin, with a running thread
+preempted at every 10\~ms timer tick; there are no priorities and no
+.BR nice .
+.PP
+.B sleep_ms(0)
+also yields.
+.SH SEE ALSO
+.BR sleep_ms (2),
+.BR nanosleep (2)

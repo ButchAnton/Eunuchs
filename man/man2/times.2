@@ -1,0 +1,52 @@
+.TH TIMES 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+times \- get process times
+.SH SYNOPSIS
+.nf
+.B #include <sys/times.h>
+.PP
+.BI "clock_t times(struct tms *" buf );
+.PP
+struct tms {
+    long tms_utime;    /* user CPU time */
+    long tms_stime;    /* system CPU time */
+    long tms_cutime;   /* user CPU time of collected children */
+    long tms_cstime;   /* system CPU time of collected children */
+};
+.fi
+.SH DESCRIPTION
+.B times
+stores the CPU times of the caller, and of its children that have exited
+and been collected with
+.BR wait4 (2)
+(with the descendants they collected), in
+.I *buf
+if
+.I buf
+is not NULL.
+.PP
+The times are in clock ticks of 1/100 second:
+.B EUNUCHS_CLK_TCK
+in
+.IR <uapi/resource.h> ,
+and
+.BR sysconf(_SC_CLK_TCK) .
+They are the same measurements as
+.BR getrusage (2)
+gives, rounded down.
+.SH RETURN VALUE
+The time since the machine started, in clock ticks; or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EFAULT
+.I buf
+is not writable memory of the process.
+.SH NOTES
+This is system call 153, as on Linux for RISC-V.
+.SH SEE ALSO
+.BR getrusage (2),
+.BR wait4 (2),
+.BR uptime_ms (2),
+.BR time (1)

@@ -1,0 +1,69 @@
+.TH SIGSETOPS 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sigsetops, sigemptyset, sigfillset, sigaddset, sigdelset, sigismember \- signal sets
+.SH SYNOPSIS
+.nf
+.B #include <signal.h>
+.PP
+.BI "int sigemptyset(sigset_t *" set );
+.BI "int sigfillset(sigset_t *" set );
+.BI "int sigaddset(sigset_t *" set ", int " sig );
+.BI "int sigdelset(sigset_t *" set ", int " sig );
+.BI "int sigismember(const sigset_t *" set ", int " sig );
+.fi
+.SH DESCRIPTION
+A
+.I sigset_t
+is a set of signals, for
+.BR sigprocmask (2),
+.B sigsuspend
+and the
+.I sa_mask
+of
+.BR sigaction (2).
+It is a 32-bit integer with bit
+.I n
+standing for signal
+.IR n .
+.PP
+.B sigemptyset
+empties
+.IR *set ,
+and
+.B sigfillset
+puts every signal in it.
+.B sigaddset
+and
+.B sigdelset
+add and remove the signal
+.IR sig ,
+and
+.B sigismember
+tests whether it is in the set.
+.SH RETURN VALUE
+.B sigismember
+returns 1 if
+.I sig
+is in the set, otherwise 0; the others return 0.
+.SH EXAMPLES
+.EX
+sigset_t s, old;
+sigemptyset(&s);
+sigaddset(&s, SIGINT);
+sigprocmask(SIG_BLOCK, &s, &old);    /* critical section */
+\&...
+sigprocmask(SIG_SETMASK, &old, NULL);
+.EE
+.SH NOTES
+These are
+.B static inline
+functions in
+.IR <signal.h> .
+They do not check
+.IR sig :
+a number outside 1 to 31 gives an undefined result, never
+.BR EINVAL .
+.SH SEE ALSO
+.BR sigprocmask (2),
+.BR sigaction (2),
+.BR signal (7)

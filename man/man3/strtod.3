@@ -1,0 +1,99 @@
+.TH STRTOD 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+strtod, strtof, strtold \- convert a string to a floating-point number
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "double strtod(const char *" s ", char **" end );
+.BI "float strtof(const char *" s ", char **" end );
+.BI "long double strtold(const char *" s ", char **" end );
+.fi
+.SH DESCRIPTION
+These functions convert the beginning of the string
+.I s
+to a floating-point number.
+They skip leading white space and accept an optional sign, then one of:
+.IP \(bu 2
+a decimal number: digits with an optional
+.B .
+and fraction, and an optional exponent
+.RB ( e
+or
+.BR E ,
+an optional sign and digits), such as
+.B 1.5e\-3
+or
+.BR .25 ;
+.IP \(bu 2
+a hexadecimal number:
+.B 0x
+or
+.BR 0X ,
+hexadecimal digits with an optional fraction, and an optional binary
+exponent
+.RB ( p
+or
+.B P
+and a decimal power of two), such as
+.BR 0x1.8p1 ;
+.IP \(bu 2
+.B inf
+or
+.B infinity
+in any case, for infinity;
+.IP \(bu 2
+.B nan
+in any case, optionally followed by
+.BI ( chars )\fR,
+for a NaN.
+.PP
+If
+.I end
+is not NULL,
+.I *end
+is set to the first character not converted, or to
+.I s
+if no number was found.
+.PP
+The value is built in 128-bit
+.I "long double"
+(software arithmetic) from up to 19 significant digits, then rounded to
+the type returned.
+.SH RETURN VALUE
+The value, or 0 if no number was found.
+If the result overflows a
+.IR double ,
+.B strtod
+returns
+.B \(+-HUGE_VAL
+and sets
+.I errno
+to
+.BR ERANGE .
+.SH ERRORS
+.TP
+.B ERANGE
+.RB ( strtod
+only) the value is too large for a
+.IR double .
+.SH SEE ALSO
+.BR atoi (3),
+.BR strtol (3),
+.BR scanf (3),
+.BR printf (3),
+.BR math (3)
+.SH BUGS
+Underflow (a non-zero value too small for a
+.IR double )
+returns 0 or a subnormal number without setting
+.BR ERANGE ,
+and
+.B strtof
+and
+.B strtold
+never set it.
+Digits beyond the 19th only scale the value, so a number given with more
+digits than that may be off in its last bit.
+Decimal exponents are clamped to \(+-100000, and values beyond about
+10\(ha\(+-5000 become infinity or 0.

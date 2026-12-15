@@ -23,7 +23,7 @@ when it detects this.
 | `trace=<groups>` | Trace groups to record: `sched,irq,lock,mm,mark,syscall,proc,blk,fs,net`, `all`, `none` (default: all but `mm`) |
 | `tracedump=<path>` | With `ktest`/`utest`: write the trace to a host file after the tests (`make test` uses this) |
 | `utest` | Run the user-space test suite (`/bin/utests`) and power off with its result |
-| `init=<path>` | Program to run as pid 1 (default `/bin/init`, which runs the shell `/bin/ush`) |
+| `init=<path>` | Program to run as pid 1 (default `/bin/init`, which runs the shell `/bin/esh -l`) |
 | `utest=<mode>` | Run one `utests` scenario (`persist-check`, `crash-commit-write`, ...) instead of the suite |
 | `fs.crash=<point>` | Stop the machine at `after-log`, `after-commit` or `mid-install` of the next filesystem commit (power-failure testing) |
 | `smp=<n>` | Use at most n CPUs (`smp=1`: uniprocessor). `make run CPUS=n` sets how many harts QEMU has (default 4) |

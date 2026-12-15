@@ -1,0 +1,118 @@
+.TH PROFILE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+profile \- control the kernel's sampling profiler
+.SH SYNOPSIS
+.B profile start
+.RI [ hz ]
+.br
+.B profile stop
+.br
+.B profile clear
+.br
+.B profile
+.RB [ report ]
+.br
+.B profile dump
+.RI [ host-path ]
+.br
+.B profile run
+.I command
+.RI [ arg ...]
+.SH DESCRIPTION
+The kernel has a sampling profiler.
+While it runs, the timer of every CPU interrupts
+.I hz
+times a second, and each interrupt records a sample: the CPU, the thread
+and process, whether the CPU was idle, and the whole call stack, kernel
+frames followed by the user frames of the process underneath (walked
+with frame pointers, up to 24 of each).
+The samples go into a 2 MiB buffer per CPU; when one is full, further
+samples on that CPU are counted as dropped.
+.PP
+.B profile
+is the user's front end to it:
+.TP
+.BR start " [\fIhz\fP]"
+Start sampling,
+.I hz
+times a second (default 500; at least 100, the scheduler's tick, and at
+most 5000).
+If the profiler is already running, nothing changes.
+.TP
+.B stop
+Stop sampling; the samples are kept.
+.TP
+.B clear
+Throw the samples away.
+.TP
+.B report
+Print
+.IR /proc/profile :
+the functions and processes that took the most samples, with user
+functions named from the programs' symbol tables.
+This is what
+.B profile
+with no arguments does.
+.TP
+.BR dump " [\fIhost-path\fP]"
+Write the samples, in binary, to a file on the host (the Mac) through
+QEMU's semihosting; the default is
+.I build/profile.bin
+in the directory QEMU was started from.
+There,
+.B make flamegraph
+turns them into a report, folded stacks and an SVG flame graph, with
+user frames named from
+.IR build/user/bin .
+.TP
+.B run \fIcommand\fP [\fIarg\fP ...]
+Clear the samples, start the profiler at the default rate, run
+.I command
+(found through
+.BR PATH ),
+wait for it, stop, and print the report.
+This is the easy way to profile one program; but every CPU is sampled,
+so whatever else runs meanwhile is in the report too.
+.SH FILES
+.TP
+.I /proc/profile
+The report
+.RB ( proc (5)).
+.SH EXIT STATUS
+0 on success; 1 if the profiler could not start (no memory for the
+buffers) or the dump could not be written; 2 for an unknown subcommand.
+.SH EXAMPLES
+.EX
+profile run make \-C /usr/src
+profile start 1000; sleep 5; profile stop; profile
+profile dump
+.EE
+.SH NOTES
+The profiler can also be started at boot with the
+.BR profile [ =\fIhz\fP ]
+boot option
+.RB ( bootparam (7)),
+and controlled from the kernel monitor
+.RB ( monitor (7))
+with
+.BR "profile start" | stop | report | dump .
+It is reached through
+.BR dbg_profile ()
+.RB ( dbg (3)).
+.SH SEE ALSO
+.BR strace (1),
+.BR top (1),
+.BR time (1),
+.BR dbg (3),
+.BR proc (5),
+.BR monitor (7),
+.BR bootparam (7)
+.SH BUGS
+Any user may start, stop, clear and read the profiler, which samples the
+whole system.
+.B "profile run"
+ignores the command's exit status, and a command that cannot be run is
+not reported (the report is just nearly empty).
+The usage message goes to standard output.
+.B dump
+needs QEMU's semihosting, which the Makefile's QEMU targets turn on.

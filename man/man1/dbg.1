@@ -1,0 +1,106 @@
+.TH DBG 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+dbg \- kernel debugging hooks from the shell
+.SH SYNOPSIS
+.B dbg break
+.br
+.B dbg mark
+.RI [ text ]
+.br
+.B dbg vm
+.br
+.B dbg files
+.br
+.B dbg ps
+.br
+.B dbg fscrash
+.I point
+.SH DESCRIPTION
+.B dbg
+is a front end for the Eunuchs
+.BR debug (2)
+system call, the same hooks a program reaches with the
+.BR dbg_* ()
+functions of
+.BR dbg (3).
+Their output goes to the console (the kernel's
+.BR printf ),
+not to standard output, so it cannot be redirected.
+.TP
+.B break
+Stop the machine in the kernel's debug monitor
+.RB ( monitor (7)),
+with the
+.B dbg
+process current.
+The monitor's
+.B c
+command continues.
+.TP
+.BR mark " [\fItext\fP]"
+Record a trace event and log a line
+.BR "[\fIpid\fP dbg] mark: \fItext\fP"
+(the default text is
+.BR mark ;
+only its first 24 bytes are kept).
+Useful to find a moment in a trace or in
+.BR dmesg (1).
+.TP
+.B vm
+Print the memory map of the
+.B dbg
+process.
+.TP
+.B files
+Print the open files of the
+.B dbg
+process, which shows what it inherited from the shell.
+.TP
+.B ps
+Print the kernel's process table.
+.TP
+.BI fscrash " point"
+Arm a crash point for testing the filesystem's crash recovery: the
+machine stops, as if the power had failed, at
+.I point
+in the next filesystem commit.
+.I point
+is
+.B after\-log
+(the transaction is in the log but not committed),
+.B after\-commit
+(committed but not installed) or
+.B mid\-install
+(part installed).
+On the next boot, recovery should replay a committed transaction and
+discard an uncommitted one.
+.SH EXIT STATUS
+0 on success; 1 if
+.B fscrash
+was refused (an unknown point, or no log); 2 for a usage error.
+.SH EXAMPLES
+.EX
+dbg mark "before the build"
+dbg files < /etc/motd
+dbg fscrash after\-commit; touch /x
+.EE
+.SH SEE ALSO
+.BR strace (1),
+.BR profile (1),
+.BR dmesg (1),
+.BR debug (2),
+.BR dbg (3),
+.BR efs (5),
+.BR monitor (7)
+.SH BUGS
+Every operation is open to every user, including
+.B break
+and
+.BR fscrash ,
+which stop the whole machine.
+.B vm
+and
+.B files
+can show only the
+.B dbg
+process itself.

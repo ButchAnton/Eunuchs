@@ -1,0 +1,52 @@
+.TH INTRO 5 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+intro \- introduction to file formats
+.SH DESCRIPTION
+Section 5 describes the formats of files: the configuration files in
+.IR /etc ,
+the shell's start-up files, the layout of the disk, and the kernel's
+.I /proc
+files.
+.TP
+.BR passwd (5)
+.IR /etc/passwd :
+the users.
+.TP
+.BR group (5)
+.IR /etc/group :
+the groups.
+.TP
+.BR hostname (5)
+.IR /etc/hostname :
+the machine's name.
+.TP
+.BR motd (5)
+.IR /etc/motd :
+the message shown at boot.
+.TP
+.BR eshrc (5)
+.IR /etc/eshrc ,
+.I ~/.eshrc
+and the profile files that
+.BR esh (1)
+runs when it starts.
+.TP
+.BR efs (5)
+The filesystem on the disk, its log, and the disk's partition table.
+.TP
+.BR proc (5)
+The files in
+.IR /proc .
+.PP
+The files in
+.I /etc
+are configuration files of the disk image: when
+.B make
+updates
+.I disk.img
+it leaves your edited copy alone and writes the new version beside it as
+.IB file .new .
+.SH SEE ALSO
+.BR hier (7),
+.BR intro (4),
+.BR intro (7)

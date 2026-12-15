@@ -1,0 +1,67 @@
+.TH SIGSUSPEND 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sigsuspend, pause \- wait for a signal
+.SH SYNOPSIS
+.nf
+.B #include <signal.h>
+.PP
+.BI "int sigsuspend(const sigset_t *" mask );
+.BI "int pause(void);"
+.fi
+.SH DESCRIPTION
+.B sigsuspend
+replaces the caller's mask of blocked signals with
+.I *mask
+and waits until a signal that is not blocked arrives (signals that are
+ignored when they are sent are discarded and do not count).
+The signal is then delivered: a handler runs, or the default action ends
+or stops the process.
+Afterwards the mask is set back to what it was before the call, and
+.B sigsuspend
+returns.
+.PP
+Blocking a signal, testing for it, then calling
+.B sigsuspend
+with a mask that unblocks it waits for the signal without the race of
+testing and then calling
+.BR pause .
+.PP
+.B pause
+is
+.B sigsuspend
+with the current mask.
+.SH RETURN VALUE
+Always \-1 with
+.I errno
+set to
+.BR EINTR .
+.SH ERRORS
+.TP
+.B EINTR
+A signal arrived (it may have been one that stopped the process, which
+was then continued).
+.TP
+.B EFAULT
+.I mask
+is not readable memory of the process.
+.SH NOTES
+The system call is
+.BR rt_sigsuspend ,
+number 133, as on Linux for RISC-V, but with a 32-bit mask and no size
+argument.
+It is never restarted, whatever
+.BR SA_RESTART .
+.B pause
+is a library function.
+.PP
+.B SIGKILL
+and
+.B SIGSTOP
+cannot be blocked by
+.IR mask .
+.SH SEE ALSO
+.BR sigaction (2),
+.BR sigprocmask (2),
+.BR kill (2),
+.BR sleep_ms (2),
+.BR signal (7)

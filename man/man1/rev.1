@@ -1,0 +1,30 @@
+.TH REV 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+rev \- reverse the characters of each line
+.SH SYNOPSIS
+.B rev
+.RI [ file ...]
+.SH DESCRIPTION
+.B rev
+writes each line of the
+.IR file s
+(standard input if there are none, or for
+.BR \- )
+to standard output with its characters in reverse order.
+A UTF-8 multi-byte sequence is kept whole, so text in other scripts
+reverses by character, not by byte.
+.SH EXIT STATUS
+0, or 1 if a file could not be opened.
+.SH EXAMPLES
+.EX
+echo hello | rev
+rev names | sort | rev
+.EE
+.SH SEE ALSO
+.BR tac (1)
+.SH BUGS
+There are no options; an argument starting with
+.B \-
+is taken as a file name.
+Combining characters are reversed separately from the character they
+modify.

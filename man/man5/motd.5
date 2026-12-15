@@ -1,0 +1,47 @@
+.TH MOTD 5 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+motd \- the message of the day
+.SH SYNOPSIS
+.B /etc/motd
+.SH DESCRIPTION
+.BR init (8)
+copies
+.I /etc/motd
+to the console once, when the system has booted, before it starts the first
+shell.
+It is not shown again when init restarts the shell, nor by
+.BR su (1)
+or
+.BR rshd (8).
+If the file is missing nothing is shown.
+.PP
+The file is plain text, shown as it is.
+The shipped one greets you and points at a few things to try:
+the shell's
+.BR help ,
+the kernel debug monitor
+.RB ( Ctrl\-] ,
+.BR monitor (7)),
+.BR ps (1),
+.BR top (1),
+.IR /proc ,
+.BR strace (1),
+and the network.
+.PP
+Init does not show it when it runs a program once
+.RB ( "init \-1" ,
+as the test suite does).
+.SH FILES
+.TP
+.I /etc/motd
+.SH NOTES
+The file is a configuration file of the disk image: when
+.B make
+updates
+.I disk.img
+and you have edited it, your version stays and the new one is written as
+.IR /etc/motd.new .
+.SH SEE ALSO
+.BR init (8),
+.BR esh (1),
+.BR monitor (7)

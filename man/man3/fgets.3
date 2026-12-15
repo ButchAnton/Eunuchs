@@ -1,0 +1,94 @@
+.TH FGETS 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fgets, fgetc, getc, getchar \- read characters and lines from a stream
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "char *fgets(char *" s ", int " n ", FILE *" f );
+.BI "int fgetc(FILE *" f );
+.BI "int getc(FILE *" f );
+.B int getchar(void);
+.fi
+.SH DESCRIPTION
+.B fgetc
+reads the next byte from the stream
+.I f
+and returns it as an
+.I unsigned char
+converted to
+.IR int .
+.B getc
+is the same function (not a macro), and
+.B getchar
+is
+.BR getc(stdin) .
+A character pushed back with
+.BR ungetc (3)
+is returned first.
+.PP
+.B fgets
+reads bytes into
+.I s
+until it has stored a newline (which it keeps), reached the end of the
+file, or stored
+.IB n " \- 1"
+bytes, then adds a terminating NUL.
+.PP
+Reading
+.I stdin
+(or any stream on descriptor 0) first flushes
+.IR stdout .
+Once the end of the file has been seen, the stream's end-of-file
+indicator is set and further reads return
+.B EOF
+at once, without reading the descriptor again, until
+.BR clearerr (3),
+.BR fseek (3)
+or
+.BR ungetc (3)
+clears it; so after a Ctrl-D at the terminal, call
+.B clearerr
+to read more.
+.SH RETURN VALUE
+.BR fgetc ,
+.B getc
+and
+.B getchar
+return the byte, or
+.B EOF
+at the end of the file or on an error.
+.B fgets
+returns
+.IR s ,
+or NULL if the end of the file or an error came before any byte was read.
+Use
+.BR feof (3)
+and
+.BR ferror (3)
+to tell the end of the file from an error.
+.SH ERRORS
+The errors of
+.BR read (2).
+An interrupted read
+.RB ( EINTR )
+is retried.
+.SH EXAMPLES
+.EX
+char line[256];
+while (fgets(line, sizeof(line), stdin))
+    fputs(line, stdout);
+.EE
+.SH SEE ALSO
+.BR getline (3),
+.BR ungetc (3),
+.BR fread (3),
+.BR fputs (3),
+.BR scanf (3),
+.BR stdio (3)
+.SH BUGS
+.B fgets
+cannot tell a NUL byte read from the file from the end of the string;
+use
+.BR getline (3),
+which returns the length.

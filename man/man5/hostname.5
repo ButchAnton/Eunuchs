@@ -1,0 +1,63 @@
+.TH HOSTNAME 5 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+hostname \- the name of the machine
+.SH SYNOPSIS
+.B /etc/hostname
+.SH DESCRIPTION
+.I /etc/hostname
+holds the machine's name on its first line.
+The shipped file says
+.BR eunuchs .
+.PP
+The kernel does not know the name: there is no
+.B sethostname
+system call, and
+.BR uname (1)
+prints no node name.
+The name is whatever this file says when a program reads it:
+.TP
+.B gethostname
+The C library function returns the first line (without the newline), or
+.B eunuchs
+if the file is missing or empty.
+.TP
+.B hostname
+prints the name;
+.BI hostname " name"
+writes
+.I name
+(at most 63 characters, without a slash) to the file, which only root may
+do.
+.B hostname \-s
+prints it up to the first dot.
+.TP
+.BR esh (1)
+reads the name once, when it starts, for the prompt escapes
+.B %m
+(the name up to the first dot) and
+.B %M
+(all of it), and the variable
+.BR HOST .
+A new name shows in shells started afterwards.
+.TP
+.B watch
+shows it in its header.
+.SH FILES
+.TP
+.I /etc/hostname
+.SH NOTES
+The file is a configuration file of the disk image: when
+.B make
+updates
+.I disk.img
+and you have edited it, your version stays and the new one is written as
+.IR /etc/hostname.new .
+.SH EXAMPLES
+.EX
+hostname
+hostname riscy && esh
+.EE
+.SH SEE ALSO
+.BR esh (1),
+.BR uname (1),
+.BR passwd (5)

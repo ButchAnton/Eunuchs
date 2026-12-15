@@ -1,0 +1,73 @@
+.TH RSHD 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+rshd \- remote shell server, without login
+.SH SYNOPSIS
+.B rshd
+.RB [ \-p
+.IR port ]
+.SH DESCRIPTION
+.B rshd
+gives a shell to anyone who connects to its TCP port, 23 by default.
+For each connection it prints
+.PP
+.EX
+rshd: connection from 10.0.2.2:53190
+.EE
+.PP
+and starts, in a child process,
+.B /bin/esh \-i
+.RB ( esh (1))
+with the connection as its standard input, output and error, after the
+greeting
+.BR "Eunuchs remote shell. Type 'exit' to leave." .
+The
+.B \-i
+makes the shell prompt even though its input is not a terminal.
+The session ends when the shell exits or the other end closes the
+connection.
+.PP
+It stays in the foreground, so it is usually started as
+.BR "rshd &" ;
+nothing starts it at boot.
+Port 23 is below 1024, so it must run as root, and the shells it starts
+run as root too.
+Under
+.BR "make run" ,
+port 2323 of the Mac (on 127.0.0.1 only) is forwarded to port 23 of the
+guest; connect from the Mac with
+.PP
+.EX
+nc localhost 2323
+.EE
+.SH OPTIONS
+.TP
+.BI \-p " port"
+Listen on
+.I port
+instead of 23.
+It must be the first argument.
+.SH EXIT STATUS
+1 if the port cannot be bound (in use, or below 1024 and the caller is
+not root); otherwise it does not exit.
+.SH SEE ALSO
+.BR esh (1),
+.BR nc (1),
+.BR httpd (8),
+.BR echod (8),
+.BR tty (4)
+.SH BUGS
+There is no authentication and no encryption: whoever reaches the port
+has a root shell.
+It is meant for a virtual machine on one's own computer, where QEMU
+forwards only from the Mac's loopback address.
+.PP
+The remote shell has no terminal (Eunuchs has no pseudo-terminals): no
+line editing, no job control, and the interrupt character does not reach
+the commands it runs.
+Full-screen programs such as
+.BR top (1)
+do not work in it.
+.PP
+Arguments other than a leading
+.B \-p
+are ignored, and messages go to the standard output.

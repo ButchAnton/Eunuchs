@@ -1,0 +1,59 @@
+.TH GETCWD 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getcwd \- get the working directory
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "char *getcwd(char *" buf ", size_t " size );
+.fi
+.SH DESCRIPTION
+.B getcwd
+stores the absolute path of the process's working directory, with a NUL,
+in
+.IR buf ,
+which has room for
+.I size
+bytes.
+.PP
+The kernel builds the path by climbing
+.B ..
+entries to the root and looking up each directory's name in its parent,
+so it has no symbolic links in it, and names the directory as it is now,
+even if it was renamed.
+A path longer than 255 bytes cannot be returned
+.RB ( ERANGE ).
+.SH RETURN VALUE
+.IR buf ,
+or NULL with
+.I errno
+set.
+The system call itself returns the length of the path including the NUL,
+or the negated error number.
+.SH ERRORS
+.TP
+.B ERANGE
+.I size
+is too small for the path and its NUL (or 0).
+.TP
+.B ENOENT
+The working directory has been removed.
+.TP
+.B EFAULT
+.I buf
+is not writable memory of the process.
+.SH NOTES
+This is system call 17, as on Linux for RISC-V.
+libc's
+.B getcwd
+does not allocate a buffer when
+.I buf
+is NULL.
+.SH SEE ALSO
+.BR chdir (2),
+.BR path_resolution (7)
+.SH BUGS
+Only 64 levels are climbed: the path of a directory more deeply nested
+than that comes back without its first components (but still starting
+with
+.BR / ).

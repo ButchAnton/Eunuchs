@@ -1,0 +1,2298 @@
+.TH ESH 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+esh, sh \- the Eunuchs shell, a zsh-like command interpreter
+.SH SYNOPSIS
+.B esh
+.RB [ \-ilsxeuvf ]
+.RB [ \-o
+.IR option ]
+.RI [ script
+.RI [ arg ...]]
+.br
+.B esh
+.RI [ options ]
+.B \-c
+.I command
+.RI [ name
+.RI [ arg ...]]
+.br
+.B esh \-\-version
+.br
+.B sh
+.RI [ options ]
+.RI [ script
+.RI [ arg ...]]
+.SH DESCRIPTION
+.B esh
+is the Eunuchs shell.
+Its language and expansion rules are those of zsh, and its line editor
+works like zsh's ZLE with the zsh-autosuggestions and
+zsh-syntax-highlighting plugins built in.
+It is
+.IR /bin/esh ;
+.I /bin/sh
+is a hard link to it.
+.BR init (8)
+starts it as a login shell on the console,
+.B su
+runs the shell named in
+.BR passwd (5),
+and
+.B rshd
+runs
+.B esh \-i
+for each connection.
+.PP
+With no
+.I script
+and no
+.BR \-c ,
+.B esh
+is interactive when its standard input and standard error are both
+terminals: it reads
+.I /etc/eshrc
+and
+.IR ~/.eshrc ,
+prompts, edits lines, and controls jobs.
+Otherwise it reads commands from standard input, a line at a time (so a
+command that reads standard input itself sees the rest of it), and exits
+at the end of the input.
+.PP
+With a
+.IR script ,
+.B esh
+runs the commands in that file, with the
+.IR arg s
+as the positional parameters
+.BR $1 ,
+.BR $2 ,
+\&... and the script's name as
+.BR $0 .
+When a command names a file that is not a binary the kernel can run,
+.B esh
+takes it to be a script and runs it with a new
+.BR esh ;
+the kernel does not interpret
+.B #!
+lines, so a script is always run by
+.B esh
+whatever its first line says.
+.PP
+Invoked as
+.B sh
+(or
+.BR \-sh ),
+.B esh
+turns on the
+.B shwordsplit
+option, so that POSIX scripts that rely on unquoted
+.B $var
+being split into words behave as they expect.
+Nothing else changes.
+.SH OPTIONS
+.TP
+.BI \-c " command"
+Run
+.I command
+and exit.
+The first argument after it, if any, becomes
+.BR $0 ,
+the rest the positional parameters.
+.TP
+.B \-i
+Interactive even without a terminal: prompts are printed, but there is no
+line editor and no job control (this is how
+.B rshd
+runs it).
+.TP
+.B \-l
+A login shell: also read
+.I /etc/esh_profile
+and
+.IR ~/.esh_profile .
+A shell whose
+.B argv[0]
+begins with
+.B \-
+is a login shell too.
+.TP
+.B \-s
+Read commands from standard input even if there are arguments; they become
+the positional parameters.
+.TP
+.B \-x
+Turn on
+.B xtrace
+(print each command before it runs).
+.TP
+.B \-e
+Turn on
+.B errexit
+(exit when a command fails).
+.TP
+.B \-u
+Turn on
+.B nounset
+(using an unset variable is an error).
+.TP
+.B \-v
+Turn on
+.B verbose
+(print each command as it is read).
+.TP
+.B \-f
+Turn off
+.B glob
+(no filename generation).
+.TP
+.BI \-o " option"
+Turn on the named
+.I option
+(see
+.BR "SHELL OPTIONS" ).
+.TP
+.BI + letter "\fR, " "" +o " option"
+Turn the option off instead.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.B \-\-help
+Print a usage line and exit with status 2.
+.TP
+.B \-\-
+End the options.
+.SH "START-UP FILES"
+An interactive login shell reads, in order,
+.IR /etc/esh_profile ,
+.IR $HOME/.esh_profile ,
+.IR /etc/eshrc ,
+.I $HOME/.eshrc
+(for root, whose home is
+.IR / ,
+that is
+.IR /.eshrc ),
+and then the history file.
+An interactive shell that is not a login shell starts at
+.IR /etc/eshrc .
+A file that does not exist is skipped silently.
+Non-interactive shells (scripts,
+.BR \-c ,
+pipes) read no start-up file at all.
+.PP
+The shipped
+.I /etc/eshrc
+turns on
+.BR "autocd autopushd pushdsilent pushdignoredups correct histignoredups histignorespace" ,
+sets
+.B PROMPT
+to
+.B %F{green}%n@%m%f:%F{blue}%~%f%#
+(followed by a space) and
+.B RPROMPT
+to show a non-zero exit status in red, and defines the aliases
+\fBls\fR (\fBls \-\-color=auto\fR), \fBll\fR, \fBla\fR, \fBl\fR, \fB..\fR, \fB...\fR,\fR
+\fBh\fR (\fBhistory\fR), \fBj\fR (\fBjobs \-l\fR) and \fBd\fR (\fBdirs \-v\fR).\fR
+See
+.BR eshrc (5).
+.SH "THE LANGUAGE"
+.SS Grammar
+.EX
+list       := and\-or ((\(aq;\(aq | \(aq&\(aq | newline) and\-or)*
+and\-or     := pipeline ((\(aq&&\(aq | \(aq||\(aq) newline* pipeline)*
+pipeline   := [\(aq!\(aq] [\(aqtime\(aq] command ((\(aq|\(aq | \(aq|&\(aq) newline* command)*
+command    := simple | compound redirection* | function
+simple     := (assignment | redirection)* word (word | redirection)*
+compound   := \(aq{\(aq list \(aq}\(aq  |  \(aq(\(aq list \(aq)\(aq
+            | if list then list (elif list then list)* [else list] fi
+            | while list do list done  |  until list do list done
+            | for name [in word...] ; do list done
+            | for name (word...) do list done
+            | for (( expr ; expr ; expr )) do list done
+            | case word in [(] pattern (| pattern)* ) list (;; | ;&) ... esac
+            | repeat count do list done  |  repeat count command
+            | (( arithmetic ))  |  [[ condition ]]
+function   := name () command  |  function name [()] command
+assignment := name=word | name+=word | name[index]=word
+            | name=( word... ) | name+=( word... )
+.EE
+.PP
+A
+.B list
+is run command by command.
+.B ;
+and a newline separate commands;
+.B &
+runs the command before it in the background
+.RB ( &|
+and
+.B &!
+do the same, as in zsh).
+.B &&
+runs the next pipeline only if the previous one succeeded,
+.B ||
+only if it failed.
+.B !
+inverts a pipeline's status.
+.PP
+In a pipeline
+.B |
+connects the standard output of one command to the standard input of the
+next;
+.B |&
+connects standard error as well.
+The status of a pipeline is that of its last command; the status of every
+stage is in the array
+.BR pipestatus .
+As in zsh, when the last stage is a builtin, a function or a compound
+command it runs in the shell itself, so
+.B echo a b | read x y
+leaves
+.B x
+and
+.B y
+set, and a
+.B while read
+loop at the end of a pipeline can set variables that survive it.
+.PP
+.B time
+before a pipeline reports, on standard error and in zsh's format, the
+user and system CPU time the shell and its children used and the elapsed
+time:
+.EX
+make  0.89s user 0.00s system 99% cpu 0.911 total
+.EE
+.PP
+.B repeat
+.I count
+runs a command or a
+.BR do ... done
+list
+.I count
+times.
+In
+.BR case ,
+.B ;;
+ends a branch and
+.B ;&
+falls through into the next one.
+Patterns are glob patterns, and a pattern may be preceded by
+.BR ( .
+.PP
+A newline ends a command except where more is obviously needed: after
+.BR | ,
+.B &&
+or
+.BR || ,
+inside quotes, an open brace or parenthesis, or an unfinished keyword
+construct.
+Interactively, the shell then asks for more with
+.BR PS2 ,
+whose default
+.B %_>
+shows what is open:
+.BR for> ,
+.BR quote> ,
+.BR dquote> ,
+.BR heredoc> ,
+.BR cmdsubst> ,
+and so on.
+A script or
+.B \-c
+string that ends inside a construct is a syntax error
+.RB ( "esh: parse error near \(gafi\(aq" ).
+.PP
+.B "{ echo }"
+needs no semicolon before the
+.BR } ,
+as in zsh.
+.B #
+at the beginning of a word starts a comment, interactively too
+.RB ( interactivecomments
+is on by default).
+.SS Quoting
+.TP
+.BI \(aq text \(aq
+Literal: nothing inside is special, not even
+.BR \e .
+.TP
+.BI \(dq text \(dq
+Parameter, command and arithmetic expansion happen inside;
+.B \e
+escapes only
+.BR $ ,
+.BR \(ga ,
+.BR \(dq ,
+.B \e
+and newline.
+The result is one word (except for
+.B \(dq$@\(dq
+and the
+.B @
+flag).
+.TP
+.BI $\(aq text \(aq
+Like single quotes, but with C escapes:
+\fB\ea \eb \ee \eE \ef \en \er \et \ev \e\e \e\(aq\fR
+.BI \ex HH
+.BI \eu HHHH
+.BI \eU HHHHHHHH
+.BI \e NNN
+.BI \ec X\fR.
+.TP
+.BI \e c
+Outside quotes, takes the character
+.I c
+literally; a backslash before a newline joins the lines.
+.SS Redirections
+Redirections may appear anywhere in a simple command, and after a compound
+command.
+.I n
+is a file descriptor (up to two digits, written right before the
+operator); the default is 0 for input and 1 for output.
+.TP
+.RI [ n ] "< file"
+Read from
+.IR file .
+.TP
+.RI [ n ] "> file"
+Write to
+.IR file ,
+created or truncated.
+.TP
+.RI [ n ] ">| file" ", [" n ] ">! file"
+The same: there is no
+.B noclobber
+option, so these are just
+.BR > .
+.TP
+.RI [ n ] ">> file"
+Append to
+.IR file .
+.TP
+.RI [ n ] "<> file"
+Open
+.I file
+for reading and writing (created if needed).
+.TP
+.RI [ n ] ">& m" ", [" n ] "<& m"
+Make
+.I n
+a copy of descriptor
+.IR m .
+.TP
+.RI [ n ] ">&\-" ", [" n ] "<&\-"
+Close
+.IR n .
+.TP
+.RI "&> " file ", >& " file ", &>> " file
+Standard output and standard error both to
+.I file
+(appending with
+.BR &>> ).
+.B >&
+followed by something that is not a number or
+.B \-
+means
+.BR &> .
+.TP
+\fB<<\fIword\fR, \fB<<\-\fIword\fR
+A here-document: the following lines, up to one that is exactly
+.IR word ,
+are the standard input.
+Parameter, command and arithmetic expansion happen in the text unless any
+part of
+.I word
+is quoted.
+.B <<\-
+removes leading tabs from the lines and the delimiter.
+.TP
+.BI <<< word
+A here-string: the expanded
+.I word
+and a newline.
+.PP
+The target word is expanded (tilde, parameters, commands) but not split
+or globbed.
+Redirections on builtins, functions and compound commands are undone
+after them.
+.B exec
+with redirections and no command applies them to the shell itself
+.RB ( "exec 2>log" ).
+.SS Simple commands and lookup
+Words that look like
+.IB name = value
+before the command name are assignments; they apply to that command only
+.RB ( "LANG=C sort" ),
+or to the shell if there is no command.
+A command made only of assignments and redirections expands its values
+with
+.B $?
+still the previous command's status (so
+.B s=$?
+saves it), and its own status is that of its last command substitution
+.RB ( x=$(false)
+sets 1), or 0.
+.PP
+The command name is looked up as an alias (when the line is parsed), then
+a function, a builtin, and a program in
+.BR $PATH .
+Found programs are remembered (64 of them) until
+.B PATH
+is set or
+.B rehash
+is run.
+A name with a
+.B /
+is run directly.
+An unknown name prints
+.B "esh: command not found: foo"
+and gives status 127 (126 for a file that cannot be executed); with
+.B correct
+on,
+.B esh
+also prints
+.B "esh: did you mean \(aqfoo2\(aq?"
+when a command is within one or two edits
+.RB ( sl " for " ls ", " ehco " for " echo ).
+With
+.B autocd
+on, a directory name alone as a command changes to it.
+.PP
+Precommand modifiers come before the command name:
+.TP
+.BI noglob " cmd"
+No filename generation in this command's words.
+.TP
+.BI nocorrect " cmd\fR, " "\- " cmd
+Accepted and ignored.
+.TP
+.BI command " cmd"
+Skip functions.
+.TP
+.BI builtin " cmd"
+Run only a builtin.
+.TP
+.BI exec " cmd"
+Replace the shell with
+.IR cmd .
+.SS Aliases
+.B alias
+.IB name = text
+replaces
+.I name
+with
+.I text
+when it is the first word of a command.
+An alias whose text ends in a space also expands the next word.
+An alias is not expanded again inside its own expansion, so
+.B "alias ls=\(aqls \-F\(aq"
+works.
+Aliases are expanded when a line is parsed: one defined on a line takes
+effect from the next line.
+.SS Functions
+.EX
+name() { commands; }
+function name { commands; }
+.EE
+.PP
+A function runs in the shell with its arguments as
+.BR $1 ,
+\&...
+.RB ( $0
+is unchanged);
+.BI return " n"
+leaves it with status
+.IR n .
+Functions may call themselves up to 100 deep.
+.B typeset
+and
+.B local
+inside a function create variables local to it; scoping is dynamic, as in
+zsh, so functions it calls see them too.
+Functions are kept as source text and parsed each time they are called;
+.B functions
+and
+.B which
+print them.
+.PP
+These hook functions are called if they are defined, as in zsh:
+.TP
+.B precmd
+before each prompt;
+.TP
+.B preexec
+before each command line is run, with the line as
+.BR $1 ;
+.TP
+.B chpwd
+after the current directory changes
+.RB ( cd ", " pushd ", " popd ).
+.SS Conditions: [[ ... ]]
+.B [[
+.I condition
+.B ]]
+has status 0 if the condition is true.
+Words inside are not split or globbed.
+.TP
+.BI \-e " file\fR, " \-a " file"
+.I file
+exists.
+.TP
+.B \-f \-d \-c \-b \-p \-S
+It is a regular file, a directory, a character device, a block device, a
+FIFO, a socket.
+.TP
+.BR \-h ", " \-L
+It is a symbolic link (by
+.BR lstat ;
+the other tests follow links).
+.TP
+.B \-s
+It is not empty.
+.TP
+.B \-r \-w \-x
+It is readable, writable, executable by this process.
+.TP
+.B \-u \-g
+It is set-user-ID, set-group-ID.
+.TP
+.B \-O \-G
+It is owned by the effective user, group.
+.TP
+.B \-N
+It exists (zsh: modified since last read; Eunuchs does not track that).
+.TP
+.B \-k
+Always false.
+.TP
+.BI \-n " string\fR, " \-z " string"
+.I string
+is not empty, is empty.
+.TP
+.BI \-t " fd"
+.I fd
+is a terminal.
+.TP
+.BI \-o " option"
+The shell option is on.
+.TP
+.BI \-v " name"
+The variable is set.
+.TP
+\fIa\fB == \fIpattern\fB\fR, \fIa\fB = \fIpattern\fB\fR, \fIa\fB != \fIpattern\fR
+.I a
+matches (does not match) the glob
+.IR pattern ;
+quote the right side to compare literally.
+.TP
+.IB a " < " b "\fR, " a " > " b
+String comparison.
+.TP
+.B \-eq \-ne \-lt \-le \-gt \-ge
+Compare arithmetic expressions.
+.TP
+.B \-nt \-ot \-ef
+First file newer, older than the second; the same file.
+.TP
+.BR ! ", " && ", " || ", " ( " ... " )
+Combine conditions.
+.PP
+.B =~
+is not supported: it reports
+.BR "regular expressions are not supported" .
+.B test
+and
+.B [
+are builtins with the POSIX rules
+.RB ( \-a ,
+.BR \-o ,
+no patterns).
+.SS Arithmetic
+.BI (( expr ))
+has status 0 if
+.I expr
+is not zero.
+.BI $(( expr ))
+expands to its value.
+The same evaluator serves
+.BR let ,
+array subscripts,
+.B for ((;;))
+and integer variables.
+Arithmetic is in signed 64-bit integers, with C's operators and
+precedence:
+.B + \- * / %
+and
+.B **
+(power),
+.B "<< >> & | ^ ~"
+.B "! && ||"
+(short-circuit),
+.B "< <= > >= == !="
+.BR ?: ,
+the comma operator,
+.B ++
+and
+.B \-\-
+(prefix and postfix), and the assignments
+.BR "= += \-= *= /= %= **= <<= >>= &= ^= |=" .
+Numbers are decimal,
+.BI 0x hex
+or
+.IB base # digits
+.RB ( 2#1010 ).
+Variables are named without
+.BR $ ;
+an unset or empty one is 0.
+There is no floating point.
+.SH EXPANSION
+Each word is expanded in this order.
+.SS "1. Brace expansion"
+.B {a,b,c}
+makes one word per item (nesting allowed);
+.B {1..10}
+a sequence,
+.B {01..10}
+zero-padded,
+.B {a..e}
+letters, and
+.B {10..1..2}
+with a step.
+A brace with neither a comma nor
+.B ..
+stays as it is.
+.SS "2. Tilde expansion"
+A leading
+.B ~
+is
+.BR $HOME ,
+.BI ~ user
+that user's home directory from
+.BR passwd (5),
+.B ~+
+is
+.B $PWD
+and
+.B ~\-
+is
+.BR $OLDPWD .
+In assignments it also works after
+.B =
+and
+.BR : .
+.SS "3. Parameter, command and arithmetic expansion"
+These are done left to right; they are described below.
+.SS "4. Word splitting"
+Only the results of unquoted
+.B $(...)
+and
+.B \(ga...\(ga
+are split on
+.BR IFS .
+Unquoted
+.B $var
+is
+.I not
+split (as in zsh) unless
+.B shwordsplit
+is on.
+An unquoted array gives one word per element.
+.SS "5. Filename generation"
+.B *
+matches any string,
+.B ?
+any character,
+.BI [ ... ]
+a class (with ranges, and
+.B [!...]
+or
+.B [^...]
+for the complement), and
+.B **/
+any number of directories.
+A leading
+.B .
+in a name must be matched explicitly unless
+.B globdots
+is on;
+.B nocaseglob
+ignores case.
+The matches are sorted.
+A pattern that matches nothing is an error,
+.BR "esh: no matches found: *.xyz" ,
+and the command does not run; with
+.B unsetopt nomatch
+the pattern is left as it is.
+Characters that came from a variable or a substitution are never
+wildcards.
+.SS "6. Quote removal"
+Quotes are removed.
+An unquoted expansion that comes out empty disappears:
+.B "echo $unset x"
+passes one argument, while
+.B \(dq\(dq
+and
+.B \(dq$unset\(dq
+are kept as empty arguments.
+.SS Parameters
+.TP
+.BR $name ", " ${name}
+The value; for an array, its elements.
+.TP
+.BR $name[ \fIi\fP ] ", " ${name[ \fIi\fP ]}
+Element
+.I i
+of an array, counting from 1 (negative counts from the end); for a scalar,
+the
+.IR i th
+character.
+The subscript is an arithmetic expression.
+.TP
+.BI ${name[ i , j ]}
+A slice.
+.TP
+.BR ${name[@]} ", " ${name[*]} ", " \(dq$@\(dq ", " \(dq$*\(dq
+All the elements.
+Inside double quotes
+.B @
+keeps them separate words and
+.B *
+joins them with the first character of
+.BR IFS .
+.TP
+.BR ${#name} ", " $#name
+The length: characters of a scalar, elements of an array.
+.TP
+.B ${+name}
+1 if
+.I name
+is set, 0 if not.
+.TP
+\fB${name:\-\fIword\fB}\fR, \fB${name\-\fIword\fB}\fR
+.I word
+if
+.I name
+is unset (or empty, with the colon).
+.TP
+\fB${name:=\fIword\fB}\fR, \fB${name=\fIword\fB}\fR
+The same, and assign
+.I word
+to
+.IR name .
+.TP
+\fB${name:+\fIword\fB}\fR, \fB${name+\fIword\fB}\fR
+.I word
+if
+.I name
+is set (and not empty), else nothing.
+.TP
+.BI ${name:? message }
+An error, which ends a script, if
+.I name
+is unset or empty.
+.TP
+\fB${name#\fIpattern\fB}\fR, \fB${name##\fIpattern\fB}\fR
+Remove the shortest, longest matching prefix.
+.TP
+\fB${name%\fIpattern\fB}\fR, \fB${name%%\fIpattern\fB}\fR
+Remove the shortest, longest matching suffix.
+.TP
+\fB${name/\fIpattern\fB/\fIstring\fB}\fR, \fB${name//\fIpattern\fB/\fIstring\fB}\fR
+Replace the first, every match;
+.BI /# pattern
+anchors it at the start and
+.BI /% pattern
+at the end.
+.TP
+\fB${name:\fIoffset\fB}\fR, \fB${name:\fIoffset\fB:\fIlength\fB}\fR
+A substring, counting from 0; for an array, elements.
+.TP
+\fB${(\fIflags\fB)name}\fR
+Apply the flags, in order:
+.B U
+upper case,
+.B L
+lower case,
+.B C
+capitalize words,
+.BI j: sep :
+join with
+.IR sep ,
+.BI s: sep :
+split on
+.IR sep ,
+.B f
+split on newlines,
+.B o
+and
+.B O
+sort ascending, descending,
+.B u
+remove duplicates,
+.B q
+quote for re-input, and
+.B @
+keep elements separate inside double quotes.
+Any character may delimit
+.I sep
+in place of
+.BR : .
+.PP
+The operators apply to each element of an array.
+A nested expansion can take the place of the name:
+.BR ${${x#a}%b} ,
+.B ${(s:,:)$(cmd)}
+or
+.BR ${\(dq...\(dq...} .
+.PP
+Special parameters:
+.TP
+.B $?
+The status of the last command:
+.B 128
+plus the signal number for a command killed by a signal, 148 for one that
+was stopped.
+.TP
+.B $$
+The shell's process ID.
+.TP
+.B $!
+The process ID of the last background command.
+.TP
+\fB$#\fR, \fB$1\fR ... \fB$9\fR, \fB${10}\fR, \fB$@\fR, \fB$*\fR
+The positional parameters.
+.TP
+.B $0
+The name of the script being run or sourced, the name given after the
+.B \-c
+command, or
+.BR esh .
+.TP
+.B $\-
+The single-letter options that are on.
+.TP
+.B pipestatus
+An array with the status of every stage of the last pipeline.
+.SS "Command substitution"
+.BI $( commands )
+and
+.BI \(ga commands \(ga
+run
+.I commands
+in a subshell and are replaced by their output, with trailing newlines
+removed.
+Inside double quotes the result is one word; unquoted, it is split on
+.BR IFS .
+.SS Variables
+.BI name= value
+assigns,
+.BI name+= more
+appends,
+.BI arr=( a " " b " " c )
+makes an array,
+.BI arr+=( d )
+appends to it and
+.BI arr[ 3 ]= x
+sets an element.
+Exported arrays reach programs joined with
+.BR : .
+.PP
+.BR typeset ", " declare ", " local ", " export ", " readonly
+and
+.B integer
+declare variables with attributes (see
+.BR BUILTINS ).
+A variable with the integer attribute evaluates what is assigned to it as
+arithmetic; one with the lower- or upper-case attribute converts it.
+.SH "JOB CONTROL"
+An interactive shell on a terminal (option
+.BR monitor )
+puts each pipeline in its own process group and gives it the terminal
+while it runs in the foreground.
+.B ^Z
+stops the foreground job,
+.B ^C
+interrupts it.
+Messages follow zsh's:
+.EX
+% sleep 100
+^Z
+esh: suspended  sleep 100
+% bg
+[1]  + continued  sleep 100
+% jobs \-l
+[1]  + 8 running    sleep 100
+% kill %1
+[1]  + terminated  sleep 100
+.EE
+.PP
+A job is named by a
+.IR "job spec" :
+.BI % n
+(its number),
+.B %%
+or
+.B %+
+(the current job, marked
+.BR + ),
+.B %\-
+(the previous one, marked
+.BR \- ),
+.BI % string
+(the job whose command begins with
+.IR string ),
+.BI %? string
+(the one whose command contains it), or a process ID.
+.PP
+A background job that finishes is reported at once
+.RB ( notify ),
+even while you are typing; the line is redrawn under the message.
+A command killed by a fatal signal other than
+.B SIGINT
+and
+.B SIGPIPE
+is reported, as in
+.BR "esh: segmentation fault (core dumped)  segv null" .
+When a job dies of
+.BR SIGINT ,
+the rest of the command line and any loop around it stop as well, so
+.B "while true; do sleep 1; done"
+ends with one
+.BR ^C .
+.PP
+With stopped jobs, the first
+.B exit
+(or
+.BR ^D )
+warns
+.B "esh: you have suspended jobs."
+and the second one exits
+.RB ( checkjobs ).
+When an interactive shell exits, its jobs are sent
+.B SIGHUP
+.RB ( hup ).
+Scripts do not create process groups, but
+.B &
+and
+.B wait
+work in them.
+.SH BUILTINS
+.B help
+lists the builtins;
+.BI "help " name
+prints one line about one of them.
+.SS "Directories"
+.TP
+\fBcd\fR [\fIdir\fR | \fB\-\fR | \fB+\fIn\fR | \fB\-\fIn\fR], \fBcd\fR \fIold new\fR
+Change the current directory: to
+.B $HOME
+without an argument, to
+.B $OLDPWD
+for
+.B \-
+(and print it), to entry
+.I n
+of the directory stack counting from the top
+.RB ( + )
+or the bottom
+.RB ( \- )
+(taking it off the stack).
+.I "old new"
+replaces the first
+.I old
+in the current directory's name with
+.IR new .
+Sets
+.B PWD
+and
+.BR OLDPWD .
+With
+.BR autopushd ,
+the old directory is pushed on the stack.
+.B chdir
+is the same command.
+There is no
+.BR CDPATH .
+.TP
+\fBpushd\fR [\fIdir\fR | \fB\-\fR | \fB+\fIn\fR | \fB\-\fIn\fR]
+Change to
+.I dir
+and push the old directory on the stack; with no argument, exchange the
+top two entries; with
+.BI + n
+or
+.BI \- n\fR,
+rotate the stack so that entry
+.I n
+becomes the current directory.
+Prints the stack unless
+.BR pushdsilent .
+The stack holds 32 entries;
+.B pushdignoredups
+keeps it free of duplicates.
+.TP
+\fBpopd\fR [\fB+\fIn\fR | \fB\-\fIn\fR]
+Change to the directory on top of the stack and remove it, or just remove
+entry
+.IR n .
+.TP
+\fBdirs\fR [\fB\-v\fR] [\fB\-c\fR]
+Print the stack on one line, or numbered one per line with
+.B \-v
+(or
+.BR \-p );
+.B \-c
+clears it.
+.TP
+.B pwd
+Print the current directory.
+.SS "Output and input"
+.TP
+\fBecho\fR [\fB\-neE\fR] \fIarg\fR ...
+Print the arguments separated by spaces.
+As in zsh, backslash escapes
+.RB ( "\ea \eb \ec \ee \ef \en \er \et \ev \e\e" ,
+.BI \e0 NNN\fR,
+.BI \ex HH\fR)
+are interpreted unless
+.BR \-E ;
+.B \ec
+ends the output.
+.B \-n
+leaves out the final newline.
+.TP
+\fBprint\fR [\fB\-nrRlNPs\fR] [\fB\-u\fR \fIfd\fR] [\fB\-\-\fR] \fIarg\fR ...
+zsh's
+.BR print :
+like
+.BR echo ,
+with
+.BR \-r " or " \-R
+for no escapes,
+.B \-l
+one argument per line,
+.B \-N
+arguments ended by NUL bytes,
+.B \-P
+prompt escapes expanded,
+.B \-s
+add the text to the history instead of printing it, and
+.BI \-u " fd"
+write to
+.IR fd .
+.TP
+\fBprintf\fR \fIformat\fR [\fIarg\fR ...]
+Formatted output with
+.BR "%s %b %q %c %d %i %u %o %x %X %%" ,
+flags, widths and precisions (including
+.BR * ),
+and backslash escapes in
+.IR format .
+.B %b
+expands escapes in its argument,
+.B %q
+quotes it for re-input.
+A numeric argument may be
+.BI \(aq c
+for the character's code.
+The format is reused while arguments remain.
+.TP
+\fBread\fR [\fB\-rs\fR] [\fB\-p\fR \fIprompt\fR] [\fB\-t\fR \fIsecs\fR] [\fB\-n\fR \fIn\fR] [\fB\-A\fR \fIarray\fR] [\fB\-d\fR \fIdelim\fR] [\fIname\fB?\fIprompt\fR] [\fIname\fR ...]
+Read a line from standard input and split it on
+.B IFS
+into the
+.IR name s,
+the last getting the rest; with no name, into
+.BR REPLY .
+.B \-r
+keeps backslashes;
+.B \-s
+does not echo (for passwords);
+.B \-p
+or
+.IB name ? prompt
+prints a prompt on standard error when the input is a terminal;
+.BI \-t " secs"
+gives up (status 1) after that many seconds;
+.BI \-n " n"
+(or
+.BR \-k )
+reads
+.I n
+characters;
+.BI \-A " array"
+stores the fields in an array;
+.BI \-d " delim"
+ends the input at
+.I delim
+instead of a newline.
+.BR \-e ,
+.B \-q
+and
+.B \-E
+are accepted and ignored.
+Status 1 at the end of the input.
+.SS "Variables and options"
+.TP
+\fBtypeset\fR [\fB\(+-xriaAlugpfn\fR] [\fIname\fR[\fB=\fIvalue\fR] ...]
+Declare variables, or with no name list them.
+.B \-x
+export,
+.B \-r
+read-only,
+.B \-i
+integer,
+.BR \-a " or " \-A
+array,
+.B \-l
+lower case,
+.B \-u
+upper case,
+.B \-g
+global even inside a function,
+.B \-p
+print,
+.B \-f
+functions instead of variables, and
+.B \-n
+(with
+.BR export )
+un-export;
+.B +
+instead of
+.B \-
+removes an attribute.
+Inside a function the variables are local unless
+.BR \-g .
+Values are taken as assignments before expansion, so
+.B "local a=(x \(dqy z\(dq)"
+and
+.B "local x=$(cmd)"
+work as expected.
+.TP
+.BR declare ", " local
+The same as
+.BR typeset .
+.TP
+\fBexport\fR [\fB\-n\fR] [\fIname\fR[\fB=\fIvalue\fR] ...]
+Export variables to programs (always globally); with no name, list the
+exported ones.
+.TP
+\fBreadonly\fR [\fIname\fR[\fB=\fIvalue\fR] ...]
+Make variables read-only (globally).
+.TP
+\fBinteger\fR \fIname\fR[\fB=\fIvalue\fR] ...
+.BR "typeset \-i" .
+.TP
+\fBunset\fR [\fB\-fv\fR] \fIname\fR ...
+Remove variables, or functions with
+.BR \-f .
+.TP
+\fBset\fR [\fB\(+-euxvfm\fR] [\fB\(+-o\fR \fIoption\fR] [\fB\-A\fR \fIarray\fR \fIvalue\fR ...] [\fB\-\-\fR] [\fIarg\fR ...]
+With no arguments, list every variable.
+The letters turn
+.BR errexit ,
+.BR nounset ,
+.BR xtrace ,
+.BR verbose ,
+no
+.B glob
+and
+.B monitor
+on (or off with
+.BR + );
+.B \-C
+is accepted and ignored.
+.BI \-o " option"
+sets any option by name;
+.B \-o
+alone lists them all with their state.
+.BI \-A " array"
+assigns the remaining arguments to an array.
+Other arguments (or those after
+.BR \-\- )
+replace the positional parameters.
+.TP
+\fBsetopt\fR [\fIoption\fR ...], \fBunsetopt\fR [\fIoption\fR ...]
+Turn options on or off; with no argument, list the options that are on
+.RB ( setopt )
+or off
+.RB ( unsetopt ).
+See
+.BR "SHELL OPTIONS" .
+.TP
+\fBshift\fR [\fIn\fR]
+Drop the first
+.I n
+(1) positional parameters.
+.TP
+\fBgetopts\fR \fIoptstring name\fR [\fIarg\fR ...]
+Parse options as POSIX
+.B getopts
+does, using
+.B OPTIND
+and
+.BR OPTARG ;
+a leading
+.B :
+in
+.I optstring
+selects silent error reporting.
+.SS "Control"
+.TP
+\fBsource\fR \fIfile\fR [\fIarg\fR ...], \fB.\fR \fIfile\fR [\fIarg\fR ...]
+Run the commands in
+.I file
+in this shell, searching
+.B $PATH
+if the name has no
+.B /
+and is not in the current directory; with arguments, they are the
+positional parameters while it runs.
+.B return
+leaves the file.
+.TP
+\fBeval\fR \fIarg\fR ...
+Run the arguments, joined by spaces, as a command.
+.TP
+\fBexec\fR [\fIcommand\fR [\fIarg\fR ...]]
+Replace the shell with
+.IR command ,
+or apply the command's redirections to the shell.
+.TP
+\fBexit\fR [\fIn\fR], \fBlogout\fR, \fBbye\fR
+Leave the shell with status
+.I n
+(default: the last command's).
+The
+.B EXIT
+trap runs first.
+.TP
+\fBreturn\fR [\fIn\fR]
+Return from a function or a sourced file.
+.TP
+\fBbreak\fR [\fIn\fR], \fBcontinue\fR [\fIn\fR]
+Leave the
+.IR n th
+enclosing loop, or start its next iteration.
+.TP
+\fBtrap\fR [\fIaction\fR] \fIsignal\fR ...
+Run
+.I action
+when a signal arrives;
+.B EXIT
+(or
+.BR 0 )
+means when the shell exits.
+Signals are named with or without
+.B SIG
+or given by number.
+An empty
+.I action
+ignores the signal,
+.B \-
+(or a signal name alone) restores the default.
+.B trap
+or
+.B "trap \-p"
+lists the traps,
+.B "trap \-l"
+the signals.
+Trap actions run between commands, never in the middle of one, and also
+while the editor waits for input.
+.TP
+.BR true ", " false ", " :
+Do nothing, successfully or not.
+.TP
+\fBlet\fR \fIexpr\fR ...
+Evaluate arithmetic; status 0 if the last value is not zero.
+.SS "Lookup"
+.TP
+\fBalias\fR [\fIname\fR[\fB=\fItext\fR] ...]
+Define aliases, print one, or list them all.
+.B \-g
+and
+.B \-L
+are accepted and ignored.
+.TP
+\fBunalias\fR \fIname\fR ... | \fB\-a\fR
+Remove aliases (all with
+.BR \-a ).
+.TP
+\fBtype\fR \fIname\fR ..., \fBwhich\fR \fIname\fR ..., \fBwhence\fR [\fB\-vcpwa\fR] \fIname\fR ...
+Say what each name is: an alias, a reserved word, a function, a builtin or
+a program, in zsh's three styles.
+.B "type ll"
+prints
+.BR "ll is an alias for ls \-l" ;
+.B "which cd"
+prints
+.B "cd: shell built-in command"
+(and a function's definition for a function);
+.B "whence ls"
+prints
+.BR /bin/ls .
+For
+.BR whence ,
+.B \-v
+gives
+.BR type 's
+style,
+.B \-c
+.BR which 's,
+.B \-p
+looks only in
+.BR $PATH ,
+and
+.B \-a
+reports every match, not only the first.
+.TP
+\fBcommand\fR [\fB\-v\fR | \fB\-V\fR] \fIname\fR [\fIarg\fR ...]
+Run
+.I name
+skipping functions;
+.B \-v
+and
+.B \-V
+describe it as
+.B whence
+and
+.B whence \-v
+do.
+.TP
+\fBbuiltin\fR \fIname\fR [\fIarg\fR ...]
+Run the builtin
+.IR name ,
+even if a function has the same name.
+.TP
+\fBfunctions\fR [\fIname\fR ...]
+Print function definitions (all with no argument).
+.TP
+\fBunfunction\fR \fIname\fR ...
+Remove functions.
+.TP
+.BR rehash ", " hash
+Forget the remembered locations of programs.
+.TP
+\fBnoglob\fR \fIcommand\fR
+See
+.BR "Simple commands and lookup" .
+.SS "Jobs"
+.TP
+\fBjobs\fR [\fB\-l\fR] [\fB\-p\fR]
+List the jobs, with the first process ID of each
+.RB ( \-l ),
+or only the process group IDs
+.RB ( \-p ).
+Finished jobs are reported once and forgotten.
+.TP
+\fBfg\fR [\fIjob\fR], \fBbg\fR [\fIjob\fR]
+Continue a job in the foreground (giving it the terminal and its saved
+terminal modes) or in the background; the default is the current job.
+.TP
+\fBwait\fR [\fIjob\fR | \fIpid\fR ...]
+Wait for the given jobs, or for every running job.
+.TP
+\fBkill\fR [\fB\-\fIsig\fR | \fB\-s\fR \fIsig\fR | \fB\-n\fR \fIsig\fR] \fIjob\fR | \fIpid\fR ..., \fBkill \-l\fR [\fIn\fR ...]
+Send a signal (default
+.BR SIGTERM )
+to jobs or processes; a stopped job is also sent
+.B SIGCONT
+so that it can act on the signal.
+.B "kill \-l"
+lists the signal names, or names the given numbers (an exit status above
+128 is taken as 128 plus a signal).
+See
+.BR signal (7).
+.TP
+\fBdisown\fR [\fIjob\fR]
+Forget a job: the shell no longer reports it or sends it
+.B SIGHUP
+on exit.
+.SS "Conditions"
+.TP
+\fBtest\fR \fIexpr\fR, \fB[\fR \fIexpr\fR \fB]\fR
+Evaluate a condition with the POSIX rules: the unary and binary operators
+of
+.B [[
+(without patterns), plus
+.BR ! ,
+.BR \-a ,
+.B \-o
+and parentheses.
+See
+.BR test (1).
+.SS "Other"
+.TP
+\fBhistory\fR [\fIn\fR | \fB\-a\fR | \fB\-c\fR | \fB\-n\fR]
+List the last 16 (or
+.IR n ,
+or with
+.BR \-a ,
+all) history entries with their numbers;
+.B \-n
+leaves the numbers out,
+.B \-c
+clears the list.
+.TP
+\fBumask\fR [\fB\-S\fR] [\fImode\fR]
+Print the file creation mask (in octal, or symbolically with
+.BR \-S ),
+or set it to the octal
+.IR mode .
+.TP
+\fBhelp\fR [\fIbuiltin\fR ...]
+List the builtins and a summary of the syntax and keys, or describe the
+named builtins.
+.TP
+.BR autoload ", " compinit ", " zstyle ", " emulate
+Accepted and ignored, so that zsh start-up files do not fail.
+.SH "THE LINE EDITOR"
+When standard input, output and error are terminals,
+.B esh
+reads commands with its own editor.
+Keys are emacs-style, as in zsh's default keymap.
+Below,
+.BI ^ X
+means Control and
+.I X
+together, and
+.BI Alt\- X
+means Alt (Meta) and
+.IR X ,
+or ESC followed by
+.IR X .
+.SS "Moving"
+.TP
+.BR ^B ", " ^F ", Left, Right"
+A character left or right.
+At the end of the line, Right,
+.BR ^F ,
+End and
+.B ^E
+accept the gray suggestion instead.
+.TP
+.BR ^A ", " ^E ", Home, End"
+The start or end of the line (of the current line of a multi-line
+buffer).
+.TP
+.BR Alt\-B ", " Alt\-F ", " ^Left ", " ^Right
+A word left or right;
+.B Alt\-F
+at the end of the line accepts one word of the suggestion.
+Words are letters, digits, non-ASCII characters and the characters in
+.B $WORDCHARS
+(default
+.BR *?_\-.[]~=&;!#$%^(){}<> ,
+without
+.BR / ).
+.TP
+.B ^X^X
+Jump between the start and the end of the buffer.
+.SS "Editing"
+.TP
+.RB "Backspace, " ^H
+Delete the character before the cursor.
+.TP
+.RB "Delete, " ^D
+Delete the character under the cursor.
+.B ^D
+on an empty line exits (or with
+.B ignoreeof
+says to use
+.BR exit );
+at the end of a non-empty line it lists the completions.
+.TP
+.BR ^W ", " Alt\-Backspace
+Kill the word before the cursor.
+.TP
+.B Alt\-D
+Kill the word after the cursor.
+.TP
+.B ^K
+Kill to the end of the line (at the end of a line of a multi-line buffer,
+the newline).
+.TP
+.B ^U
+Kill the whole buffer.
+.TP
+.BR ^Y ", then " Alt\-Y
+Yank the last kill, then replace it with older ones.
+Eight kills are kept; consecutive kills join into one.
+.TP
+.B ^T
+Transpose the two characters before the cursor (at the end of the line)
+or around it.
+.TP
+.BR Alt\-U ", " Alt\-L ", " Alt\-C
+Upper-case, lower-case or capitalize the next word.
+.TP
+.BR ^_ ", " ^X^U ", " "^X u"
+Undo (100 steps).
+.TP
+.BR Alt\-. ", " Alt\-_
+Insert the last word of the previous command; repeat for older commands.
+.TP
+.B Alt\-Enter
+Insert a newline, to edit a multi-line command.
+.TP
+.BR ^Q ", " Alt\-Q
+Push the line aside: it is cleared now and comes back at the next prompt.
+.TP
+.B ^V
+Insert the next key literally.
+.TP
+.B ^L
+Clear the screen and redraw.
+.TP
+.BR ^C ", " ^G
+Abandon the line (it stays visible) and start a new one.
+.TP
+.B Enter
+Run the line, or ask for more with
+.B PS2
+if it is incomplete.
+.PP
+Pasted text is inserted as it is, newlines included, when the terminal
+supports bracketed paste.
+.SS "History"
+.TP
+.RB "Up, Down"
+In a multi-line buffer, move between its lines first; then go to the
+previous or next history entry that begins with what is before the cursor
+(zsh's
+.BR up-line-or-beginning-search ).
+.TP
+.BR ^P ", " ^N
+The previous or next history entry.
+.TP
+.RB "PageUp, PageDown, " Alt\-< ", " Alt\->
+The first or last history entry.
+.TP
+.BR ^R ", " ^S
+Incremental search backward or forward through the history for a string
+anywhere in an entry: type to narrow it,
+.B ^R
+or
+.B ^S
+again for the next match, Backspace to shorten the string, Enter to run
+the match,
+.BR ^G ,
+.B ^C
+or ESC to cancel, and any other editing key to keep the match and edit
+it.
+.SS "Completion"
+Tab completes the word at the cursor, according to where it is:
+.TP
+Command position
+Builtins, aliases, functions, reserved words, programs in
+.BR $PATH ,
+and directories (with
+.BR autocd ).
+A word containing
+.B /
+completes to executables and directories.
+.TP
+.BR $name ", " ${name
+Variable names.
+.TP
+.BI ~ name
+User names from
+.BR passwd (5).
+.TP
+After a redirection
+File names.
+.TP
+\fB\-\fIx\fR after a known command
+Options, with descriptions, of
+.BR ps ,
+.BR ls ,
+.BR grep ,
+.BR nc ,
+.BR ping ,
+.BR netstat ,
+.BR wc ,
+.BR head ,
+.BR tail ,
+.BR more ,
+.BR less ,
+.BR vi ,
+.BR httpd ,
+.BR stress ,
+.B kill
+and the builtins; subcommands of
+.B profile
+and
+.BR dbg .
+.TP
+.BR cd ", " pushd ", " rmdir
+Directories.
+.TP
+.BR fg ", " bg ", " disown ", " wait ", " "kill %"
+Job specs, described by state and command.
+.TP
+.BR "kill \-" ", " trap
+Signal names.
+.TP
+.BR setopt ", " unsetopt
+Options that are off, or on.
+.TP
+\fBunset\fR, \fBexport\fR, \fBlocal\fR, \fBtypeset\fR, \fBread\fR, ...\fR
+Variable names.
+.TP
+\fBunalias\fR, \fBunfunction\fR, \fBtype\fR, \fBwhich\fR, \fBhelp\fR, \fBsu\fR, \fBstrace\fR
+Aliases; functions; commands; builtins; users; commands.
+.TP
+Anywhere else
+File names (hidden files only if the word starts with a dot).
+.PP
+If nothing matches exactly, case is ignored.
+A unique match is inserted with a space after it (a
+.B /
+after a directory); special characters in file names get backslashes.
+With several matches, Tab inserts their longest common prefix and lists
+them under the line, colored by kind
+.RB ( autolist );
+a second Tab starts a menu
+.RB ( automenu ):
+Tab, Shift-Tab, the arrow keys and
+.BR ^N ,
+.BR ^P ,
+.BR ^F ,
+.B ^B
+move through the candidates, inserting each, Enter keeps the current one,
+.BR ^G ,
+.B ^C
+or ESC restore what was typed, and any other key keeps the candidate and
+goes on editing.
+A listing taller than the screen shows a window that follows the
+selection.
+.SS "Suggestions and highlighting"
+As you type, the most recent history entry that begins with the line is
+shown after the cursor in gray; Right, End,
+.B ^F
+or
+.B ^E
+at the end of the line take it, and
+.B Alt\-F
+takes a word of it
+.RB ( autosuggest ).
+.PP
+The line is colored as you type
+.RB ( highlight ):
+green for a command, builtin, alias or function that exists, bold red for
+a command name that does not (unless it is the start of one), yellow for
+reserved words and quoted strings, cyan for variables, magenta for command
+substitutions, blue for wildcards, gray for comments, and underlined for
+arguments that name existing files.
+.SS "The terminal"
+While editing, the terminal is in raw mode (see
+.BR termios (3));
+its modes are restored before each command runs.
+.B esh
+asks the terminal for its size before each prompt (with a cursor position
+report); if the terminal answers, it sets
+.B COLUMNS
+and
+.B LINES
+and the kernel's window size, so that full-screen programs see the real
+size.
+If it does not answer within 400 ms, the kernel's size is used and the
+right prompt, the partial-line marker, prompt marks and bracketed paste
+are turned off.
+On an interactive shell whose standard output is not a terminal, or with
+.BR \-i ,
+lines are read without the editor.
+.PP
+Under
+.BR "make run" ,
+QEMU's escape key is
+.BR ^^ ,
+so
+.B ^A
+reaches the shell;
+.B ^]
+enters the kernel monitor
+.RB ( monitor (7)).
+.SH HISTORY
+Each command line is appended to
+.B $HISTFILE
+.RI ( ~/.esh_history )
+as soon as it is entered, in a single write, so later shells see it and
+nothing is lost if the system goes down.
+The last
+.B $HISTSIZE
+(1000) entries are kept in memory; at start-up the file is trimmed to
+.B $SAVEHIST
+(1000) entries once it has grown half again past that.
+Multi-line commands are stored with backslash-newline, as zsh does; with
+.BR extendedhistory ,
+each entry is preceded by
+.BI ": " time :0;\fR.
+.B histignoredups
+skips a command identical to the previous one, and
+.B histignorespace
+one typed with a leading space.
+The file is read once, at start-up.
+.SS "History expansion"
+With
+.B banghist
+(on by default), a line is expanded before it is parsed, and the expanded
+line is printed before it runs.
+.TP
+.B !!
+The previous command.
+.TP
+\fB!\fIn\fR, \fB!\-\fIn\fR
+Command number
+.IR n ;
+the
+.IR n th
+previous command.
+.TP
+\fB!\fIstr\fR, \fB!?\fIstr\fB?\fR
+The last command beginning with, or containing,
+.IR str .
+.TP
+.BR !$ ", " !^ ", " !*
+The last word of the previous command, its first argument, all its
+arguments.
+.TP
+\fB:\fIn\fR, \fB:\fIn\fB\-\fIm\fR, \fB:$\fR
+After an event, select words
+.RB ( !!:2 ).
+.TP
+\fB:h\fR, \fB:t\fR, \fB:r\fR, \fB:e\fR, \fB:u\fR, \fB:l\fR
+Modifiers: the directory part, the last component, without the extension,
+the extension, upper case, lower case.
+.TP
+.BI ^ old ^ new
+Run the previous command with
+.I old
+replaced by
+.IR new .
+.PP
+.B !
+is literal inside single quotes, before a space,
+.B =
+or
+.BR ( ,
+and as
+.BR \e! .
+.SH PROMPTS
+.B PS1
+(or
+.BR PROMPT )
+is the main prompt,
+.B RPROMPT
+(or
+.BR RPS1 )
+is shown at the right edge of the first line when it fits,
+.B PS2
+is the continuation prompt and
+.B PS4
+the prefix of
+.B xtrace
+lines.
+They use zsh's escapes:
+.TP
+.BR %n ", " %m ", " %M
+The user name; the host name up to the first dot; the whole host name.
+.TP
+.BR %~ ", " %/ ", " %d
+The current directory, with
+.B ~
+for the home directory or without.
+.TP
+.BR %c ", " %. ", " %C
+The last component of the current directory (with or without
+.BR ~ ).
+.TP
+\fB%\fIN\fB~\fR, \fB%\fIN\fB/\fR, \fB%\fIN\fBc\fR
+The last
+.I N
+components.
+.TP
+.B %#
+.B #
+for root,
+.B %
+otherwise.
+.TP
+.BR %? ", " %j ", " %L
+The last status; the number of jobs;
+.BR $SHLVL .
+.TP
+.BR %h ", " %!
+The next history number.
+.TP
+.BR %i ", " %N
+The line number; the script or function name.
+.TP
+.BR %y ", " %l
+The terminal (always
+.BR console ).
+.TP
+.BR %T ", " %* ", " %t ", " %@
+The time as HH:MM, HH:MM:SS, or 12-hour with AM/PM.
+.TP
+.BR %D ", " %w ", " %W
+The date as yy-mm-dd, as day-of-week and day, as mm/dd/yy.
+.TP
+.BI %D{ format }
+The date and time by
+.IR format ,
+which understands
+.BR "%H %M %S %I %p %k %l %Y %y %m %d %e %a %b %Z %%" .
+.TP
+.BI %F{ color } "\fR, " %f
+Foreground color on, off:
+.I color
+is
+.BR black ,
+.BR red ,
+.BR green ,
+.BR yellow ,
+.BR blue ,
+.BR magenta ,
+.BR cyan ,
+.BR white ,
+.BR default ,
+a number from 0 to 255, or
+.BI # rrggbb\fR.
+.TP
+.BI %K{ color } "\fR, " %k
+Background color on, off.
+.TP
+\fB%B\fR, \fB%b\fR, \fB%U\fR, \fB%u\fR, \fB%S\fR, \fB%s\fR
+Bold, underline, standout (reverse video) on and off.
+.TP
+.B %E
+Clear to the end of the line.
+.TP
+.BI %( x . true . false )
+A conditional:
+.I x
+is
+.B ?
+(the status is
+.IR N ,
+default 0),
+.B #
+(the effective user ID is
+.IR N ,
+default 0),
+.B j
+(at least
+.I N
+jobs, default 1),
+.B L
+.RB ( SHLVL
+at least
+.IR N ),
+.B /
+(the directory is at least
+.I N
+deep), or
+.B T
+and
+.B t
+(the hour or minute is
+.IR N );
+.I N
+is written after the parenthesis, as in
+.BR %(3?.a.b) ,
+or between the
+.B %
+and the parenthesis.
+.TP
+.BI %{ ... %}
+Raw escape sequences that take no width.
+.TP
+.BR %% ", " %)
+A literal
+.B %
+and
+.BR ) .
+.PP
+In
+.BR PS2 ,
+.B %_
+is the open construct.
+The default prompts are
+.B %n@%m:%~%#
+(and a space),
+.B %_>
+and
+.BR +%N:%i> ;
+times are in UTC.
+When the previous command's output did not end with a newline, the spot
+is marked with a reverse-video
+.B %
+and the prompt starts on a new line
+.RB ( promptsp ).
+.SH "SHELL OPTIONS"
+Options are set with
+.BR setopt ,
+.BR unsetopt ,
+.B set \-o
+and on the command line.
+Case, underscores and dashes in their names do not matter, and a
+.B no
+prefix inverts them
+.RB ( "setopt no_nomatch" ).
+.TP
+.B autocd
+(off; on in
+.IR /etc/eshrc )
+A directory name alone as a command changes to it.
+.TP
+.BR autopushd ", " pushdsilent ", " pushdignoredups
+(off; on in
+.IR /etc/eshrc )
+.B cd
+pushes the old directory on the stack;
+.B pushd
+and
+.B popd
+do not print the stack; no duplicates on the stack.
+.TP
+.B correct
+(off; on in
+.IR /etc/eshrc )
+Suggest a similar command when one is not found.
+.TP
+.B nomatch
+(on) A pattern that matches nothing is an error.
+.TP
+.BR glob ", " globdots ", " nocaseglob
+(on, off, off) Filename generation; wildcards match a leading dot; ignore
+case.
+.TP
+.B shwordsplit
+(off; on as
+.BR sh )
+Split unquoted parameter expansions on
+.BR IFS .
+.TP
+.BR histignoredups ", " histignorespace
+(off; on in
+.IR /etc/eshrc )
+See
+.BR HISTORY .
+.TP
+.B extendedhistory
+(off) Time stamps in the history file.
+.TP
+.B banghist
+(on)
+.B !
+history expansion.
+.TP
+.BR notify ", " checkjobs ", " hup
+(on) Report background jobs at once; warn before exiting with stopped jobs;
+send
+.B SIGHUP
+to jobs on exit.
+.TP
+.BR autolist ", " automenu
+(on) List ambiguous completions; a menu on the second Tab.
+.TP
+.BR autosuggest ", " highlight
+(on) Gray suggestions; syntax highlighting.
+.TP
+.B promptsp
+(on) The partial-line marker.
+.TP
+.B promptmarks
+(on) OSC 133 prompt marks for terminal emulators that understand them, when
+the terminal answers queries.
+.TP
+.B beep
+(on) Ring the bell on errors in the editor.
+.TP
+.B ignoreeof
+(off)
+.B ^D
+on an empty line does not exit.
+.TP
+.B interactivecomments
+(on)
+.B #
+comments at the prompt.
+.TP
+.BR errexit ", " nounset ", " xtrace ", " verbose
+(off) As
+.BR "set \-e" ,
+.BR \-u ,
+.BR \-x ,
+.BR \-v .
+.B errexit
+does not apply in the condition of
+.B if
+or
+.B while
+or on the left of
+.B &&
+and
+.BR || .
+.TP
+.BR interactive ", " monitor ", " login
+Set at start-up: the shell is interactive; job control is on; it is a
+login shell.
+.SH ENVIRONMENT
+The shell imports the environment as variables and passes exported
+variables to programs.
+These variables are used or set by the shell:
+.TP
+.B PATH
+Where programs are found (default
+.IR /bin ).
+.TP
+.BR HOME ", " USER ", " LOGNAME
+Set from
+.BR passwd (5)
+if they are not in the environment.
+.TP
+.B SHELL
+Set to
+.I /bin/esh
+if unset.
+.TP
+.B TERM
+Set to
+.B xterm\-256color
+if unset.
+.TP
+.BR PWD ", " OLDPWD
+The current and previous directory.
+.TP
+.B SHLVL
+Incremented in each nested shell.
+.TP
+.B IFS
+The field separators for splitting and
+.B read
+(default space, tab, newline).
+.TP
+\fBPS1\fR, \fBPROMPT\fR, \fBRPROMPT\fR, \fBRPS1\fR, \fBPS2\fR, \fBRPROMPT2\fR, \fBPS4\fR
+The prompts.
+.TP
+.BR HISTFILE ", " HISTSIZE ", " SAVEHIST
+The history file and sizes.
+.TP
+.B WORDCHARS
+Characters that belong to words in the editor.
+.TP
+.BR COLUMNS ", " LINES
+The terminal size, set when the terminal answers size queries.
+.TP
+.BR OPTIND ", " OPTARG
+Used by
+.BR getopts .
+.TP
+.B REPLY
+Set by
+.B read
+without a name.
+.TP
+.BR RANDOM ", " SECONDS ", " EPOCHSECONDS ", " LINENO
+Computed when read: a random number from 0 to 32767; seconds since the
+shell started (assignable); seconds since 1970; the current line number.
+.TP
+\fBPPID\fR, \fBUID\fR, \fBEUID\fR, \fBHOST\fR, \fBESH_VERSION\fR, \fBZSH_NAME\fR
+Set at start-up
+.RB ( HOST
+from
+.IR /etc/hostname ;
+.B ZSH_NAME
+is
+.BR esh ).
+.SH FILES
+.TP
+.I /etc/eshrc
+Read by every interactive shell.
+.TP
+.I ~/.eshrc
+Read by interactive shells after
+.IR /etc/eshrc .
+.TP
+.IR /etc/esh_profile ", " ~/.esh_profile
+Read first by interactive login shells.
+.TP
+.I ~/.esh_history
+The default history file.
+.TP
+.I /etc/passwd
+User names and home directories, for
+.BI ~ user\fR,
+.B %n
+and completion.
+.TP
+.I /etc/hostname
+The host name, for
+.B HOST
+and
+.BR %m .
+.TP
+.I /tmp
+Here-documents of 4000 bytes or more are written to a temporary file
+there.
+.SH "EXIT STATUS"
+The status of the last command run, or of the
+.B exit
+builtin's argument.
+A syntax error in a script gives 1; a script that cannot be read gives
+127.
+A command that is not found gives 127, one that cannot be executed 126,
+one killed by signal
+.I n
+gives 128 +
+.IR n .
+.SH EXAMPLES
+.EX
+for f in *.c; do tcc \-c $f || break; done
+print \-l ${(o)${(f)"$(ls)"}}
+files=(**/*.h); echo ${#files} headers
+[[ $TERM == xterm* ]] && echo color
+cat <<EOF >hello.txt
+Hello, $USER.
+EOF
+x=5; (( x *= 2 )); echo $((x + 1))
+esh \-c \(aqecho $0 $1\(aq name arg
+trap \(aqecho bye\(aq EXIT
+.EE
+.SH "DIFFERENCES FROM ZSH"
+.B esh
+follows zsh where it implements a feature: unquoted parameters are not
+split, arrays count from 1, the last stage of a pipeline runs in the
+shell, empty unquoted expansions disappear, and a failed glob is an error.
+These differ:
+.IP \(bu 2
+No regular expressions
+.RB ( "[[ =~ ]]" ),
+no extended globbing
+.RB ( ^ ,
+.BR ~ ,
+.BR (a|b) ,
+.BR # )
+and no glob qualifiers
+.RB ( *(/) ).
+.IP \(bu 2
+No
+.BR select ,
+coprocesses or process substitution
+.RB ( <(...) ),
+and no
+.B noclobber
+.RB ( >|
+is the same as
+.BR > ).
+.IP \(bu 2
+No vi mode,
+.BR bindkey ,
+.BR fc ,
+.BR ulimit ,
+.BR times ,
+named directories,
+.B CDPATH
+or floating-point arithmetic;
+.BR zstyle ,
+.BR compinit ,
+.B autoload
+and
+.B emulate
+do nothing.
+.IP \(bu 2
+.B PS1
+and
+.B PROMPT
+are separate variables, and
+.B PS1
+wins when both are set.
+.IP \(bu 2
+Non-interactive shells read no start-up file (there is no
+.IR zshenv ),
+and the history file is not shared between running shells
+.RB ( sharehistory ).
+.IP \(bu 2
+.B "history"
+lists 16 entries by default;
+.B read \-k
+is
+.BR "read \-n" ;
+.B "[[ \-N ]]"
+only tests that the file exists.
+.IP \(bu 2
+Prompt and history times are in UTC.
+.SH "SEE ALSO"
+.BR eshrc (5),
+.BR environ (7),
+.BR glob (7),
+.BR signal (7),
+.BR test (1),
+.BR printf (1),
+.BR kill (1),
+.BR termios (3),
+.BR tty (4),
+.BR passwd (5),
+.BR init (8)
+.SH BUGS
+Display width is one column per character: wide East Asian characters and
+combining marks misplace the cursor, and a prompt wider than the terminal
+confuses the editor (prompts are measured on their last line).
+.PP
+A change of terminal size is noticed only at the next prompt, and only if
+the terminal answers position queries; there is no
+.B SIGWINCH
+from the serial console.
+.PP
+Command substitutions are found by scanning for the matching parenthesis
+(with a heuristic for
+.B case
+patterns inside
+.BR $(...) );
+unusual nesting, such as an unbalanced
+.B )
+in a comment inside
+.BR $(...) ,
+can end the substitution early.
+The output of a command substitution is held entirely in memory.
+.PP
+Functions are parsed again each time they are called.
+A function as a whole cannot be suspended with
+.BR ^Z ,
+only the command running in it.
+.B ^Z
+on a pipeline whose last stage runs in the shell
+.RB ( "cmd | while read l; ..." )
+stops the other stages but leaves the shell waiting on the pipe;
+.B ^C
+then ends the loop and the stopped stages are reported as a suspended job.
+.PP
+.B jobs
+writes its list to standard error, not standard output as in zsh, so it
+cannot be piped.
+.PP
+Commands read from a pipe, and the
+.B read
+builtin, read one byte per system call.
+.PP
+Options written after the
+.B \-c
+command string are still taken as options, so
+.B $0
+cannot begin with
+.BR \- .
+.PP
+.B exec
+followed by an option
+.RB ( "exec \-a name cmd" )
+does nothing and succeeds.
+A declaration builtin
+.RB ( export ,
+.BR local ,
+\&...) preceded by an assignment
+.RB ( "X=1 export Y" )
+does nothing.

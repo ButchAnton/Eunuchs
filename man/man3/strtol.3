@@ -1,0 +1,121 @@
+.TH STRTOL 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+strtol, strtoul, strtoll, strtoull, strtoimax, strtoumax \- convert a string to an integer
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "long strtol(const char *" s ", char **" end ", int " base );
+.BI "unsigned long strtoul(const char *" s ", char **" end ", int " base );
+.BI "long long strtoll(const char *" s ", char **" end ", int " base );
+.BI "unsigned long long strtoull(const char *" s ", char **" end ", int " base );
+.PP
+.B #include <inttypes.h>
+.PP
+.BI "intmax_t strtoimax(const char *" s ", char **" end ", int " base );
+.BI "uintmax_t strtoumax(const char *" s ", char **" end ", int " base );
+.fi
+.SH DESCRIPTION
+These functions convert the beginning of the string
+.I s
+to an integer.
+They skip leading white space, accept an optional
+.B +
+or
+.BR \- ,
+then read digits in
+.IR base ,
+which is 2 to 36 (letters, in either case, are the digits from 10 up),
+or 0.
+.PP
+With
+.I base
+0, the base comes from the number's prefix:
+.B 0x
+or
+.B 0X
+for 16,
+.B 0b
+or
+.B 0B
+for 2 (an extension), a leading
+.B 0
+for 8, otherwise 10.
+With
+.I base
+16 a
+.B 0x
+prefix is allowed, and with base 2 a
+.B 0b
+prefix.
+.PP
+If
+.I end
+is not NULL,
+.I *end
+is set to the first character not converted, or to
+.I s
+if there were no digits at all.
+.PP
+On a 64-bit Eunuchs,
+.I long
+and
+.I long long
+are both 64 bits, so
+.B strtol
+is
+.BR strtoll ,
+and
+.BR strtoul ,
+.B strtoull
+and
+.B strtoumax
+are the same function.
+.SH RETURN VALUE
+The value, or 0 if there were no digits.
+A value out of range gives
+.B LONG_MAX
+or
+.B LONG_MIN
+(for
+.BR strtol " and " strtoll )
+or
+.B ULONG_MAX
+(for the unsigned functions), with
+.I errno
+set to
+.BR ERANGE .
+As in C, the unsigned functions accept a
+.B \-
+and negate the value in unsigned arithmetic, so
+.B strtoul("\-1", ...)
+is
+.BR ULONG_MAX .
+.SH ERRORS
+.TP
+.B ERANGE
+The value does not fit.
+.PP
+Since 0 is a valid result, set
+.I errno
+to 0 before the call and check
+.I *end
+to detect errors.
+.SH EXAMPLES
+.EX
+char *end;
+errno = 0;
+long n = strtol(arg, &end, 0);
+if (end == arg || *end || errno)
+    fprintf(stderr, "%s: not a number\en", arg);
+.EE
+.SH SEE ALSO
+.BR atoi (3),
+.BR strtod (3),
+.BR scanf (3)
+.SH BUGS
+A
+.I base
+outside 0 and 2 to 36 is not rejected with
+.BR EINVAL :
+1 finds no digits, and anything above 36 acts like 36.

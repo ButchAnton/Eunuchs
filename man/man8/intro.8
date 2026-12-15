@@ -1,0 +1,71 @@
+.TH INTRO 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+intro \- introduction to the administration commands and daemons
+.SH DESCRIPTION
+Section 8 describes the commands that start, stop and configure the
+system, and the network daemons. Most of them need
+.BR root ;
+the others are here because they are about the system as a whole.
+.SS Starting and stopping
+.TP
+.B init
+The first process: runs the shell and shuts the system down.
+.TP
+.B shutdown
+Bring the system down, now or at a given time.
+.TP
+.B reboot
+Restart or stop the machine.
+.TP
+.B poweroff
+See \fBreboot\fR(8).
+.TP
+.B halt
+See \fBreboot\fR(8).
+.TP
+.B kinstall
+Install a kernel for the boot loader, keeping the previous one.
+.SS Filesystems and memory
+.TP
+.B mount
+Mount a filesystem, or list the mounted ones.
+.TP
+.B umount
+Unmount filesystems.
+.TP
+.B swapon
+Show, start or stop using swap space.
+.TP
+.B swapoff
+See \fBswapon\fR(8).
+.TP
+.B dropcache
+Empty the page cache.
+.TP
+.B vmstat
+Report paging, memory and CPU activity.
+.SS Networking
+.TP
+.B ifconfig
+Show or configure the network interfaces.
+.TP
+.B netstat
+Show network connections, sockets, interfaces and statistics.
+.TP
+.B ping
+Send ICMP echo requests to a host.
+.TP
+.B httpd
+A small HTTP/1.0 server.
+.TP
+.B rshd
+Remote shell server, without login.
+.TP
+.B echod
+TCP and UDP echo server.
+.SH SEE ALSO
+.BR intro (1),
+.BR bootparam (7),
+.BR monitor (7),
+.BR selfhost (7),
+.BR eunuchs (7)

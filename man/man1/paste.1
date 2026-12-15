@@ -1,0 +1,56 @@
+.TH PASTE 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+paste \- join lines of files side by side
+.SH SYNOPSIS
+.B paste
+.RB [ \-s ]
+.RB [ \-d
+.IR list ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B paste
+writes, for each line number, the lines of that number from every
+.IR file ,
+joined by a tab, until every file has run out; a file that has run out
+gives empty lines.
+With no
+.IR file ,
+it reads standard input.
+.B \-
+stands for standard input, and may be named more than once:
+.B paste \- \-
+takes lines from it alternately.
+.SH OPTIONS
+.TP
+.B \-s
+Serial: join all the lines of each file into one output line instead,
+one file after the other.
+.TP
+.BI \-d " list"
+Use the characters of
+.I list
+as the separators instead of a tab, one after another and starting
+again at the first when they run out.
+The list may hold the escapes
+.BR \en ,
+.BR \et ,
+.B \e\e
+and
+.BR \e0 ,
+which means no separator.
+.SH EXIT STATUS
+0, or 1 if a file could not be opened (nothing is written then), 2 for a
+bad option.
+.SH EXAMPLES
+.EX
+paste names numbers
+paste \-s \-d, list
+ls | paste \- \- \-
+.EE
+.SH SEE ALSO
+.BR cut (1),
+.BR awk (1)
+.SH BUGS
+At most 64 separators are used from
+.IR list .
+A line holding a NUL byte is written only up to the NUL.

@@ -1,0 +1,84 @@
+.TH SETJMP 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+setjmp, longjmp, _setjmp, _longjmp, sigsetjmp, siglongjmp \- non-local jumps
+.SH SYNOPSIS
+.nf
+.B #include <setjmp.h>
+.PP
+.BI "int setjmp(jmp_buf " env );
+.BI "void longjmp(jmp_buf " env ", int " val );
+.BI "int _setjmp(jmp_buf " env );
+.BI "void _longjmp(jmp_buf " env ", int " val );
+.BI "int sigsetjmp(sigjmp_buf " env ", int " savemask );
+.BI "void siglongjmp(sigjmp_buf " env ", int " val );
+.fi
+.SH DESCRIPTION
+.B setjmp
+saves the calling function's place in
+.I env
+and returns 0.
+A later
+.B longjmp
+with the same
+.I env
+returns from that
+.B setjmp
+a second time, now with the value
+.I val
+(1 if
+.I val
+is 0), unwinding the functions called in between.
+The function that called
+.B setjmp
+must not have returned in the meantime.
+.PP
+.I jmp_buf
+holds the return address, the stack pointer, the saved registers
+.BR s0 \- s11
+and the floating-point registers
+.BR fs0 \- fs11 .
+The signal mask is not saved:
+.B _setjmp
+and
+.B _longjmp
+are the same functions as
+.B setjmp
+and
+.BR longjmp .
+.PP
+.B sigsetjmp
+is
+.B setjmp
+that also saves the signal mask when
+.I savemask
+is not 0;
+.B siglongjmp
+then restores it before jumping.
+This is the way to leave a signal handler, whose signal is otherwise
+left blocked.
+.SH RETURN VALUE
+0 when called directly; the value passed to
+.B longjmp
+when returning through it.
+.SH EXAMPLES
+.EX
+static sigjmp_buf again;
+static void on_int(int sig) { siglongjmp(again, 1); }
+\&...
+signal(SIGINT, on_int);
+if (sigsetjmp(again, 1))
+    puts("interrupted");
+for (;;)
+    command();
+.EE
+.SH NOTES
+Local variables of the function that called
+.B setjmp
+which were changed after it have unspecified values after the
+.B longjmp
+unless they are declared
+.BR volatile .
+.SH SEE ALSO
+.BR signal (3),
+.BR sigprocmask (2),
+.BR sigaction (2)

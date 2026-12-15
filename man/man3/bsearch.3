@@ -1,0 +1,33 @@
+.TH BSEARCH 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+bsearch \- binary search of a sorted array
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "void *bsearch(const void *" key ", const void *" base ", size_t " n ", size_t " size ,
+.BI "              int (*" cmp ")(const void *, const void *));"
+.fi
+.SH DESCRIPTION
+.B bsearch
+looks for an element equal to
+.I *key
+in the array of
+.I n
+elements of
+.I size
+bytes at
+.IR base ,
+which must be sorted in ascending order according to
+.IR cmp .
+.I cmp
+is called with
+.I key
+as its first argument and a pointer to an element as its second, and
+returns less than, equal to or greater than 0 as the key sorts before,
+with or after the element.
+.SH RETURN VALUE
+A pointer to a matching element (any one, if several match), or NULL if
+there is none.
+.SH SEE ALSO
+.BR qsort (3)

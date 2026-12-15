@@ -1,0 +1,230 @@
+.TH GLOB 7 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+glob \- wildcards in file names and patterns
+.SH DESCRIPTION
+A word with an unquoted
+.BR * ,
+.B ?
+or
+.B [
+is a
+.IR pattern .
+The shell replaces a pattern by the names of the files it matches, sorted
+(this is
+.I globbing
+or
+.IR "filename generation" ),
+and other programs match names against patterns with
+.BR fnmatch (3).
+Patterns are not regular expressions
+.RB ( regex (7)):
+.B *
+alone means "anything", and
+.B .
+is an ordinary character.
+.SS Wildcards
+.TP
+.B *
+Any string, including the empty one.
+.TP
+.B ?
+Any one character.
+.TP
+.BI [ list ]
+Any one character in
+.IR list ,
+which is made of characters and ranges such as
+.B a\-z
+(by byte value).
+A
+.B ]
+first in the list is an ordinary character, as is a
+.B \-
+first or last.
+.TP
+.BI [! list ] "\fR, \fP" [^ list ]
+Any one character not in
+.IR list .
+.TP
+.BI \e c
+The character
+.I c
+itself, even if it is a wildcard.
+.PP
+A
+.B [
+without its
+.B ]
+is an ordinary character.
+There are no character classes such as
+.BR [:alpha:] ,
+and matching is by bytes.
+.SS In the shell
+.BR esh (1)
+expands patterns in command words after every other expansion:
+.IP \(bu 2
+A pattern is matched one path component at a time:
+.B /
+is never matched by a wildcard, so
+.B */*.c
+means the
+.B .c
+files one directory down.
+.IP \(bu 2
+.B **/
+matches any number of directories, none included:
+.B **/*.c
+is every
+.B .c
+file in the current directory and below.
+.IP \(bu 2
+A name starting with
+.B .
+is matched only by a pattern whose component starts with
+.BR . ,
+so
+.B *
+does not list hidden files;
+.B setopt globdots
+lifts that.
+.B .
+and
+.B ..
+are never generated.
+.IP \(bu 2
+A pattern that ends in
+.B /
+matches only directories.
+.IP \(bu 2
+The results are sorted.
+A pattern that matches nothing is an error,
+.RB "esh: no matches found: " *.xyz ,
+and the command is not run; with
+.B unsetopt nomatch
+the pattern is left as it is, as other shells do.
+.IP \(bu 2
+.B setopt nocaseglob
+ignores case.
+.B set \-f
+or
+.B unsetopt glob
+turns globbing off, and the
+.B noglob
+prefix turns it off for one command.
+.IP \(bu 2
+Quoting a wildcard
+.RB ( '*' ,
+.BR "\(dq*\(dq" ,
+.BR \e* )
+makes it an ordinary character, and characters that came from a variable
+or a command substitution are never wildcards:
+.B f='*'; echo $f
+prints
+.BR * .
+.PP
+The same patterns, without the rules about
+.B /
+and dot files, are used by
+.BR case ,
+by
+.B ==
+and
+.B !=
+in
+.BR "[[ ]]" ,
+and by
+.BI ${ var # pattern }\fR,
+.BI ${ var % pattern }
+and their doubled forms, which remove a matching prefix or suffix.
+.PP
+Brace expansion is not globbing:
+.B {a,b,c}
+and
+.B {1..5}
+make words whether or not such files exist, before patterns are expanded.
+.SS fnmatch
+.BI fnmatch( pattern ", " string ", " flags )
+returns 0 if
+.I string
+matches
+.IR pattern ,
+and
+.B FNM_NOMATCH
+otherwise.
+With no flags, every wildcard matches
+.B /
+and a leading dot like any other character.
+The flags are:
+.TP
+.B FNM_PATHNAME
+A
+.B /
+in
+.I string
+is matched only by a
+.B /
+in the pattern.
+.TP
+.B FNM_PERIOD
+A leading
+.B .
+(at the start, or after a
+.B /
+with
+.BR FNM_PATHNAME )
+is matched only by a
+.B .
+in the pattern.
+.TP
+.B FNM_NOESCAPE
+A backslash is an ordinary character.
+.TP
+.B FNM_CASEFOLD
+Ignore case.
+.PP
+.BR find (1)
+uses it for
+.B \-name
+and
+.B \-path
+(and
+.BR \-iname ,
+.B \-ipath
+with
+.BR FNM_CASEFOLD ),
+with no other flags: in
+.BR \-path ,
+.B *
+matches across
+.BR / .
+.BR tar (1)
+uses it for the member names to extract or list and for
+.BR \-\-exclude .
+Quote a pattern meant for one of them so the shell does not expand it
+first.
+.SH EXAMPLES
+.EX
+ls *.[ch]
+ls \-d .*
+rm \-i *~
+echo **/Makefile
+find /usr/src \-name '*.c'
+case $f in *.c|*.h) echo source ;; esac
+f=notes.txt; echo ${f%.txt}
+.EE
+.SH SEE ALSO
+.BR esh (1),
+.BR fnmatch (3),
+.BR find (1),
+.BR tar (1),
+.BR regex (7)
+.SH BUGS
+.B **
+follows symbolic links to directories and stops 32 levels down; a glob
+stops after 20000 names.
+.PP
+There are no character classes, and none of zsh's extended patterns
+.RB ( ^ ,
+.BR # ,
+.BR (a|b) )
+or glob qualifiers.

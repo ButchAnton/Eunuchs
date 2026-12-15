@@ -1,0 +1,56 @@
+.TH QSORT 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+qsort \- sort an array
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "void qsort(void *" base ", size_t " n ", size_t " size ,
+.BI "           int (*" cmp ")(const void *, const void *));"
+.fi
+.SH DESCRIPTION
+.B qsort
+sorts the array of
+.I n
+elements of
+.I size
+bytes at
+.I base
+into ascending order.
+The function
+.I cmp
+is called with pointers to two elements and returns less than, equal to,
+or greater than 0 as the first sorts before, with, or after the second.
+.PP
+It is a quicksort that takes the median of the first, middle and last
+elements as the pivot, sorts runs of 12 elements or fewer by insertion,
+and recurses only into the smaller part, so it needs O(log
+.IR n )
+stack.
+.SH EXAMPLES
+.EX
+static int bynum(const void *a, const void *b)
+{
+    int x = *(const int *)a, y = *(const int *)b;
+    return (x > y) \- (x < y);
+}
+\&...
+qsort(v, n, sizeof(v[0]), bynum);
+.EE
+.PP
+To sort an array of strings, compare through the pointers:
+.EX
+static int bystr(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+.EE
+.SH NOTES
+The sort is not stable: elements that compare equal may end up in any
+order.
+.SH SEE ALSO
+.BR bsearch (3),
+.BR string (3)
+.SH BUGS
+The worst case takes O(\fIn\fP\(ha2) comparisons (there is no fallback to
+heapsort), and elements are swapped a byte at a time.

@@ -1,0 +1,43 @@
+.TH GETHOSTNAME 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+gethostname \- the name of the host
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int gethostname(char *" name ", size_t " len );
+.fi
+.SH DESCRIPTION
+.B gethostname
+stores the host's name, NUL-terminated, in the
+.I len
+bytes at
+.IR name .
+The name is the first line of
+.I /etc/hostname
+.RB ( hostname (5));
+if that file cannot be read or is empty, it is
+.BR eunuchs .
+A name longer than
+.IR len " \- 1"
+bytes is cut short.
+.SH RETURN VALUE
+0.
+.SH FILES
+.TP
+.I /etc/hostname
+the host name.
+.SH NOTES
+The name is not kept by the kernel: there is no
+.B sethostname
+or
+.BR uname ,
+and changing the file changes the name at once.
+.SH SEE ALSO
+.BR hostname (5)
+.SH BUGS
+A
+.I len
+of 0 makes it read an unlimited number of bytes into
+.IR name .
+It never fails.

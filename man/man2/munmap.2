@@ -1,0 +1,50 @@
+.TH MUNMAP 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+munmap \- remove a mapping
+.SH SYNOPSIS
+.nf
+.B #include <sys/mman.h>
+.PP
+.BI "int munmap(void *" addr ", size_t " len );
+.fi
+.SH DESCRIPTION
+.B munmap
+removes every mapping in the range of
+.I len
+bytes (rounded up to whole pages) at
+.IR addr ,
+which must be page-aligned.
+A mapping partly inside the range is cut, or split in two if the range is in
+its middle.
+Parts of the range that are not mapped are skipped; it is not an error for
+nothing to be there.
+Afterwards a touch of the range sends
+.BR SIGSEGV .
+.PP
+Private pages are freed (or their swap space released); changed pages of a
+.B MAP_SHARED
+file mapping stay in the page cache and are written to the file later, as
+.BR msync (2)
+would.
+Any range can be unmapped, including the heap, the stack and the program
+itself.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I addr
+is not page-aligned,
+.I len
+is 0, or the range goes past the end of the user address space.
+.TP
+.B ENOMEM
+Splitting a mapping needed memory the kernel does not have.
+.SH NOTES
+This is system call 215, as on Linux for RISC-V.
+.SH SEE ALSO
+.BR mmap (2),
+.BR mprotect (2),
+.BR brk (2)

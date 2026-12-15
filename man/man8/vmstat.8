@@ -1,0 +1,138 @@
+.TH VMSTAT 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+vmstat \- report paging, memory and CPU activity
+.SH SYNOPSIS
+.B vmstat
+.RB [ \-w ]
+.RI [ delay
+.RI [ count ]]
+.br
+.B vmstat \-s
+.SH DESCRIPTION
+.B vmstat
+prints a header and a line of figures.
+The first line covers the time since boot; with a
+.IR delay ,
+another line follows every
+.I delay
+seconds (a fraction such as
+.B 0.5
+is allowed), each covering the time since the line before, until
+.I count
+lines in all have been printed, or for ever without a
+.IR count .
+The header is printed again every 20 lines.
+.PP
+.EX
+procs \-\-\-\-\-\-\-\-\-\-\-memory (KiB)\-\-\-\-\-\-\-\-\-\-\- \-swap/s\-\- \-\-faults/s\-\- \-reclaim\- \-cpu\-
+ r  b    free   cache swpcach    swpd   si   so  minor major  scan free  us id
+ 1  0   41236   10872       0       0    0    0    211     3     0    0   4 96
+.EE
+.PP
+The columns are:
+.TP
+.B r
+Processes that are running or ready to run, now.
+.TP
+.B b
+Processes blocked in an uninterruptible wait (usually for the disk), now.
+.TP
+.B free
+Free memory, in KiB, now.
+.TP
+.B cache
+Memory holding pages of files (the page cache), in KiB.
+.TP
+.B swpcach
+Memory holding pages that are also in swap (the swap cache), in KiB.
+.TP
+.B swpd
+Swap space in use, in KiB
+.RB ( swapon (8)).
+.TP
+.BR si ", " so
+Pages read from and written to swap, per second.
+.TP
+.BR minor ", " major
+Page faults per second.
+A major fault had to read a file or swap; a minor one did not.
+.TP
+.BR scan ", " free
+Page-table entries the page reclaimer looked at, and pages it freed,
+per second.
+.TP
+.BR us ", " id
+Busy and idle time, as a percentage of all the CPUs together.
+.PP
+The figures come from
+.I /proc/vmstat
+and
+.IR /proc/stat .
+.SH OPTIONS
+Options must come before
+.IR delay .
+.TP
+.B \-w
+Wide output: wider columns and longer column names, for large machines
+or rates.
+.TP
+.B \-s
+Print every counter in
+.IR /proc/vmstat ,
+one per line, with its value and what it counts (pages of RAM, the
+free-page marks, cache hits and misses, swap traffic, reclaim, failed
+allocations, and so on), and exit.
+.SH FILES
+.TP
+.I /proc/vmstat
+Memory and paging counters
+.RB ( proc (5)).
+.TP
+.I /proc/stat
+Running and blocked processes, and the CPUs' busy and idle times.
+.SH EXIT STATUS
+0, or 1 if
+.B \-s
+cannot read
+.IR /proc/vmstat ;
+2 for a usage error.
+.SH EXAMPLES
+.EX
+vmstat 1        # a line a second, until interrupted
+vmstat 2 5      # five lines, two seconds apart
+vmstat \-s
+.EE
+.SH SEE ALSO
+.BR free (1),
+.BR top (1),
+.BR uptime (1),
+.BR swapon (8),
+.BR dropcache (8),
+.BR proc (5)
+.SH BUGS
+The columns differ from the Linux
+.BR vmstat :
+there are no
+.B bi
+and
+.B bo
+(block I/O),
+.B in
+and
+.B cs
+(interrupts and context switches) columns, the swap columns count pages,
+not KiB, and the
+.B us
+column is all busy time, user and system together; there is no
+.B sy
+or
+.BR wa .
+None of the Linux options other than
+.B \-w
+and
+.B \-s
+(and its output is different) exist.
+.PP
+A
+.I delay
+that is not a number is taken as 0, which prints one line.

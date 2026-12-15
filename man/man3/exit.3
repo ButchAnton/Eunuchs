@@ -1,0 +1,74 @@
+.TH EXIT 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+exit, _Exit \- end the process
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "void exit(int " status );
+.BI "void _Exit(int " status );
+.fi
+.SH DESCRIPTION
+.B exit
+ends the process:
+.IP 1. 3
+it calls the functions registered with
+.BR atexit (3),
+the most recently registered first;
+.IP 2. 3
+it flushes every stdio stream (see
+.BR stdio (3)),
+if the program uses stdio;
+.IP 3. 3
+it calls
+.BR _exit (\fIstatus\fP),
+the system call described in
+.BR exit (2),
+which closes the descriptors and makes
+.I status
+& 0377 available to the parent through
+.BR wait4 (2).
+.PP
+Returning from
+.B main
+calls
+.B exit
+with
+.BR main 's
+return value.
+.PP
+.B _Exit
+is
+.BR _exit :
+it ends the process at once, without calling the
+.B atexit
+functions or flushing anything.
+.PP
+.B EXIT_SUCCESS
+is 0 and
+.B EXIT_FAILURE
+is 1.
+By convention, 2 means a usage error, 126 a command that could not be
+run, 127 one that was not found, and 128 +
+.I n
+death by signal
+.I n
+(as the shell reports it).
+.SH RETURN VALUE
+These functions do not return.
+.SH NOTES
+The child of a
+.BR fork (2)
+that fails to
+.BR execve (2)
+should call
+.BR _exit ,
+not
+.BR exit ,
+so as not to flush the parent's buffered output a second time.
+.SH SEE ALSO
+.BR exit (2),
+.BR atexit (3),
+.BR abort (3),
+.BR wait4 (2),
+.BR stdio (3)

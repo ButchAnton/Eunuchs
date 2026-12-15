@@ -1,0 +1,34 @@
+.TH ISATTY 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+isatty \- test whether a descriptor is a terminal
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int isatty(int " fd );
+.fi
+.SH DESCRIPTION
+.B isatty
+tells whether the open descriptor
+.I fd
+refers to a terminal, by asking for its terminal settings with
+.BR tcgetattr (3).
+.SH RETURN VALUE
+1 if
+.I fd
+is a terminal, otherwise 0 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B ENOTTY
+.I fd
+is not a terminal.
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.SH SEE ALSO
+.BR ttyname (3),
+.BR termios (3),
+.BR tty (4)

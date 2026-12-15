@@ -1,0 +1,113 @@
+.TH STATFS 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+statfs, fstatfs \- get filesystem statistics
+.SH SYNOPSIS
+.nf
+.B #include <sys/statfs.h>
+.PP
+.BI "int statfs(const char *" path ", struct statfs *" buf );
+.BI "int fstatfs(int " fd ", struct statfs *" buf );
+.fi
+.SH DESCRIPTION
+.B statfs
+fills in
+.I buf
+with information about the mounted filesystem that holds the file
+.I path
+(following symbolic links).
+.B fstatfs
+does the same for the open file
+.IR fd .
+.PP
+.EX
+struct statfs {
+    long f_type;            /* magic number, below */
+    long f_bsize;           /* block size: 4096 */
+    unsigned long f_blocks; /* data blocks */
+    unsigned long f_bfree;  /* free blocks */
+    unsigned long f_bavail; /* free blocks for ordinary users */
+    unsigned long f_files;  /* inodes */
+    unsigned long f_ffree;  /* free inodes */
+    struct { int val[2]; } f_fsid;  /* val[0]: the st_dev of its files */
+    long f_namelen;         /* longest name: 59 on efs, else 255 */
+    long f_frsize;          /* = f_bsize */
+    long f_flags;           /* 0 */
+    long f_spare[4];
+};
+.EE
+.PP
+.I f_type
+is
+.B EFS_SUPER_MAGIC
+(0x53465545, "EUFS") for efs,
+.B DEVFS_SUPER_MAGIC
+(0x1373) for
+.IR /dev ,
+.B PROC_SUPER_MAGIC
+(0x9fa0) for
+.I /proc
+and
+.B V9FS_MAGIC
+(0x01021997) for a 9p share.
+Only efs counts blocks and inodes; the others report 0, and
+.I f_bavail
+equals
+.I f_bfree
+(efs keeps no blocks for root).
+.PP
+.BR statvfs (3)
+gives the same information in the POSIX structure.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.RB ( fstatfs )
+.I fd
+is not an open descriptor.
+.TP
+.B EINVAL
+.RB ( fstatfs )
+.I fd
+is a pipe or socket.
+.TP
+.B EFAULT
+.I path
+or
+.I buf
+is not accessible memory of the process.
+.TP
+.B EACCES
+Search permission is denied on a directory of
+.IR path .
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A component of
+.I path
+does not exist.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.SH NOTES
+.B statfs
+is system call 43 and
+.B fstatfs
+system call 44, as on Linux for RISC-V; the structure is Linux's 64-bit
+layout.
+.SH SEE ALSO
+.BR stat (2),
+.BR mount (2),
+.BR statvfs (3),
+.BR efs (5)

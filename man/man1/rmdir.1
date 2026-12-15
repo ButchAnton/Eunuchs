@@ -1,0 +1,25 @@
+.TH RMDIR 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+rmdir \- remove empty directories
+.SH SYNOPSIS
+.B rmdir
+.IR dir ...
+.SH DESCRIPTION
+.B rmdir
+removes each
+.I dir
+with
+.BR rmdir (2),
+which succeeds only if the directory is empty.
+An error for one is reported and the others are still removed.
+.SH EXIT STATUS
+0 if every directory was removed, 1 otherwise.
+.SH SEE ALSO
+.BR rm (1),
+.BR mkdir (1),
+.BR rmdir (2)
+.SH BUGS
+There are no options: no
+.B \-p
+(remove the parents too) and no
+.BR \-\-ignore\-fail\-on\-non\-empty .

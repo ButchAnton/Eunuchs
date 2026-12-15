@@ -1,0 +1,134 @@
+.TH MOUNT 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+mount \- mount a filesystem
+.SH SYNOPSIS
+.nf
+.B #include <sys/mount.h>
+.PP
+.BI "int mount(const char *" source ", const char *" target ,
+.BI "          const char *" fstype ", unsigned long " flags ", const void *" data );
+.fi
+.SH DESCRIPTION
+.B mount
+attaches a filesystem of type
+.I fstype
+at the directory
+.IR target ,
+so that
+.I target
+names the filesystem's root and the directory's own contents are hidden
+until
+.BR umount2 (2).
+Only a process with effective user ID 0 may mount.
+.I fstype
+is one of:
+.TP
+.B efs
+An efs filesystem
+.RB ( efs (5))
+on a disk volume.
+.I source
+names the volume: its device name
+.RI ( disk0p4 ),
+the same with
+.I /dev/
+before it, or its GPT partition name.
+.TP
+.B devfs
+The devices
+.RB ( intro (4)),
+normally on
+.IR /dev .
+.I source
+is ignored.
+.TP
+.BR proc " or " procfs
+The process filesystem
+.RB ( proc (5)),
+normally on
+.IR /proc .
+.I source
+is ignored.
+.TP
+.B 9p
+A directory of the host shared through virtio-9p.
+.I source
+is the share's mount tag.
+.PP
+.I target
+must be an existing directory with nothing mounted on it.
+A relative
+.I target
+is taken from the working directory.
+The mounts are listed in
+.I /proc/mounts
+.RB ( proc (5)).
+.I flags
+and
+.I data
+are ignored.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EPERM
+The caller's effective user ID is not 0.
+.TP
+.B ENODEV
+.I fstype
+is not one of the above, or there is no such volume or 9p share.
+.TP
+.B EBUSY
+The volume is mounted already, or is the swap space in use; or
+something is mounted on
+.I target
+already.
+.TP
+.B EINVAL
+The volume holds no efs filesystem, or
+.I fstype
+is NULL.
+.TP
+.B ENOTDIR
+.I target
+is not a directory.
+.TP
+.B ENOENT
+.I target
+does not exist.
+.TP
+.B ENAMETOOLONG
+.I target
+as an absolute path is 64 bytes or longer;
+.I source
+is 64 bytes or longer; or
+.I fstype
+is 16 bytes or longer.
+.TP
+.B EFAULT
+A string is not readable memory of the process.
+.TP
+.B ENOMEM
+The kernel is out of memory.
+.TP
+.B EIO
+The filesystem could not be read.
+.SH NOTES
+This is system call 40, as on Linux for RISC-V.
+.PP
+All mounts are read-write;
+.B MS_RDONLY
+is defined but has no effect.
+.SH SEE ALSO
+.BR umount2 (2),
+.BR statfs (2),
+.BR mount (8),
+.BR umount (8),
+.BR efs (5),
+.BR proc (5)
+.SH BUGS
+Mounting on
+.I /
+is not refused: it makes the new filesystem the root.

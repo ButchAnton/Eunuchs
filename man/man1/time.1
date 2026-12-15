@@ -1,0 +1,86 @@
+.TH TIME 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+time \- run a command and report the time it took
+.SH SYNOPSIS
+.B time
+.RB [ \-p " | " \-v ]
+.I command
+.RI [ argument ...]
+.SH DESCRIPTION
+.B time
+runs
+.I command
+(found through
+.BR PATH ),
+waits for it, and writes to standard error, after a blank line, the
+elapsed (real) time and the user and system CPU time used by the command
+and the children it waited for, as
+.BR wait4 (2)
+reports them:
+.PP
+.EX
+real	0m1.204s
+user	0m0.830s
+sys	0m0.112s
+.EE
+.PP
+If a signal ended the command, a line saying which comes first.
+.B time
+ignores
+.B SIGINT
+and
+.B SIGQUIT
+while it waits, so that an interrupt stops only the command.
+.SH OPTIONS
+.TP
+.B \-p
+The POSIX format: lines
+.BI "real " seconds\fR,
+.B user
+and
+.BR sys ,
+with two decimal places and no blank line before them.
+.TP
+.B \-v
+A longer report, in the style of GNU
+.BR time :
+the command line, user and system time, the share of the CPU it got,
+the elapsed time, its maximum resident set size, major and minor page
+faults, voluntary and involuntary context switches, and its exit status.
+.SH EXIT STATUS
+The command's exit status, or 128 plus the signal number if a signal
+ended it; 126 if it could not be run, 127 if it was not found, 125 if
+.B time
+itself failed; 2 for wrong arguments.
+.SH EXAMPLES
+.EX
+/bin/time make
+/bin/time \-v sort big.txt > /dev/null
+.EE
+.SH NOTES
+.B time
+is also a keyword of the shell (see
+.BR sh (1)),
+which times a whole pipeline itself; typing
+.B time
+at the shell gets the keyword, and
+.I /bin/time
+gets this program.
+.PP
+The times come from the kernel's accounting, in clock ticks;
+.BR getrusage (2)
+and
+.BR times (2)
+describe it.
+.SH SEE ALSO
+.BR sh (1),
+.BR uptime (1),
+.BR top (1),
+.BR wait4 (2),
+.BR getrusage (2),
+.BR times (2)
+.SH BUGS
+There is no
+.B \-f
+format option and no
+.BR \-o .

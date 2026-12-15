@@ -1,0 +1,451 @@
+.TH INTRO 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+intro \- introduction to the C library
+.SH SYNOPSIS
+.nf
+.B tcc \-o prog prog.c
+.B tcc \-run prog.c
+.fi
+.SH DESCRIPTION
+Section 3 of the manual describes the functions of the Eunuchs C
+library: a small static library, written for Eunuchs, that every program
+in
+.I /bin
+is linked with.
+It has buffered stdio with floating-point
+.BR printf (3)
+and
+.BR scanf (3),
+the
+.BR string (3)
+functions, number conversion,
+.BR qsort (3),
+.BR getopt (3),
+.BR math (3),
+time conversion and
+.BR strftime (3),
+.BR setjmp (3),
+POSIX
+.BR regex (3)
+and
+.BR fnmatch (3),
+password and group file lookups, a checking
+.BR malloc (3),
+wrappers for every system call (described in section 2), a
+.BR curses (3)
+subset, and the Eunuchs debugging hooks
+.BR dbg (3).
+.SS Compiling and linking
+Programs are compiled on Eunuchs with
+.BR tcc (1).
+.B tcc \-o prog prog.c
+compiles and links in one step:
+.TP
+.I /usr/include
+holds the library's headers, and, under
+.IR /usr/include/uapi ,
+the headers shared with the kernel (system call numbers, error numbers,
+signals, file and terminal structures).
+.TP
+.I /usr/lib/tcc/include
+holds the compiler's own headers
+.RI ( <stdarg.h> ,
+.IR <stddef.h> ,
+.IR <stdbool.h> ,
+.IR <float.h> ...),
+searched first.
+.TP
+.I /usr/lib/libc.a
+is the library, as an archive: a program takes only the parts it uses.
+Everything is in it, the
+.BR math (3)
+and
+.BR curses (3)
+functions included, so no
+.B \-lm
+or
+.B \-lcurses
+is needed (there are no such libraries).
+.TP
+.IR /usr/lib/crt1.o ", " crti.o ", " crtn.o
+the start-up code, which sets up
+.I argc
+and
+.I argv
+and calls
+.BR main .
+.TP
+.I /usr/lib/tcc/libtcc1.a
+the compiler's run-time helpers, including the software
+.I "long double"
+arithmetic that
+.BR printf (3),
+.BR strtod (3)
+and
+.BR math (3)
+use.
+.PP
+Linking is always static; there are no shared libraries.
+Programs are ordinary ELF files loaded at address 0x10000.
+.B "tcc \-run prog.c"
+compiles into memory and runs the program at once, and
+.BR make (1)
+builds larger programs (the sources of every program in
+.I /bin
+are in
+.IR /usr/src ,
+with Makefiles).
+.SS The C environment
+.IP \(bu 2
+.B main
+is called with
+.I argc
+and
+.I argv
+only; the environment is in
+.I environ
+(see
+.BR getenv (3)).
+Returning from
+.B main
+calls
+.BR exit (3).
+.IP \(bu 2
+The machine is 64-bit RISC-V (LP64):
+.I int
+is 32 bits,
+.IR long ,
+pointers and
+.I time_t
+are 64 bits, and
+.I char
+is unsigned.
+.I "long double"
+is 128 bits, done in software.
+User and group ids are 16 bits.
+.IP \(bu 2
+There is only the "C" locale: ASCII character classes
+.RB ( isalpha (3)),
+English names in
+.BR strftime (3),
+no wide characters or multibyte conversion.
+.IP \(bu 2
+There are no time zones: local time is UTC (see
+.BR ctime (3)).
+.IP \(bu 2
+A process has one thread, and the library has no locks:
+.IR errno ,
+the stdio buffers,
+.B malloc
+and the functions that return static buffers
+.RB ( strtok ,
+.BR gmtime ,
+.BR getpwnam ,
+.BR inet_ntoa ...)
+are not safe to use from a signal handler that may interrupt them.
+.IP \(bu 2
+Some things are absent: no
+.BR popen ,
+no
+.B alarm
+or timers, no DNS
+.RB ( resolve_host (3)
+knows only fixed names), no
+.BR dlopen ,
+no
+.BR getaddrinfo ,
+and no wide-character functions.
+.SS Errors
+Functions report failure through their return value: a system call
+wrapper, and most functions that return an
+.IR int ,
+return \-1; functions that return a pointer return NULL; the stdio
+functions return
+.B EOF
+or a short count.
+The reason is then in
+.I errno
+.RB ( errno (3)),
+and
+.BR perror (3)
+or
+.BR strerror (3)
+turn it into a message.
+.I errno
+is not cleared by calls that succeed.
+Each page's RETURN VALUE and ERRORS sections give the details.
+.SS Eunuchs additions
+A few functions exist only on Eunuchs, for the system's own programs:
+.BR fprintf_fd ,
+.B eprintf
+and
+.B fflush_stdout
+.RB ( printf (3),
+.BR fflush (3)),
+.B sleep_ms
+.RB ( sleep (3)),
+.B uptime_ms
+.RB ( time (3)),
+.BR malloc_stats ,
+.BR resolve_host (3),
+and the
+.BR dbg (3)
+functions.
+.SS The pages of this section
+.TP
+.BR abort (3)
+End the process abnormally.
+.TP
+.BR abs (3)
+Absolute value of an integer.
+.TP
+.BR assert (3)
+Abort the program if an assertion is false.
+.TP
+.BR atexit (3)
+Register a function to run at exit.
+.TP
+.BR atoi (3)
+Convert a string to a number, without error checking.
+.TP
+.BR bsearch (3)
+Binary search of a sorted array.
+.TP
+.BR byteorder (3)
+Convert between host and network byte order.
+.TP
+.BR clock (3)
+Processor time used by the program.
+.TP
+.BR ctime (3)
+Convert between time values and calendar dates.
+.TP
+.BR curses (3)
+Full-screen terminal programs.
+.TP
+.BR dbg (3)
+Eunuchs debugging hooks.
+.TP
+.BR div (3)
+Integer quotient and remainder.
+.TP
+.BR errno (3)
+The number of the last error.
+.TP
+.BR exec (3)
+Run a program.
+.TP
+.BR exit (3)
+End the process.
+.TP
+.BR fclose (3)
+Close a stream.
+.TP
+.BR ferror (3)
+Stream status.
+.TP
+.BR fflush (3)
+Flush a stream.
+.TP
+.BR fgets (3)
+Read characters and lines from a stream.
+.TP
+.BR fnmatch (3)
+Match a file name against a shell pattern.
+.TP
+.BR fopen (3)
+Open a stream.
+.TP
+.BR fputs (3)
+Write characters and strings to a stream.
+.TP
+.BR fread (3)
+Binary stream input and output.
+.TP
+.BR fseek (3)
+Reposition a stream.
+.TP
+.BR getenv (3)
+Read an environment variable.
+.TP
+.BR getgrnam (3)
+Look up groups in the group file.
+.TP
+.BR gethostname (3)
+The name of the host.
+.TP
+.BR getline (3)
+Read a line of any length.
+.TP
+.BR getloadavg (3)
+The system load averages.
+.TP
+.BR getopt (3)
+Parse command-line options.
+.TP
+.BR getpwnam (3)
+Look up users in the password file.
+.TP
+.BR inet_aton (3)
+Convert IPv4 addresses.
+.TP
+.BR intro (3)
+Introduction to the C library.
+.TP
+.BR isalpha (3)
+Classify characters.
+.TP
+.BR isatty (3)
+Test whether a descriptor is a terminal.
+.TP
+.BR malloc (3)
+Allocate memory.
+.TP
+.BR math (3)
+Mathematical functions.
+.TP
+.BR mkstemp (3)
+Create a unique temporary file or directory.
+.TP
+.BR opendir (3)
+Read a directory.
+.TP
+.BR perror (3)
+Print a message for errno.
+.TP
+.BR printf (3)
+Formatted output.
+.TP
+.BR qsort (3)
+Sort an array.
+.TP
+.BR raise (3)
+Send a signal to the calling process.
+.TP
+.BR rand (3)
+Pseudo-random numbers.
+.TP
+.BR realpath (3)
+The canonical absolute path of a file.
+.TP
+.BR regex (3)
+POSIX regular expressions.
+.TP
+.BR remove (3)
+Remove a file or an empty directory.
+.TP
+.BR resolve_host (3)
+Turn a host name into an IPv4 address.
+.TP
+.BR scanf (3)
+Formatted input.
+.TP
+.BR setenv (3)
+Change the environment.
+.TP
+.BR setjmp (3)
+Non-local jumps.
+.TP
+.BR setvbuf (3)
+Choose a stream's buffering.
+.TP
+.BR signal (3)
+Set what a signal does.
+.TP
+.BR sigsetops (3)
+Signal sets.
+.TP
+.BR sleep (3)
+Wait for a number of seconds or milliseconds.
+.TP
+.BR statvfs (3)
+File system statistics, the POSIX way.
+.TP
+.BR stdio (3)
+Buffered input and output streams.
+.TP
+.BR strerror (3)
+The message for an error number.
+.TP
+.BR strftime (3)
+Format a date and time.
+.TP
+.BR string (3)
+String and memory operations.
+.TP
+.BR strsignal (3)
+The description of a signal.
+.TP
+.BR strtod (3)
+Convert a string to a floating-point number.
+.TP
+.BR strtol (3)
+Convert a string to an integer.
+.TP
+.BR sysconf (3)
+System configuration values.
+.TP
+.BR system (3)
+Run a shell command.
+.TP
+.BR termios (3)
+Terminal settings and the foreground process group.
+.TP
+.BR time (3)
+The current time; the time since boot.
+.TP
+.BR tmpfile (3)
+Temporary files.
+.TP
+.BR toupper (3)
+Convert characters.
+.TP
+.BR ttyname (3)
+The name of a terminal.
+.TP
+.BR ungetc (3)
+Push a character back onto a stream.
+.TP
+.BR usleep (3)
+Wait for a number of microseconds.
+.SH FILES
+.TP
+.I /usr/include
+the headers.
+.TP
+.I /usr/lib/libc.a
+the C library.
+.TP
+.I /usr/lib/tcc
+the compiler's headers, run-time library and start-up code for
+.BR "tcc \-run" .
+.SH EXAMPLES
+.EX
+$ cat hello.c
+#include <stdio.h>
+
+int main(int argc, char **argv)
+{
+    printf("hello, %s\en", argc > 1 ? argv[1] : "world");
+    return 0;
+}
+$ tcc \-o hello hello.c
+$ ./hello Eunuchs
+hello, Eunuchs
+.EE
+.SH NOTES
+The library is in
+.I user/lib
+of the source tree, with the formatter and string functions in
+.I lib/printf.c
+and
+.IR lib/string.c ,
+which the kernel shares.
+The pages of this section list where Eunuchs differs from POSIX and
+glibc in their NOTES and BUGS sections.
+.SH SEE ALSO
+.BR intro (1),
+.BR intro (2),
+.BR tcc (1),
+.BR make (1),
+.BR eunuchs (7)

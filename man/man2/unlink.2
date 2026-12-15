@@ -1,0 +1,160 @@
+.TH UNLINK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+unlink, unlinkat, rmdir \- remove a file or directory
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int unlink(const char *" path );
+.BI "int rmdir(const char *" path );
+.PP
+/* no libc wrapper: */
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_unlinkat, int " dirfd ", const char *" path ", int " flags ", 0, 0, 0);"
+.fi
+.SH DESCRIPTION
+.B unlink
+removes the name
+.I path
+from its directory.
+If it was the file's last link, the file itself is freed as soon as no
+process has it open (or mapped, or as its working directory); until then
+it can still be read and written through the descriptors that refer to it.
+If
+.I path
+is a symbolic link, the link is removed, not what it points to.
+.PP
+.B rmdir
+removes the directory
+.IR path ,
+which must be empty (hold nothing but
+.B .
+and
+.BR .. ).
+.PP
+Both need write and search permission on the directory holding
+.IR path .
+.PP
+.B unlinkat
+is the system call under both: with
+.B AT_REMOVEDIR
+in
+.I flags
+it is
+.BR rmdir ,
+otherwise
+.BR unlink .
+.I dirfd
+must be
+.B AT_FDCWD
+unless
+.I path
+is absolute.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EACCES
+Write or search permission is denied on the directory holding
+.IR path ,
+or search permission on a directory above it.
+.TP
+.B EBUSY
+.RB ( rmdir )
+A filesystem is mounted on
+.IR path .
+.TP
+.B EINVAL
+The last component of
+.I path
+is
+.B .
+or
+.BR .. ;
+or
+.I dirfd
+is not
+.B AT_FDCWD
+and
+.I path
+is relative.
+.TP
+.B EISDIR
+.RB ( unlink )
+.I path
+is a directory.
+.TP
+.B ENOTDIR
+.RB ( rmdir )
+.I path
+is not a directory; or a component used as a directory is not one.
+.TP
+.B ENOTEMPTY
+.RB ( rmdir )
+The directory is not empty.
+.TP
+.B ENOENT
+.I path
+does not exist.
+.TP
+.B EEXIST
+.I path
+is
+.IR / .
+.TP
+.B EPERM
+.I path
+is on a filesystem whose entries cannot be removed
+.RI ( /dev ,
+.IR /proc ).
+.TP
+.B EFAULT
+.I path
+is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving the directories of
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B EIO
+The disk could not be read or written.
+.SH NOTES
+.B unlinkat
+is system call 35, as on Linux for RISC-V; there are no
+.B unlink
+and
+.B rmdir
+system calls.
+.PP
+As on Linux,
+.B unlink
+of a directory fails with
+.B EISDIR
+(POSIX says
+.BR EPERM ).
+The sticky bit
+.RB ( S_ISVTX )
+on a directory does not restrict who may remove its entries.
+.SH SEE ALSO
+.BR link (2),
+.BR rename (2),
+.BR mkdir (2),
+.BR open (2),
+.BR close (2)
+.SH BUGS
+.B rmdir
+of
+.I /
+fails with
+.B EEXIST
+rather than
+.BR EBUSY .

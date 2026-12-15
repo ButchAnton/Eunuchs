@@ -1,0 +1,174 @@
+.TH ESHRC 5 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+eshrc, esh_profile \- start-up files of the shell
+.SH SYNOPSIS
+.B /etc/esh_profile
+.br
+.B ~/.esh_profile
+.br
+.B /etc/eshrc
+.br
+.B ~/.eshrc
+.SH DESCRIPTION
+When
+.BR esh (1)
+starts as an interactive shell, it runs these files, in this order, as if
+each were read with
+.BR source :
+.TP
+.I /etc/esh_profile
+Login shells only.
+.TP
+.I ~/.esh_profile
+Login shells only.
+.TP
+.I /etc/eshrc
+Every interactive shell.
+.TP
+.I ~/.eshrc
+Every interactive shell.
+.PP
+.I ~
+is
+.BR $HOME ;
+for root, whose home is
+.IR / ,
+the files are
+.I /.esh_profile
+and
+.IR /.eshrc .
+A file that does not exist is skipped without a word.
+After them the shell loads its history from
+.B $HISTFILE
+(by default
+.IR ~/.esh_history ),
+so a start-up file may set
+.BR HISTFILE ,
+.B HISTSIZE
+and
+.BR SAVEHIST .
+.PP
+A shell is
+.I interactive
+when its standard input and standard error are terminals and it was given
+no script and no
+.BR \-c ,
+or when it was started with
+.BR \-i ;
+scripts, commands run with
+.B esh \-c
+and shells reading a pipe read none of these files.
+It is a
+.I login shell
+when started with
+.B \-l
+or with a name starting with
+.BR \- .
+.BR init (8)
+starts
+.B /bin/esh \-l
+on the console, so the console's first shell reads all four.
+.BR su (1)
+starts the user's shell without
+.BR \-l :
+it reads only the
+.I eshrc
+files.
+.BR rshd (8)
+starts
+.BR "esh \-i" ,
+which also reads only those.
+.PP
+The files are shell scripts in esh's language, run in the shell itself, so
+what they set stays set: options
+.RB ( setopt ,
+.BR unsetopt ),
+variables
+.RB ( PROMPT ,
+.BR RPROMPT ,
+.BR PATH ,
+.BR export ),
+aliases, functions (such as
+.BR precmd ,
+run before each prompt) and traps.
+An error in one is reported, and the shell starts anyway.
+Put what only the first shell of a session needs in a profile file, and
+what every interactive shell needs in an
+.I eshrc
+file.
+.SS The shipped /etc/eshrc
+.EX
+setopt autocd autopushd pushdsilent pushdignoredups correct
+setopt histignoredups histignorespace
+
+PROMPT='%F{green}%n@%m%f:%F{blue}%~%f%# '
+RPROMPT='%(?..%F{red}%?%f)'
+
+alias ls='ls \-\-color=auto'
+alias ll='ls \-l'
+alias la='ls \-A'
+alias l='ls'
+alias ..='cd ..'
+alias ...='cd ../..'
+alias h='history'
+alias j='jobs \-l'
+alias d='dirs \-v'
+.EE
+.PP
+That is: change directory by typing its name, keep a directory stack, offer
+corrections for mistyped commands, keep repeated and space-prefixed
+commands out of the history, a prompt of
+.IB user @ host : dir
+followed by
+.B #
+for root and
+.B %
+for others, the last command's status on the right when it is not 0, and
+some aliases.
+No
+.I /etc/esh_profile
+is shipped.
+.SH FILES
+.TP
+.I /etc/eshrc
+Read by every interactive shell.
+.TP
+.I ~/.eshrc
+The user's own, read after it.
+.TP
+.IR /etc/esh_profile ", " ~/.esh_profile
+Read first by login shells.
+.TP
+.I ~/.esh_history
+The history file.
+.SH NOTES
+.I /etc/eshrc
+is a configuration file of the disk image: when
+.B make
+updates
+.I disk.img
+and you have edited it, your version stays and the new one is written as
+.IR /etc/eshrc.new .
+.SH EXAMPLES
+A
+.I ~/.eshrc
+that changes the prompt, keeps time stamps in the history and shows the
+directory stack before each prompt:
+.PP
+.EX
+PROMPT='%n %~ %# '
+setopt extendedhistory
+precmd() { dirs }
+alias gs='grep \-n'
+.EE
+.SH SEE ALSO
+.BR esh (1),
+.BR environ (7),
+.BR glob (7),
+.BR passwd (5),
+.BR hostname (5)
+.SH BUGS
+Unlike zsh, there is no file read by every shell, interactive or not
+(zsh's
+.IR .zshenv ),
+and no file read when a login shell exits.

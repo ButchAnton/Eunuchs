@@ -1,0 +1,167 @@
+.TH WAIT4 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+wait, waitpid, wait3, wait4 \- wait for a child process to exit or stop
+.SH SYNOPSIS
+.nf
+.B #include <sys/wait.h>
+.PP
+.BI "pid_t wait(int *" status );
+.BI "pid_t waitpid(pid_t " pid ", int *" status ", int " options );
+.PP
+.B #include <sys/resource.h>
+.PP
+.BI "pid_t wait3(int *" status ", int " options ", struct rusage *" ru );
+.BI "pid_t wait4(pid_t " pid ", int *" status ", int " options ", struct rusage *" ru );
+.fi
+.SH DESCRIPTION
+.B wait4
+reports a child of the caller that has exited, or one that has stopped.
+For an exited child it collects the child's exit status and frees what is
+left of it (the zombie); its process ID can then no longer be used.
+.PP
+.I pid
+chooses the children:
+.TP
+.RI > " 0"
+the child with that process ID;
+.TP
+.B 0
+any child in the caller's process group;
+.TP
+.B \-1
+any child;
+.TP
+.RI < " \-1"
+any child in process group
+.RI \- pid .
+.PP
+If no chosen child has anything to report,
+.B wait4
+waits until one does.
+.I options
+is 0 or an or of:
+.TP
+.B WNOHANG
+Do not wait: return 0 if no chosen child has anything to report.
+.TP
+.B WUNTRACED
+Also report children that have been stopped by a signal
+.RB ( SIGSTOP ,
+.BR SIGTSTP ,
+.BR SIGTTIN ,
+.BR SIGTTOU ).
+Each stop is reported once.
+.PP
+If
+.I status
+is not NULL, the child's status is stored there, to be examined with
+these macros:
+.TP
+.BI WIFEXITED( s )
+The child called
+.BR _exit (2);
+.BI WEXITSTATUS( s )
+is its exit status (0 to 255).
+.TP
+.BI WIFSIGNALED( s )
+A signal killed the child;
+.BI WTERMSIG( s )
+is the signal, and
+.BI WCOREDUMP( s )
+is true for the signals whose default action is to \(lqdump core\(rq (no
+core file is written).
+.TP
+.BI WIFSTOPPED( s )
+The child is stopped;
+.BI WSTOPSIG( s )
+is the signal that stopped it.
+.PP
+If
+.I ru
+is not NULL and an exited child was collected, its resource use
+(with that of the descendants it had collected itself) is stored there;
+see
+.BR getrusage (2).
+The child's use is also added to the caller's
+.B RUSAGE_CHILDREN
+totals.
+.PP
+.BI waitpid( pid ", " status ", " options )
+is
+.BI wait4( pid ", " status ", " options ", NULL)" ;
+.BI wait( status )
+is
+.BI "waitpid(\-1, " status ", 0)" ;
+and
+.BI wait3( status ", " options ", " ru )
+is
+.BI "wait4(\-1, " status ", " options ", " ru ) .
+.PP
+A tracer
+.RB ( ptrace (2))
+gets its tracees' tracing stops from
+.B wait4
+whether or not they are its children, and without
+.BR WUNTRACED ;
+their parent does not see those stops.
+When a traced process that is not the tracer's child exits, its tracer is
+told first, and the parent can collect it afterwards.
+.SH RETURN VALUE
+The process ID of the child reported; 0 with
+.B WNOHANG
+if there was nothing to report; or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B ECHILD
+The caller has no child (or tracee) matching
+.IR pid .
+.TP
+.B EFAULT
+.I status
+or
+.I ru
+is not writable memory of the process.
+(The child has been collected all the same.)
+.TP
+.B EINTR
+A signal handler without
+.B SA_RESTART
+interrupted the wait.
+With
+.BR SA_RESTART ,
+or for a signal that stopped and continued the caller,
+.B wait4
+starts again.
+.SH NOTES
+This is system call 260, as on Linux for RISC-V.
+The other three are library functions.
+.PP
+Children whose parent exits are given to
+.BR init (8),
+which collects them.
+.SH SEE ALSO
+.BR fork (2),
+.BR exit (2),
+.BR kill (2),
+.BR getrusage (2),
+.BR ptrace (2),
+.BR sigaction (2),
+.BR signal (7)
+.SH BUGS
+There is no
+.BR WCONTINUED :
+a child continued by
+.B SIGCONT
+is not reported.
+There is no
+.BR waitid .
+.PP
+.I ru
+is not written when a stopped child is reported, or when a tracer is told
+of a tracee's exit.
+.PP
+Other bits of
+.I options
+are ignored, not refused.

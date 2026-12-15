@@ -1,0 +1,77 @@
+.TH SETVBUF 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+setvbuf, setbuf \- choose a stream's buffering
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int setvbuf(FILE *" f ", char *" buf ", int " mode ", size_t " size );
+.BI "void setbuf(FILE *" f ", char *" buf );
+.fi
+.SH DESCRIPTION
+.B setvbuf
+sets the buffering of the stream
+.I f
+to
+.IR mode :
+.TP
+.B _IOFBF
+fully buffered: written when the buffer is full;
+.TP
+.B _IOLBF
+line-buffered: also written whenever it holds a newline;
+.TP
+.B _IONBF
+unbuffered: every write goes straight to the descriptor, and reads are
+made one byte at a time.
+.PP
+If
+.I buf
+is not NULL, the stream uses those
+.I size
+bytes as its buffer; they must stay valid until the stream is closed.
+With a NULL
+.IR buf ,
+the stream allocates a
+.B BUFSIZ
+(4096-byte) buffer when it next needs one, and
+.I size
+is ignored.
+.PP
+.B setbuf
+is
+.B setvbuf(f, buf, _IOFBF, BUFSIZ)
+or, with a NULL
+.IR buf ,
+.BR "setvbuf(f, NULL, _IONBF, 0)" .
+.PP
+The defaults are described in
+.BR stdio (3):
+.I stdout
+line-buffered,
+.I stderr
+unbuffered, and other streams line-buffered on a terminal and fully
+buffered otherwise.
+.SH RETURN VALUE
+.B setvbuf
+returns 0.
+.SH EXAMPLES
+A program that writes a lot of output to a pipe or file runs faster with
+.EX
+setvbuf(stdout, NULL, _IOFBF, 0);
+.EE
+.SH NOTES
+Unlike ISO C, which allows
+.B setvbuf
+only before the first operation on the stream, it may be called at any
+time: the stream is flushed first, and data read ahead is given back as
+by
+.BR fflush (3).
+.SH SEE ALSO
+.BR fflush (3),
+.BR stdio (3)
+.SH BUGS
+.B setvbuf
+does not check
+.IR mode ,
+and never fails.

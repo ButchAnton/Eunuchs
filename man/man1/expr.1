@@ -1,0 +1,140 @@
+.TH EXPR 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+expr \- evaluate an expression
+.SH SYNOPSIS
+.B expr
+.I expression
+.SH DESCRIPTION
+.B expr
+evaluates
+.I expression
+and prints the result.
+Every operator and operand must be a separate argument, so characters
+the shell treats specially, such as
+.BR * ,
+.BR | ,
+.BR & ,
+.BR < ,
+.B >
+and parentheses, must be quoted.
+A first argument
+.B \-\-
+is skipped.
+.PP
+The operators, from lowest to highest precedence (operators in the same
+group are evaluated left to right):
+.TP
+.IB a " | " b
+.I a
+if it is neither empty nor 0, else
+.I b
+if it is neither empty nor 0, else 0.
+.TP
+.IB a " & " b
+.I a
+if neither
+.I a
+nor
+.I b
+is empty or 0, else 0.
+.TP
+\fIa\fB = \fIb\fR, \fIa\fB == \fIb\fR, \fIa\fB != \fIb\fR, \fIa\fB < \fIb\fR, \fIa\fB <= \fIb\fR, \fIa\fB > \fIb\fR, \fIa\fB >= \fIb\fR
+1 if the comparison is true, else 0.
+If both are integers they are compared as numbers, otherwise as strings.
+.TP
+.IB a " + " b ", " a " \- " b
+Addition and subtraction of integers.
+.TP
+\fIa\fB * \fIb\fB, \fIa\fB / \fIb\fB, \fIa\fB % \fIb\fR
+Multiplication, division (truncated toward zero) and remainder of
+integers.
+.TP
+.IB string " : " regex
+Match
+.I string
+against the basic regular expression
+.RB ( regex (7)),
+anchored at the start.
+If
+.I regex
+has a
+.B \e( \|.\|.\|. \e)
+group, the result is the text it matched (empty if there was no match);
+otherwise it is the number of characters matched (0 if none).
+.PP
+Then, binding tightest:
+.TP
+.BI match " string regex"
+The same as
+.IB string " : " regex\fR.
+.TP
+.BI substr " string pos len"
+The part of
+.I string
+from character
+.I pos
+(counting from 1),
+.I len
+characters long; empty if
+.I pos
+or
+.I len
+is out of range.
+.TP
+.BI index " string chars"
+The position (from 1) of the first character of
+.I string
+that is in
+.IR chars ,
+or 0.
+.TP
+.BI length " string"
+The number of characters in
+.IR string .
+.TP
+.BI + " token"
+.I token
+itself, as a string, even if it is an operator or keyword.
+.TP
+.BI ( " expression " )
+Grouping.
+.PP
+Integers are decimal, with an optional sign, and are 64 bits.
+.SH EXIT STATUS
+.TP
+.B 0
+The result is neither empty nor 0.
+.TP
+.B 1
+The result is empty or 0.
+.TP
+.B 2
+The expression is invalid: a syntax error, a non-integer argument to an
+arithmetic operator, division by zero, or a bad regular expression.
+.SH EXAMPLES
+.EX
+expr 6 \e* 7                  # 42
+i=$(expr $i + 1)
+expr length hello            # 5
+expr "abc123" : \(aq[a\-z]*\(aq       # 3
+expr "file.tar.gz" : \(aq\e(.*\e)\e.gz\(aq   # file.tar
+expr substr hello 2 3        # ell
+.EE
+.SH SEE ALSO
+.BR test (1),
+.BR sh (1),
+.BR bc (1),
+.BR regex (7)
+.SH BUGS
+Overflow in arithmetic is not detected.
+Strings are compared byte by byte, not in a locale's order (there are no
+locales).
+.PP
+.BR match ,
+.BR substr ,
+.B index
+and
+.B length
+are keywords wherever they appear; use
+.B +
+to give one as an operand.

@@ -1,0 +1,110 @@
+.TH ACCESS 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+access, faccessat \- check permission to use a file
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int access(const char *" path ", int " mode );
+.PP
+/* no libc wrapper: */
+.B #include <uapi/syscall.h>
+.PP
+.BI "long __syscall(SYS_faccessat, int " dirfd ", const char *" path ", int " mode ", 0, 0, 0);"
+.fi
+.SH DESCRIPTION
+.B access
+checks whether the caller may use the file
+.I path
+(following symbolic links) as
+.I mode
+says:
+.B F_OK
+(0) only checks that it exists; otherwise
+.I mode
+is any of
+.B R_OK
+(read),
+.B W_OK
+(write) and
+.B X_OK
+(execute, or search for a directory) or'd together, and all must be
+allowed.
+.PP
+The check uses the process's effective user and group IDs, and the
+permission bits for the owner, the group or others, whichever applies
+first (see
+.BR chmod (2)).
+Effective user ID 0 is allowed everything, except
+.B X_OK
+on a regular file with no execute bit set.
+.PP
+.B faccessat
+is the system call under
+.BR access ;
+.I dirfd
+must be
+.BR AT_FDCWD .
+.SH RETURN VALUE
+0 if every permission asked for is granted, or \-1 with
+.I errno
+set.
+.B __syscall
+returns 0 or the negated error number.
+.SH ERRORS
+.TP
+.B EACCES
+A permission in
+.I mode
+is denied, or search permission is denied on a directory of
+.IR path .
+.TP
+.B EINVAL
+.I dirfd
+is not
+.BR AT_FDCWD .
+.TP
+.B EFAULT
+.I path
+is not readable memory of the process.
+.TP
+.B ELOOP
+More than 40 symbolic links were met resolving
+.IR path .
+.TP
+.B ENAMETOOLONG
+.I path
+is 256 bytes or longer, or one of its components is longer than 59 bytes.
+.TP
+.B ENOENT
+A component of
+.I path
+does not exist.
+.TP
+.B ENOTDIR
+A component of
+.I path
+used as a directory is not one.
+.SH NOTES
+.B faccessat
+is system call 48, as on Linux for RISC-V.
+.PP
+POSIX and Linux check with the
+.I real
+user and group IDs, so that a set-user-ID program can ask what its user
+may do; Eunuchs uses the effective IDs.
+There is no
+.B AT_EACCESS
+or other
+.IR flags .
+.PP
+Only the permission bits are checked: a write to a file on a filesystem
+that cannot be written
+.RI ( /proc ,
+.IR /dev )
+can still fail.
+.SH SEE ALSO
+.BR stat (2),
+.BR chmod (2),
+.BR open (2),
+.BR getuid (2)

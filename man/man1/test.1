@@ -1,0 +1,195 @@
+.TH TEST 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+test, [ \- evaluate a condition
+.SH SYNOPSIS
+.B test
+.I expression
+.br
+.B [
+.I expression
+.B ]
+.SH DESCRIPTION
+.B test
+evaluates
+.I expression
+and exits with status 0 if it is true, 1 if it is false.
+It prints nothing.
+Called as
+.BR [ ,
+its last argument must be
+.BR ] .
+Every operator and operand is a separate argument.
+.PP
+With no expression the result is false; a single argument is true if it
+is not empty.
+As POSIX says, expressions of up to three arguments are decided by their
+number:
+.B "test \-f = \-f"
+compares two strings.
+.SS Files
+These are false if the file does not exist.
+Except for
+.B \-h
+and
+.BR \-L ,
+symbolic links are followed.
+.TP
+.BI \-e " file"
+It exists.
+.TP
+.BI \-f " file"
+It is a regular file.
+.TP
+.BI \-d " file"
+It is a directory.
+.TP
+.BI \-c " file"
+It is a character special file.
+.TP
+.BI \-b " file"
+It is a block special file.
+.TP
+.BI \-p " file"
+It is a fifo.
+.TP
+.BI \-S " file"
+It is a socket.
+.TP
+.BI \-h " file\fR, " \-L " file"
+It is a symbolic link.
+.TP
+.BI \-s " file"
+It is longer than 0 bytes.
+.TP
+.BI \-r " file\fR, " \-w " file\fR, " \-x " file"
+It may be read, written or executed (searched, for a directory) by this
+process, as
+.BR access (2)
+says.
+.TP
+.BI \-u " file\fR, " \-g " file\fR, " \-k " file"
+Its set-user-ID, set-group-ID or sticky bit is set.
+.TP
+.BI \-O " file\fR, " \-G " file"
+Its owner, or its group, is the process's effective user, or group.
+.TP
+.IB file1 " \-nt " file2
+.I file1
+was modified more recently than
+.IR file2 ,
+or
+.I file1
+exists and
+.I file2
+does not.
+.TP
+.IB file1 " \-ot " file2
+.I file1
+was modified less recently than
+.IR file2 ,
+or
+.I file2
+exists and
+.I file1
+does not.
+.TP
+.IB file1 " \-ef " file2
+They are the same file (device and inode).
+.TP
+.BI \-t " fd"
+File descriptor
+.I fd
+is a terminal.
+.SS Strings
+.TP
+.BI \-n " string"
+.I string
+is not empty.
+.TP
+.BI \-z " string"
+.I string
+is empty.
+.TP
+.IB s1 " = " s2 "\fR, " s1 " == " s2
+The strings are the same.
+.TP
+.IB s1 " != " s2
+The strings differ.
+.TP
+.IB s1 " < " s2 "\fR, " s1 " > " s2
+.I s1
+sorts before, or after,
+.I s2
+(byte by byte).
+.SS Integers
+.TP
+\fIn1\fB \-eq \fIn2\fR, \fB\-ne\fR, \fB\-lt\fR, \fB\-le\fR, \fB\-gt\fR, \fB\-ge\fR
+Equal, not equal, less than, less or equal, greater than, greater or
+equal.
+The operands are decimal integers (64 bits), optionally signed;
+leading blanks are allowed.
+.SS Combining
+.TP
+.BI ! " expression"
+True if
+.I expression
+is false.
+.TP
+.IB expr1 " \-a " expr2
+Both are true.
+.TP
+.IB expr1 " \-o " expr2
+Either is true;
+.B \-a
+binds more tightly.
+.TP
+.BI ( " expression " )
+Grouping.
+.SH EXIT STATUS
+.TP
+.B 0
+The expression is true.
+.TP
+.B 1
+The expression is false (or missing).
+.TP
+.B 2
+The expression is invalid, an integer was expected and not found, or
+.B [
+has no closing
+.BR ] .
+.SH EXAMPLES
+.EX
+if test \-d /mnt/host; then echo mounted; fi
+[ "$#" \-eq 2 ] || exit 1
+[ \-n "$HOME" \-a \-w "$HOME" ] && echo ok
+.EE
+.SH NOTES
+The shell has
+.B test
+and
+.B [
+built in (see
+.BR sh (1)),
+and its versions run when they are typed as commands;
+.I /bin/test
+and
+.I /bin/[
+are this program, used from other programs and with
+.BR "env test" .
+.SH SEE ALSO
+.BR sh (1),
+.BR expr (1),
+.BR stat (2),
+.BR access (2)
+.SH BUGS
+.BR \-a ,
+.B \-o
+and parentheses are ambiguous with operands that look like operators;
+POSIX marks them obsolescent.
+Use separate
+.B test
+commands joined by the shell's
+.B &&
+and
+.BR || .

@@ -1,0 +1,68 @@
+.TH NOHUP 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+nohup \- run a command immune to hangups
+.SH SYNOPSIS
+.B nohup
+.RB [ \-\- ]
+.I command
+.RI [ argument ...]
+.SH DESCRIPTION
+.B nohup
+runs
+.I command
+(found through
+.BR PATH )
+with
+.B SIGHUP
+ignored, so that it goes on running after the terminal goes away.
+.PP
+Before that:
+.IP \(bu 3
+if standard input is a terminal, it is replaced by
+.IR /dev/null ;
+.IP \(bu 3
+if standard output is a terminal, output is appended to
+.I nohup.out
+in the working directory (created with mode 0600), or, if that cannot
+be opened, to
+.IR $HOME/nohup.out ,
+and
+.B nohup
+says so on standard error;
+.IP \(bu 3
+if standard error is a terminal, it goes where standard output goes.
+.PP
+.B nohup
+does not put the command in the background; end the line with
+.B &
+for that.
+.SH ENVIRONMENT
+.TP
+.B HOME
+Where
+.I nohup.out
+goes if the working directory is not writable.
+.SH FILES
+.TP
+.I nohup.out
+The command's output, when it would have gone to a terminal.
+.SH EXIT STATUS
+125 if
+.I nohup.out
+could not be opened, 126 if the command was found but could not be run,
+127 if it was not found; otherwise the command's exit status (as
+.B nohup
+replaces itself with the command).
+.SH EXAMPLES
+.EX
+nohup make > build.log 2>&1 &
+nohup ./server &
+.EE
+.SH SEE ALSO
+.BR sh (1),
+.BR timeout (1),
+.BR kill (1),
+.BR signal (7)
+.SH BUGS
+There are no options; wrong arguments give exit status 2 where POSIX
+asks for 127.

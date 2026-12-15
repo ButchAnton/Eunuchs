@@ -1,0 +1,190 @@
+.TH STDIO 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+stdio, stdin, stdout, stderr \- buffered input and output streams
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.B extern FILE *stdin, *stdout, *stderr;
+.fi
+.SH DESCRIPTION
+A stream
+.RI ( "FILE *" )
+is an open file descriptor with a buffer in front of it, so that a
+program can read and write a character, a line or a block at a time
+without a system call each time.
+.SS The standard streams
+Every program starts with three streams on descriptors 0, 1 and 2:
+.TP
+.I stdin
+fully buffered, with a static 4096-byte buffer.
+Before it reads from the descriptor, a stream on descriptor 0 flushes
+.IR stdout ,
+so a prompt without a newline appears before the program waits for input.
+.TP
+.I stdout
+line-buffered, whether or not it is a terminal: the buffer is written at
+every newline and when it is full.
+.TP
+.I stderr
+unbuffered: every call writes at once.
+.PP
+Other streams
+.RB ( fopen (3),
+.BR fdopen ,
+.BR tmpfile (3))
+are line-buffered if their descriptor is a terminal and fully buffered
+otherwise; their
+.B BUFSIZ
+(4096-byte) buffer is allocated with
+.BR malloc (3)
+at the first read or write, and if that fails the stream is unbuffered.
+.BR setvbuf (3)
+changes the mode and the buffer.
+.SS Functions
+.TP
+Opening and closing
+.BR fopen (3),
+.BR fdopen ,
+.BR freopen ,
+.BR fclose (3),
+.BR tmpfile (3).
+.TP
+Characters and lines
+.BR fgetc ,
+.BR getc ,
+.BR getchar ,
+.BR fgets (3),
+.BR ungetc (3),
+.BR getline (3),
+.BR getdelim ,
+.BR fputc ,
+.BR putc ,
+.BR putchar ,
+.BR fputs (3),
+.BR puts .
+.TP
+Blocks
+.BR fread (3),
+.BR fwrite .
+.TP
+Formatted
+.BR printf (3)
+and its relatives,
+.BR scanf (3)
+and its relatives.
+.TP
+Position
+.BR fseek (3),
+.BR ftell ,
+.BR rewind ,
+.BR fgetpos ,
+.BR fsetpos .
+.TP
+Buffering and state
+.BR fflush (3),
+.BR setvbuf (3),
+.BR setbuf ,
+.BR ferror (3),
+.BR feof ,
+.BR clearerr ,
+.BR fileno .
+.TP
+Files and errors
+.BR remove (3),
+.BR rename (2),
+.BR tmpnam ,
+.BR perror (3).
+.SS Reading and writing the same stream
+A stream opened with
+.B +
+can be read and written, but, as ISO C requires, a call to
+.BR fseek (3)
+(or
+.BR rewind )
+must come between reading and writing.
+When a write follows reads, the stream gives back the bytes it had read
+ahead (with
+.BR lseek (2))
+before it writes.
+.SS End of the program
+.BR exit (3)
+(and returning from
+.BR main )
+flushes every stream: first the
+.BR atexit (3)
+functions run, then
+.IR stdout ,
+.I stderr
+and every stream opened with
+.BR fopen ,
+.B fdopen
+or
+.B tmpfile
+are flushed.
+Streams are not closed, but their descriptors are when the process ends.
+.B _exit
+.RB ( exit (2)),
+.BR _Exit (3)
+and death by a signal flush nothing;
+.BR abort (3)
+flushes everything first.
+.SH NOTES
+The constants are
+.B BUFSIZ
+(4096),
+.B EOF
+(\-1),
+.B FOPEN_MAX
+(64),
+.B FILENAME_MAX
+(256),
+.B L_tmpnam
+(32), and the
+.B _IOFBF
+(0),
+.B _IOLBF
+(1) and
+.B _IONBF
+(2) modes.
+There is no limit on the number of open streams other than memory and
+the process's descriptors.
+.PP
+There is no
+.BR popen ,
+.BR pclose ,
+.BR fmemopen ,
+.B open_memstream
+or wide-character I/O, and there are no locks: a process has one thread.
+.SH SEE ALSO
+.BR fopen (3),
+.BR printf (3),
+.BR setvbuf (3),
+.BR fflush (3),
+.BR open (2),
+.BR read (2),
+.BR write (2)
+.SH BUGS
+Nothing is flushed before
+.BR fork (2),
+so output still in a buffer is written twice if both processes later
+flush it; call
+.B fflush(NULL)
+before forking.
+.PP
+Because
+.I stdout
+is line-buffered even into a pipe or a file, a program that prints many
+short lines makes one
+.BR write (2)
+per line; use
+.BR setvbuf (3)
+to make it fully buffered.
+.PP
+Writing to a
+.B +
+stream right after reading it to the end of its buffer, with a
+.BR fflush (3)
+(as POSIX allows) rather than an
+.BR fseek (3)
+in between, can write stale read-ahead bytes again.

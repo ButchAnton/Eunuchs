@@ -1,0 +1,163 @@
+.TH SIGACTION 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+sigaction \- examine and change what a signal does
+.SH SYNOPSIS
+.nf
+.B #include <signal.h>
+.PP
+.BI "int sigaction(int " sig ", const struct sigaction *" act ,
+.BI "              struct sigaction *" oldact );
+.PP
+struct sigaction {
+    sighandler_t   sa_handler;   /* SIG_DFL, SIG_IGN or a function */
+    unsigned long  sa_flags;
+    void         (*sa_restorer)(void);   /* set by libc */
+    uint32_t       sa_mask;      /* signals blocked in the handler */
+    uint32_t       sa_pad;
+};
+.fi
+.SH DESCRIPTION
+.B sigaction
+sets the action of signal
+.I sig
+(1 to 31) to
+.I *act
+if
+.I act
+is not NULL, and stores the previous action in
+.I *oldact
+if
+.I oldact
+is not NULL.
+.PP
+.I sa_handler
+is
+.B SIG_DFL
+(the default action: terminate, terminate as if dumping core, ignore,
+stop or continue, depending on the signal; see
+.BR signal (7)),
+.B SIG_IGN
+(ignore the signal: one already pending is discarded), or a function
+.BI "void " handler "(int " sig )
+to call.
+.PP
+A handler runs on the process's stack, in a frame the kernel pushes below
+the interrupted stack pointer, with
+.B a0
+holding the signal number.
+It returns to
+.IR sa_restorer ,
+which calls
+.BR rt_sigreturn (2)
+to restore the registers (floating point included) and the signal mask.
+While it runs, the signals in
+.I sa_mask
+and
+.I sig
+itself are blocked.
+.PP
+.I sa_flags
+is 0 or an or of:
+.TP
+.B SA_RESTART
+If the signal interrupted a system call that was waiting (on a pipe, the
+terminal, a socket,
+.BR wait4 (2),
+.BR nanosleep (2)),
+the call starts again when the handler returns, instead of failing with
+.BR EINTR .
+.TP
+.B SA_NODEFER
+Do not block
+.I sig
+while its handler runs.
+.TP
+.B SA_RESETHAND
+Set the action back to
+.B SIG_DFL
+when the handler is entered.
+.PP
+.B SIGKILL
+and
+.B SIGSTOP
+cannot be caught or ignored, nor blocked through
+.IR sa_mask .
+.PP
+After
+.BR fork (2)
+the child has the same actions.
+.BR execve (2)
+sets every action with a handler back to
+.BR SIG_DFL ;
+ignored signals stay ignored.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I sig
+is not 1 to 31, or
+.I act
+is not NULL and
+.I sig
+is
+.B SIGKILL
+or
+.BR SIGSTOP .
+.TP
+.B EFAULT
+.I act
+or
+.I oldact
+is not valid memory of the process.
+.SH NOTES
+The system call is
+.BR rt_sigaction ,
+number 134, as on Linux for RISC-V, but with Eunuchs's own
+.B struct sigaction
+(a 32-bit mask) and no size argument.
+The libc wrapper sets
+.I sa_restorer
+to its
+.BR __restore_rt ;
+a handler installed with the raw system call and no restorer kills the
+process with
+.B SIGSEGV
+when the signal comes.
+.PP
+Signals are delivered on the way back to user mode, lowest number first,
+and only one handler is set up each time: other pending signals wait for
+the next entry to the kernel (the handler's first system call, at the
+latest the next timer tick).
+If the frame cannot be written to the stack, the process is killed with
+.BR SIGSEGV .
+.PP
+.BR signal (3)
+is a simpler interface to the same call.
+.SH SEE ALSO
+.BR kill (2),
+.BR sigprocmask (2),
+.BR sigsuspend (2),
+.BR sigreturn (2),
+.BR signal (3),
+.BR signal (7)
+.SH BUGS
+.B SA_NOCLDSTOP
+is defined but ignored:
+.B SIGCHLD
+is sent when a child stops, too.
+There is no
+.BR SA_SIGINFO ,
+.B SA_ONSTACK
+or
+.BR sigaltstack ,
+so a handler gets only the signal number.
+Unknown flags are accepted and ignored.
+.PP
+A
+.B nanosleep
+restarted after a
+.B SA_RESTART
+handler sleeps its whole time again.

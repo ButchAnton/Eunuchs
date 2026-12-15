@@ -1,0 +1,68 @@
+.TH STATVFS 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+statvfs, fstatvfs \- file system statistics, the POSIX way
+.SH SYNOPSIS
+.nf
+.B #include <sys/statvfs.h>
+.PP
+.BI "int statvfs(const char *" path ", struct statvfs *" buf );
+.BI "int fstatvfs(int " fd ", struct statvfs *" buf );
+.fi
+.SH DESCRIPTION
+.B statvfs
+fills in
+.I *buf
+with information about the file system that holds
+.IR path ,
+and
+.B fstatvfs
+does the same for the open descriptor
+.IR fd .
+They call
+.BR statfs (2)
+and copy its Linux-style
+.I struct statfs
+into POSIX's:
+.PP
+.EX
+struct statvfs {
+    unsigned long f_bsize;    /* block size */
+    unsigned long f_frsize;   /* fragment size (f_bsize if 0) */
+    unsigned long f_blocks;   /* size, in f_frsize units */
+    unsigned long f_bfree;    /* free blocks */
+    unsigned long f_bavail;   /* free blocks for ordinary users */
+    unsigned long f_files;    /* inodes */
+    unsigned long f_ffree;    /* free inodes */
+    unsigned long f_favail;   /* the same as f_ffree */
+    unsigned long f_fsid;     /* file system id */
+    unsigned long f_flag;     /* mount flags, from f_flags */
+    unsigned long f_namemax;  /* longest file name */
+};
+.EE
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+The errors of
+.BR statfs (2).
+.SH EXAMPLES
+.EX
+struct statvfs v;
+if (statvfs("/", &v) == 0)
+    printf("%lu KiB free\en", v.f_bavail * v.f_frsize / 1024);
+.EE
+.SH NOTES
+.I <sys/statvfs.h>
+does not define the
+.B ST_RDONLY
+and
+.B ST_NOSUID
+flag names; the bits in
+.I f_flag
+are those of
+.IR statfs 's
+.IR f_flags .
+.SH SEE ALSO
+.BR statfs (2),
+.BR stat (2)

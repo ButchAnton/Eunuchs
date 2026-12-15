@@ -1,0 +1,53 @@
+.TH ATOI 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+atoi, atol, atoll, atof \- convert a string to a number, without error checking
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.PP
+.BI "int atoi(const char *" s );
+.BI "long atol(const char *" s );
+.BI "long long atoll(const char *" s );
+.BI "double atof(const char *" s );
+.fi
+.SH DESCRIPTION
+.B atoi
+is
+.BR "(int)strtol(s, NULL, 10)" ,
+.B atol
+is
+.BR "strtol(s, NULL, 10)" ,
+.B atoll
+is
+.BR "strtoll(s, NULL, 10)" ,
+and
+.B atof
+is
+.BR "strtod(s, NULL)" .
+They skip leading white space and convert as much of the string as
+they can; there is no way to tell 0 from a string that is not a number.
+.SH RETURN VALUE
+The value, or 0 if the string does not start with a number.
+.SH NOTES
+Unlike
+.BR strtol (3)
+with base 0,
+.B atoi
+does not understand
+.B 0x
+or octal: "010" is 10.
+A value that does not fit an
+.I int
+is truncated by
+.BR atoi ;
+.B strtol
+sets
+.I errno
+to
+.B ERANGE
+for values beyond a
+.IR long .
+.SH SEE ALSO
+.BR strtol (3),
+.BR strtod (3),
+.BR scanf (3)

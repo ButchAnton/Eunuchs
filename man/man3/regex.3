@@ -1,0 +1,247 @@
+.TH REGEX 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+regex, regcomp, regexec, regerror, regfree \- POSIX regular expressions
+.SH SYNOPSIS
+.nf
+.B #include <regex.h>
+.PP
+.BI "int regcomp(regex_t *" re ", const char *" pattern ", int " cflags );
+.BI "int regexec(const regex_t *" re ", const char *" s ", size_t " nmatch ,
+.BI "            regmatch_t " pmatch "[], int " eflags );
+.BI "size_t regerror(int " err ", const regex_t *" re ", char *" buf ", size_t " size );
+.BI "void regfree(regex_t *" re );
+.fi
+.SH DESCRIPTION
+.B regcomp
+compiles the regular expression
+.I pattern
+into
+.IR *re .
+The syntax is described in
+.BR regex (7):
+basic (BRE) by default, extended (ERE) with
+.BR REG_EXTENDED ,
+both with the GNU additions
+.BR \e< ,
+.BR \e> ,
+.BR \eb ,
+.BR \eB ,
+.BR \ew ,
+.BR \eW ,
+.BR \es ,
+.BR \eS ,
+.BR \ed ,
+.BR \eD ,
+.B \en
+and
+.BR \et ,
+and with
+.BR \e+ ,
+.B \e?
+and
+.B \e|
+in BRE.
+The
+.I cflags
+are any of:
+.TP
+.B REG_EXTENDED
+Extended syntax.
+.TP
+.B REG_ICASE
+Ignore the case of ASCII letters.
+.TP
+.B REG_NOSUB
+Report only whether the expression matched;
+.I pmatch
+is not filled in.
+.TP
+.B REG_NEWLINE
+Treat the subject as lines:
+.B .
+and a negated bracket expression do not match a newline, and
+.B ^
+and
+.B $
+also match just after and just before one.
+.PP
+.I re\->re_nsub
+is set to the number of parenthesized subexpressions.
+.PP
+.B regexec
+matches the string
+.I s
+against
+.IR re .
+If it matches and
+.I nmatch
+is not 0 (and
+.B REG_NOSUB
+was not given), it fills in
+.IR pmatch [0]
+with the start and end offsets
+.RI ( rm_so ,
+.IR rm_eo ,
+end exclusive) of the whole match and
+.IR pmatch [ i ]
+with those of the
+.IR i th
+subexpression, or \-1 for one that took no part in the match.
+The
+.I eflags
+are any of:
+.TP
+.B REG_NOTBOL
+The start of
+.I s
+is not the start of a line, so
+.B ^
+does not match there.
+.TP
+.B REG_NOTEOL
+The end of
+.I s
+is not the end of a line, so
+.B $
+does not match there.
+.TP
+.B REG_STARTEND
+Match only the part of
+.I s
+from
+.IR pmatch [0].rm_so
+to
+.IR pmatch [0].rm_eo
+(a BSD extension), which need not be NUL-terminated; offsets are still
+counted from
+.IR s .
+.PP
+.B regerror
+puts the message for the error code
+.I err
+into
+.IR buf ,
+which holds
+.I size
+bytes, cutting it short if needed.
+.PP
+.B regfree
+frees the memory of a compiled expression.
+.SS Which match
+The leftmost match wins.
+Among the matches that start there, the first one found by trying
+alternatives in order, with greedy repetition, is reported: Perl's rule
+(leftmost-first), not POSIX's leftmost-longest.
+So
+.B a|ab
+on
+.B ab
+matches
+.BR a ,
+where other systems' regexec match
+.BR ab .
+.SH RETURN VALUE
+.B regcomp
+returns 0, or one of the error codes below.
+.B regexec
+returns 0 for a match,
+.B REG_NOMATCH
+if there is none, or
+.B REG_BADPAT
+for an expression that was not compiled (or failed to compile, or was
+freed).
+.B regerror
+returns the size needed for the whole message, NUL included.
+.SH ERRORS
+.TP
+.B REG_BADPAT
+invalid regular expression
+.TP
+.B REG_ECTYPE
+an unknown character class name, as in
+.B [[:foo:]]
+.TP
+.B REG_EESCAPE
+a trailing backslash
+.TP
+.B REG_ESUBREG
+a back-reference to a group that does not exist (yet)
+.TP
+.B REG_EBRACK
+an unmatched
+.B [
+.TP
+.B REG_EPAREN
+an unmatched
+.B (
+or
+.B \e(
+.TP
+.B REG_EBRACE
+an unmatched
+.B {
+or
+.B \e{
+.TP
+.B REG_BADBR
+the contents of an interval are not valid, such as
+.B {3,1}
+.TP
+.B REG_ERANGE
+a range whose end is below its start, such as
+.B [z\-a]
+.TP
+.B REG_ESPACE
+out of memory
+.TP
+.B REG_BADRPT
+.BR * ,
+.BR + ,
+.B ?
+or
+.B {
+with nothing before it, in ERE
+.PP
+.B REG_ECOLLATE
+is defined but never returned.
+.SH EXAMPLES
+.EX
+const char *s = "  speed=42";
+regex_t re;
+regmatch_t m[3];
+if (regcomp(&re, "([a\-z]+)=([0\-9]+)", REG_EXTENDED) == 0) {
+    if (regexec(&re, s, 3, m, 0) == 0)
+        printf("%.*s is %.*s\en",
+               (int)(m[1].rm_eo \- m[1].rm_so), s + m[1].rm_so,
+               (int)(m[2].rm_eo \- m[2].rm_so), s + m[2].rm_so);
+    regfree(&re);
+}
+.EE
+.SH NOTES
+The pattern is parsed into a tree and matched by backtracking, trying
+each start position in turn.
+The editor's searches and substitutions use these functions.
+.SH SEE ALSO
+.BR regex (7),
+.BR fnmatch (3),
+.BR glob (7)
+.SH BUGS
+Only groups 1 to 9 are reported;
+.IR pmatch [10]
+and beyond are set to \-1.
+.PP
+A pattern that needs more than 2,000,000 backtracking steps at one start
+position (catastrophic backtracking) silently fails to match there,
+instead of returning an error; and matching recurses a few C frames per
+character of the subject, so a very long subject uses a deep stack.
+.PP
+An unmatched
+.B )
+(or
+.B \e)
+in BRE) is taken as a literal character rather than an error.
+There are no collating elements
+.RB ( [. .] )
+or equivalence classes
+.RB ( [= =] ),
+and a backslash inside a bracket expression is an ordinary character.

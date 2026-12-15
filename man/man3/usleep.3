@@ -1,0 +1,30 @@
+.TH USLEEP 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+usleep \- wait for a number of microseconds
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int usleep(unsigned long " usec );
+.fi
+.SH DESCRIPTION
+.B usleep
+suspends the process for
+.I usec
+microseconds, or until a signal arrives.
+It is
+.BR nanosleep (2)
+with the time converted.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINTR
+A signal interrupted the wait.
+.SH NOTES
+Unlike some systems, any value is accepted, including a million or more.
+.SH SEE ALSO
+.BR nanosleep (2),
+.BR sleep (3)

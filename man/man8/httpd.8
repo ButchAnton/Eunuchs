@@ -1,0 +1,150 @@
+.TH HTTPD 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+httpd \- a small HTTP/1.0 server
+.SH SYNOPSIS
+.B httpd
+.RB [ \-p
+.IR port ]
+.RB [ \-r
+.IR root ]
+.SH DESCRIPTION
+.B httpd
+serves files, directory listings and the kernel's
+.I /proc
+files over HTTP.
+It listens on TCP port 80 (a port below 1024, so it must run as root)
+and stays in the foreground, so it is usually started as
+.BR "httpd &" .
+Nothing starts it at boot.
+Under
+.BR "make run" ,
+port 8080 of the Mac (on 127.0.0.1 only) is forwarded to port 80 of the
+guest, so http://localhost:8080 on the Mac reaches it.
+.PP
+Each connection is served by a child process, which reads one request
+(at most 2047 bytes, up to the first empty line), answers it, and closes
+the connection.
+Only
+.B GET
+and
+.B HEAD
+are accepted; anything after a
+.B ?
+in the path is ignored.
+The path is:
+.TP
+.B /
+.IR root /index.html.
+.TP
+.BI /proc/ file
+The file of that name in
+.IR /proc :
+the kernel's live state
+.RB ( proc (5)),
+whatever
+.I root
+is.
+.TP
+.I /path
+.IR root / path :
+a file is sent as it is; a directory gets an HTML page listing its
+entries as links.
+.PP
+Files ending in
+.B .html
+or
+.B .htm
+are sent as
+.BR text/html ,
+.B .css
+as
+.BR text/css ,
+and everything else as
+.BR "text/plain; charset=utf-8" .
+A path containing
+.B ..
+is refused with 403, a missing file gets 404, a request that cannot be
+parsed or a method other than
+.B GET
+or
+.B HEAD
+gets 400.
+Every reply is HTTP/1.0 with
+.B Content-Length
+and
+.BR "Connection: close" .
+.PP
+.B httpd
+prints a line when it starts, and one for each request:
+.PP
+.EX
+httpd: serving /www on port 80
+httpd: 10.0.2.2:53122 GET /proc/meminfo \-> 200, 1734 bytes
+.EE
+.SH OPTIONS
+.TP
+.BI \-p " port"
+Listen on
+.I port
+instead of 80.
+Ports from 1024 up need no privileges.
+.TP
+.BI \-r " root"
+Serve the files under
+.I root
+instead of
+.IR /www .
+.SH FILES
+.TP
+.I /www/index.html
+The default page, with links into
+.IR /proc .
+.SH EXIT STATUS
+1 if the port cannot be bound (in use, or below 1024 and the caller is
+not root); otherwise it does not exit.
+.SH EXAMPLES
+.EX
+httpd &
+httpd \-p 8000 \-r /home/guest/site &
+.EE
+.SH SEE ALSO
+.BR rshd (8),
+.BR echod (8),
+.BR netstat (8),
+.BR nc (1),
+.BR socket (2),
+.BR proc (5)
+.SH BUGS
+Files are read into a 64 KiB buffer: anything after the first 64 KiB of
+a larger file is silently left out.
+A
+.B HEAD
+request for a file is answered with
+.B "Content-Length: 0"
+instead of the file's size; one for a directory, or one that fails, gets
+the whole body.
+.PP
+There is no URL decoding
+.RB ( %20
+is not a space), no
+.BR POST ,
+no keep-alive, no CGI, and no MIME types beyond the three above (images
+are sent as text).
+Symbolic links under
+.I root
+are followed, even out of it, and a file name containing
+.B ..
+anywhere, such as
+.IR a..b ,
+is refused.
+.PP
+Options are read in pairs, and anything else is ignored.
+A very long directory listing can overflow the reply buffer, and a
+request with an empty path reads outside its buffer.
+Messages, errors included, go to the standard output.
+.PP
+There is no access control: anyone who can reach the port can read every
+file under
+.I root
+and in
+.IR /proc .

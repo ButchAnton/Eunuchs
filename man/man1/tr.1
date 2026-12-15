@@ -1,0 +1,142 @@
+.TH TR 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+tr \- translate, squeeze or delete characters
+.SH SYNOPSIS
+.B tr
+.RB [ \-cs ]
+.I set1 set2
+.br
+.B tr \-s
+.RB [ \-c ]
+.I set1
+.br
+.B tr \-d
+.RB [ \-c ]
+.I set1
+.br
+.B tr \-ds
+.RB [ \-c ]
+.I set1 set2
+.SH DESCRIPTION
+.B tr
+copies standard input to standard output, changing characters on the way.
+It takes no file names.
+.PP
+With two sets and no
+.BR \-d ,
+each character of
+.I set1
+is replaced by the character in the same position of
+.IR set2 .
+If
+.I set2
+is shorter, its last character is repeated to make up the length.
+.PP
+A set is a string of characters, with these forms:
+.TP
+.IB a \- b
+The characters from
+.I a
+to
+.I b
+in byte order;
+.I b
+may not come before
+.IR a .
+.TP
+.BI [: class :]
+The characters of a class, in byte order:
+.BR alpha ,
+.BR digit ,
+.BR alnum ,
+.BR upper ,
+.BR lower ,
+.BR space ,
+.BR blank ,
+.BR punct ,
+.BR print ,
+.BR graph ,
+.B cntrl
+or
+.B xdigit
+(see
+.BR isalpha (3)).
+.B [:lower:]
+and
+.B [:upper:]
+line up, so they can be used to change case.
+.TP
+.BI [ c * n ]
+The character
+.I c
+repeated
+.I n
+times.
+.TP
+.BI [ c *]
+The character
+.I c
+repeated as often as needed (in
+.IR set2 :
+to the length of
+.IR set1 ).
+.TP
+.BI \e c
+The escapes
+.BR \en ,
+.BR \et ,
+.BR \er ,
+.BR \ea ,
+.BR \eb ,
+.BR \ef ,
+.BR \ev ,
+.BR \e\e ,
+and
+.BI \e ooo
+for the byte with the octal value
+.I ooo
+(1 to 3 digits).
+A backslash before any other character stands for that character, so
+.B \e\-
+is a literal minus.
+.SH OPTIONS
+.TP
+.BR \-c ", " \-C
+Complement
+.IR set1 :
+use every byte that is not in it, in byte order.
+.TP
+.B \-d
+Delete the characters of
+.IR set1 .
+.TP
+.B \-s
+Squeeze: replace a run of the same character by one.
+The characters squeezed are those of
+.I set2
+when it is given (after translating or deleting), otherwise those of
+.IR set1 .
+.SH EXIT STATUS
+0, or 2 for bad options or sets.
+.SH EXAMPLES
+.EX
+tr a\-z A\-Z < file
+tr \-s \(aq \(aq < file
+tr \-d \(aq\er\(aq < dos.txt > unix.txt
+tr \-cs \(aq[:alnum:]\(aq \(aq\en\(aq < text
+.EE
+.SH SEE ALSO
+.BR sed (1),
+.BR ascii (7)
+.SH BUGS
+There are no equivalence classes
+.RB ( [=c=] ),
+and characters are bytes: there is no multi-byte support.
+In
+.BI [ c * n ]
+and
+.BI [ c *] ,
+.I c
+must be a plain character, not an escape:
+.B [\en*]
+is taken as four literal characters.

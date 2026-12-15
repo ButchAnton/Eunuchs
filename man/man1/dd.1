@@ -1,0 +1,203 @@
+.TH DD 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+dd \- copy and convert a file in blocks
+.SH SYNOPSIS
+.B dd
+.RI [ operand ...]
+.SH DESCRIPTION
+.B dd
+copies its input (standard input, or the file named by
+.BR if= )
+to its output (standard output, or
+.BR of= ),
+reading blocks of
+.B ibs
+bytes and writing blocks of
+.B obs
+bytes, both 512 by default.
+Each
+.I operand
+has the form
+.IB name = value\fR.
+.PP
+When it is done,
+.B dd
+writes to standard error the number of whole and partial blocks read
+and written, the bytes copied, the time taken and the rate:
+.PP
+.EX
+2048+0 records in
+2048+0 records out
+1048576 bytes copied, 0.412 s, 2545087 B/s
+.EE
+.SH OPTIONS
+.TP
+.BI if= file
+Read from
+.I file
+instead of standard input.
+.TP
+.BI of= file
+Write to
+.I file
+instead of standard output.
+It is created (mode 0666, less the umask) if it does not exist, and
+truncated unless
+.B conv=notrunc
+or
+.B seek=
+is given.
+.TP
+.BI bs= n
+Read and write
+.I n
+bytes at a time, overriding
+.B ibs
+and
+.BR obs .
+Each block is written as it was read, so a short read gives a short
+write; without
+.BR bs= ,
+the input is gathered into blocks of
+.BR obs .
+.TP
+.BI ibs= n
+The input block size.
+.TP
+.BI obs= n
+The output block size.
+.TP
+.BI count= n
+Copy only
+.I n
+input blocks (whole or partial).
+.TP
+.BI skip= n
+Skip
+.I n
+blocks of
+.B ibs
+at the start of the input: by seeking, or, if the input cannot seek, by
+reading them.
+.TP
+.BI seek= n
+Skip
+.I n
+blocks of
+.B obs
+at the start of the output before writing.
+Unless
+.B conv=notrunc
+is given, a regular output file is cut at that point first; what comes
+before it is kept.
+.TP
+.BI conv= list
+Comma-separated conversions:
+.RS
+.TP
+.B notrunc
+Do not truncate the output file.
+.TP
+.B noerror
+Go on after a read error (reported) instead of stopping.
+.TP
+.B sync
+Pad each short input block to
+.B ibs
+with zero bytes.
+.TP
+.B ucase
+Change lower-case letters to upper case.
+.TP
+.B lcase
+Change upper-case letters to lower case.
+.TP
+.BR fsync ", " fdatasync
+Call
+.BR fsync (2)
+on the output before finishing.
+.RE
+.TP
+.BI status= level
+.B none
+writes no statistics;
+.B noxfer
+leaves out the line with bytes, time and rate.
+Other values are accepted and change nothing.
+.PP
+A number
+.I n
+may be followed by a multiplier:
+.B c
+(1),
+.B w
+(2),
+.B b
+(512),
+.B k
+or
+.B K
+(1024),
+.B M
+(1024\(mu1024) or
+.B G
+(1024\(mu1024\(mu1024), each optionally followed by
+.BR B ;
+and
+.BI x m
+multiplies by the number
+.IR m ,
+as in
+.BR bs=2x512 .
+.SH EXIT STATUS
+0 on success; 1 for a bad operand, a file that cannot be opened, or a
+read or write error.
+.SH EXAMPLES
+Copy a megabyte of zeros into a file:
+.PP
+.EX
+dd if=/dev/zero of=zeros bs=1M count=1
+.EE
+.PP
+Read the second sector of the disk:
+.PP
+.EX
+dd if=/dev/disk0 bs=512 skip=1 count=1 | xxd
+.EE
+.SH SEE ALSO
+.BR cp (1),
+.BR truncate (1),
+.BR od (1),
+.BR xxd (1),
+.BR disk (4),
+.BR null (4)
+.SH BUGS
+Multipliers are always powers of 1024:
+.B kB
+and
+.B MB
+mean 1024 and 1024\(mu1024 bytes, not GNU's 1000 and 1000000.
+.PP
+There are no
+.BR iflag= ,
+.BR oflag= ,
+.BR cbs= ,
+and no
+.BR block ,
+.BR unblock ,
+.BR swab ,
+.BR excl
+or
+.B nocreat
+conversions;
+.B status=progress
+shows nothing.
+.PP
+With
+.BR conv=noerror ,
+a read error is not skipped over: a file that fails at the same place
+every time is read again forever.
+With
+.BR bs= ,
+a short write is counted as a partial record and the rest of the block
+is lost.

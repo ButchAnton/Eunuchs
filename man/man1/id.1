@@ -1,0 +1,45 @@
+.TH ID 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+id \- print the user and group ids of this process
+.SH SYNOPSIS
+.B id
+.SH DESCRIPTION
+.B id
+prints the real user id, with a name, the real group id, and the
+effective user and group ids:
+.PP
+.EX
+uid=1000(guest) gid=1000 euid=1000 egid=1000
+.EE
+.PP
+The name is
+.B root
+for uid 0,
+.B guest
+for 1000, and
+.B ?
+for any other uid.
+Arguments are ignored.
+.SH EXIT STATUS
+Always 0.
+.SH SEE ALSO
+.BR whoami (1),
+.BR groups (1),
+.BR su (1),
+.BR getuid (2),
+.BR passwd (5)
+.SH BUGS
+The user name is not looked up in
+.IR /etc/passwd ,
+group names are not shown at all, and there are no options
+.RB ( \-u ,
+.BR \-g ,
+.BR \-n ,
+.BR \-G )
+and no
+.I user
+argument.
+The format differs from POSIX
+.BR id ,
+which prints names for every id and shows effective ids only when they
+differ.

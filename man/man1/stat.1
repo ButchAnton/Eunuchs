@@ -1,0 +1,61 @@
+.TH STAT 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+stat \- show a file's inode
+.SH SYNOPSIS
+.B stat
+.IR path ...
+.SH DESCRIPTION
+.B stat
+prints one line for each
+.I path
+from
+.BR lstat (2):
+.PP
+.EX
+\fIpath\fP: inode \fIN\fP, \fItype\fP, \fIS\fP bytes, \fIB\fP blocks, \fIL\fP links, mode \fIM\fP
+.EE
+.PP
+where
+.I type
+is
+.BR directory ,
+.B device
+(a character device),
+.B "symbolic link"
+or
+.B file
+(anything else),
+.I B
+is the size in 512-byte blocks, and
+.I M
+is the permission bits (with the set-user-id, set-group-id and sticky
+bits) in octal, without a leading 0.
+For a symbolic link, the line ends with
+.B \->
+and the link's target; the link itself is described, not what it points
+to.
+.SH EXIT STATUS
+0, or 1 if any path could not be examined.
+.SH EXAMPLES
+.EX
+$ ln \-s /etc/passwd /tmp/pw; stat /etc/passwd /tmp/pw
+/etc/passwd: inode 37, file, 72 bytes, 1 blocks, 1 links, mode 644
+/tmp/pw: inode 112, symbolic link, 11 bytes, 1 blocks, 1 links, mode 777 \-> /etc/passwd
+.EE
+.PP
+(The inode numbers depend on the disk.)
+.SH SEE ALSO
+.BR ls (1),
+.BR readlink (1),
+.BR stat (2),
+.BR lstat (2)
+.SH BUGS
+No options (no
+.BR \-L ,
+.B \-c
+or
+.BR \-f ).
+The owner, group and times are not shown; use
+.BR "ls \-l" ,
+or
+.BR "find \-printf" .

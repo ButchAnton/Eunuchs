@@ -1,0 +1,62 @@
+.TH ECHOD 8 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+echod \- TCP and UDP echo server
+.SH SYNOPSIS
+.B echod
+.RB [ \-p
+.IR port ]
+.SH DESCRIPTION
+.B echod
+sends back whatever it receives, on TCP and UDP port 7 (the echo service
+of RFC 862), for testing the network.
+Each TCP connection is served by a child process that echoes until the
+other end closes it; each UDP datagram is answered with the same bytes, by
+.B echod
+itself.
+.PP
+It prints
+.B echod: echoing on tcp and udp port 7
+when it starts, and stays in the foreground, so it is usually started as
+.BR "echod &" ;
+nothing starts it at boot.
+Port 7 is below 1024, so it must run as root.
+Under
+.BR "make run" ,
+UDP port 5555 of the Mac (on 127.0.0.1 only) is forwarded to UDP port 7
+of the guest; TCP port 7 is not forwarded.
+.SH OPTIONS
+.TP
+.BI \-p " port"
+Use
+.I port
+instead of 7, for both TCP and UDP.
+It must be the first argument.
+.SH EXIT STATUS
+1 if the port cannot be bound (in use, or below 1024 and the caller is
+not root); otherwise it does not exit.
+.SH EXAMPLES
+On Eunuchs:
+.PP
+.EX
+echod &
+echo hello | nc \-u localhost 7
+.EE
+.PP
+On the Mac, under
+.BR "make run" :
+.PP
+.EX
+echo hello | nc \-u \-w 1 localhost 5555
+.EE
+.SH SEE ALSO
+.BR nc (1),
+.BR httpd (8),
+.BR rshd (8),
+.BR netstat (8),
+.BR socket (2)
+.SH BUGS
+Nothing is logged after it starts.
+A UDP datagram larger than 4096 bytes is cut to 4096 in the reply.
+Arguments other than a leading
+.B \-p
+are ignored, and messages go to the standard output.

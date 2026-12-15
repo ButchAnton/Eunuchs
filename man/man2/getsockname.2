@@ -1,0 +1,78 @@
+.TH GETSOCKNAME 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+getsockname, getpeername \- get a socket's local or peer address
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "int getsockname(int " fd ", struct sockaddr *" addr ", socklen_t *" len );
+.BI "int getpeername(int " fd ", struct sockaddr *" addr ", socklen_t *" len );
+.fi
+.SH DESCRIPTION
+.B getsockname
+stores the local address and port of the socket
+.I fd
+at
+.I addr
+as a
+.B struct sockaddr_in
+(network byte order).
+A socket that is not bound gives 0.0.0.0, port 0; one bound to
+.B INADDR_ANY
+gives 0.0.0.0 with its port, except for a connected TCP socket, which gives
+the address it connected from.
+.PP
+.B getpeername
+stores the address and port of the peer of a connected socket: the other
+end of a TCP connection, or the peer set by
+.BR connect (2)
+for a datagram socket.
+.PP
+.I *len
+is the room at
+.IR addr ;
+the address is cut to fit, and
+.I *len
+is set to its full size (16).
+If
+.I addr
+or
+.I len
+is null, nothing is stored.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor.
+.TP
+.B ENOTSOCK
+.I fd
+is not a socket.
+.TP
+.B ENOTCONN
+.RB ( getpeername )
+The socket is not connected: a TCP socket that is listening, not
+connected or still connecting, or a datagram socket with no peer.
+.TP
+.B EFAULT
+.I addr
+or
+.I len
+is not accessible memory of the process.
+.SH NOTES
+These are system calls 204 and 205, as on Linux for RISC-V.
+Linux fails with
+.B EFAULT
+for a null
+.I addr
+or
+.IR len .
+.SH SEE ALSO
+.BR socket (2),
+.BR bind (2),
+.BR connect (2),
+.BR accept (2)

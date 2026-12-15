@@ -1,0 +1,89 @@
+.TH READ 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+read \- read from a file descriptor
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "ssize_t read(int " fd ", void *" buf ", size_t " count );
+.fi
+.SH DESCRIPTION
+.B read
+reads up to
+.I count
+bytes from the open file
+.I fd
+into
+.IR buf ,
+starting at the file's offset, and moves the offset on by the number of
+bytes read.
+.PP
+For a regular file, fewer than
+.I count
+bytes are returned only at the end of the file, and 0 at or after it.
+Reads go through the page cache: the data comes from memory once it has
+been read from the disk.
+.PP
+For a pipe,
+.B read
+waits until there is data, then returns what there is (up to
+.IR count );
+it returns 0 once every write end is closed and the pipe is empty.
+.PP
+For the console
+.RB ( tty (4)),
+it waits for a line in canonical mode, or for
+.B VMIN
+characters in raw mode; a process in the background that reads from the
+terminal is stopped with
+.BR SIGTTIN .
+For a socket, it is
+.BR recvfrom (2)
+without an address.
+For a file in
+.I /proc
+.RB ( proc (5)),
+the text is made when the file is opened, and read from that snapshot.
+.SH RETURN VALUE
+The number of bytes read (0 at the end of the file), or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EBADF
+.I fd
+is not an open descriptor, or not open for reading.
+.TP
+.B EFAULT
+.I buf
+is not writable memory of the process.
+.TP
+.B EISDIR
+.I fd
+is a directory (use
+.BR getdents64 (2)).
+.TP
+.B EAGAIN
+.I fd
+is a socket with
+.B O_NONBLOCK
+set, and there is nothing to read.
+.TP
+.B EINTR
+A signal arrived while it was waiting, and its handler was not installed with
+.BR SA_RESTART .
+.TP
+.B EIO
+The disk could not be read.
+.SH NOTES
+This is system call 63, as on Linux for RISC-V.
+.PP
+.B O_NONBLOCK
+only has an effect on sockets; pipes and the terminal ignore it.
+.SH SEE ALSO
+.BR write (2),
+.BR open (2),
+.BR lseek (2),
+.BR pipe (2),
+.BR fread (3),
+.BR tty (4)

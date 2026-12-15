@@ -1,0 +1,53 @@
+.TH NULL 4 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+null, zero \- the empty file and the source of zeros
+.SH SYNOPSIS
+.B /dev/null
+.br
+.B /dev/zero
+.SH DESCRIPTION
+.I /dev/null
+is always empty: a
+.BR read (2)
+from it returns 0 (end of file) at once, and a
+.BR write (2)
+to it succeeds and the data goes nowhere.
+Redirect output there to throw it away, or input from there to give a
+program nothing to read.
+.PP
+.I /dev/zero
+reads as an endless run of zero bytes: every read fills the whole buffer.
+Writes to it succeed and are thrown away, as with
+.IR /dev/null .
+.PP
+Both are character devices of mode 0666, owned by root, so anyone can read
+and write them.
+Neither can be seeked
+.RB ( lseek
+fails with
+.BR ESPIPE ),
+and
+.BR ioctl (2)
+on them fails with
+.BR ENOTTY .
+.SH FILES
+.TP
+.I /dev/null
+.TP
+.I /dev/zero
+.SH EXAMPLES
+.EX
+make > /dev/null 2>&1
+dd if=/dev/zero of=/tmp/blank bs=4096 count=16
+.EE
+.SH SEE ALSO
+.BR dd (1),
+.BR disk (4),
+.BR intro (4)
+.SH BUGS
+.I /dev/zero
+cannot be mapped with
+.B mmap
+(only regular files can:
+.BR ENODEV )
+to get zeroed memory; use an anonymous mapping, which starts zeroed.

@@ -1,0 +1,86 @@
+.TH FORK 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+fork \- create a child process
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.B pid_t fork(void);
+.fi
+.SH DESCRIPTION
+.B fork
+creates a new process, the child, that is a copy of the caller, the
+parent.
+Both return from
+.BR fork :
+the parent with the child's process ID, the child with 0.
+.PP
+The child gets:
+.IP \(bu 3
+a copy of the parent's address space, shared copy-on-write: a page is
+copied the first time either process writes to it;
+.IP \(bu 3
+its user registers, including the floating-point registers if the parent
+has used them;
+.IP \(bu 3
+copies of the parent's file descriptors, which share the open files (and
+their offsets) with the parent's, with the same close-on-exec flags;
+.IP \(bu 3
+the parent's working directory,
+.BR umask (2),
+real, effective and saved user and group IDs, process group, session and
+controlling terminal;
+.IP \(bu 3
+the parent's signal actions and signal mask
+.RB ( sigaction (2),
+.BR sigprocmask (2)).
+.PP
+The child differs in that:
+.IP \(bu 3
+it has a new process ID, and its parent process ID is the caller's;
+.IP \(bu 3
+it has no pending signals;
+.IP \(bu 3
+its CPU times and other resource counts
+.RB ( getrusage (2))
+start at zero;
+.IP \(bu 3
+it is not traced, even if the parent is
+.RB ( ptrace (2));
+.IP \(bu 3
+it is traced by strace only if the parent's strace mode is 2, \(lqfollow
+forks\(rq
+.RB ( debug (2)).
+.PP
+The parent should collect the child's exit status with
+.BR wait4 (2);
+until it does, the child stays a zombie.
+.SH RETURN VALUE
+In the parent, the child's process ID; in the child, 0.
+On failure, \-1 in the parent with
+.I errno
+set, and no child is created.
+.SH ERRORS
+.TP
+.B ENOMEM
+There was not enough memory for the new process, its page tables or its
+kernel thread.
+.SH NOTES
+This is system call 220.
+On Linux for RISC-V, 220 is
+.BR clone ,
+which takes flags and a stack; Eunuchs's 220 takes no arguments and is
+always a plain
+.BR fork .
+There is no
+.BR vfork ,
+and processes have a single thread.
+.PP
+Process IDs are never reused: each new process gets the next number.
+.SH SEE ALSO
+.BR execve (2),
+.BR exit (2),
+.BR wait4 (2),
+.BR getpid (2),
+.BR exec (3),
+.BR eunuchs (7)

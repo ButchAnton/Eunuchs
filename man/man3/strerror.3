@@ -1,0 +1,37 @@
+.TH STRERROR 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+strerror \- the message for an error number
+.SH SYNOPSIS
+.nf
+.B #include <string.h>
+.PP
+.BI "char *strerror(int " err );
+.fi
+.SH DESCRIPTION
+.B strerror
+returns the message for the error number
+.IR err ,
+such as
+.B "No such file or directory"
+for
+.BR ENOENT .
+The messages are listed in
+.BR errno (3).
+The string is constant and must not be changed.
+.SH RETURN VALUE
+The message, or
+.B "Unknown error"
+for a number that is not an error (0 included).
+.SH NOTES
+.B strerror
+is also declared in
+.IR <errno.h> .
+.SH SEE ALSO
+.BR errno (3),
+.BR perror (3),
+.BR strsignal (3)
+.SH BUGS
+glibc returns
+.B Success
+for 0 and includes the number in its unknown-error message; Eunuchs does
+neither.

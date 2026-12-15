@@ -1,0 +1,171 @@
+.TH SOCKET 2 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+socket \- create an endpoint for network communication
+.SH SYNOPSIS
+.nf
+.B #include <sys/socket.h>
+.PP
+.BI "int socket(int " domain ", int " type ", int " protocol );
+.fi
+.SH DESCRIPTION
+.B socket
+creates a socket and returns a file descriptor for it, the lowest one not
+in use.
+.I domain
+must be
+.B AF_INET
+(IPv4); there are no Unix-domain or IPv6 sockets.
+.I type
+is one of:
+.TP
+.B SOCK_STREAM
+A TCP connection.
+.I protocol
+is 0 or
+.BR IPPROTO_TCP .
+Use
+.BR connect (2)
+to make one, or
+.BR bind (2),
+.BR listen (2)
+and
+.BR accept (2)
+to wait for them.
+.TP
+.B SOCK_DGRAM
+UDP datagrams.
+.I protocol
+is 0 or
+.BR IPPROTO_UDP .
+.TP
+.B SOCK_RAW
+Raw ICMP:
+.I protocol
+must be
+.BR IPPROTO_ICMP .
+What is sent is an ICMP message, to which the kernel adds the IP header;
+every ICMP message the host receives is also queued, without its IP
+header, on every raw socket (connected ones only get those from their
+peer).
+Needs an effective user ID of 0.
+.PP
+.I type
+may be or'd with
+.B SOCK_NONBLOCK
+(calls that would wait fail with
+.B EAGAIN
+instead, as with
+.B O_NONBLOCK
+set by
+.BR fcntl (2))
+and
+.B SOCK_CLOEXEC
+(the descriptor is closed by
+.BR execve (2)).
+.PP
+Data moves with
+.BR send (2)
+and
+.BR recv (2),
+or
+.BR write (2)
+and
+.BR read (2)
+(which are
+.B send
+and
+.B recv
+with no flags).
+.BR ppoll (2)
+and
+.BR select (2)
+say when a socket is ready.
+.BR close (2)
+of the last descriptor closes the connection: a TCP connection is shut
+down in order with a FIN, or reset if received data was left unread.
+.PP
+.BR ioctl (2)
+on any socket configures network interfaces, as
+.BR ifconfig (8)
+does:
+.B NET_IOC_GETIF
+fills in a
+.B struct netif_req
+for the interface whose
+.I index
+it holds, and
+.B NET_IOC_SETIF
+sets the address, netmask, gateway and up flag of the interface named in
+it (root only; the loopback interface's settings are not changed).
+These fail with
+.B ENODEV
+for an unknown interface,
+.B EPERM
+and
+.BR EFAULT ;
+other requests fail with
+.BR ENOTTY .
+.SH RETURN VALUE
+The new descriptor, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EAFNOSUPPORT
+.I domain
+is not
+.BR AF_INET .
+.TP
+.B EINVAL
+.I type
+is not one of the three above.
+.TP
+.B EPROTONOSUPPORT
+.I protocol
+does not go with
+.IR type .
+.TP
+.B EPERM
+.B SOCK_RAW
+was asked for by a process whose effective user ID is not 0.
+.TP
+.B EMFILE
+The process has 32 descriptors open already.
+.TP
+.B ENOMEM
+The kernel is out of memory.
+.SH NOTES
+This is system call 198, as on Linux for RISC-V.
+.PP
+Other bits of
+.I type
+than the two flags are ignored.
+Unlike Linux, a raw socket receives ICMP messages without their IP header.
+Open sockets are listed in
+.I /proc/net/tcp
+and
+.I /proc/net/udp
+.RB ( proc (5))
+and by
+.BR netstat (8).
+.SH SEE ALSO
+.BR bind (2),
+.BR listen (2),
+.BR accept (2),
+.BR connect (2),
+.BR send (2),
+.BR getsockname (2),
+.BR setsockopt (2),
+.BR shutdown (2),
+.BR ppoll (2),
+.BR close (2),
+.BR proc (5),
+.BR ifconfig (8),
+.BR netstat (8)
+.SH BUGS
+.BR fstat (2)
+on a socket reports a FIFO
+.RB ( S_IFIFO ).
+.PP
+.B FIONREAD
+is not supported on sockets.

@@ -1,0 +1,46 @@
+.TH FERROR 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+ferror, feof, clearerr, fileno \- stream status
+.SH SYNOPSIS
+.nf
+.B #include <stdio.h>
+.PP
+.BI "int ferror(FILE *" f );
+.BI "int feof(FILE *" f );
+.BI "void clearerr(FILE *" f );
+.BI "int fileno(FILE *" f );
+.fi
+.SH DESCRIPTION
+Every stream has an end-of-file indicator, set when a read reaches the
+end of the file, and an error indicator, set when a read or write
+fails.
+Both stay set until cleared.
+.PP
+.B feof
+tests the end-of-file indicator and
+.B ferror
+the error indicator.
+.B clearerr
+clears both; it is needed to read again after the end of the file on a
+terminal (Ctrl-D), since a stream at the end of the file does not read
+the descriptor again.
+.BR fseek (3),
+.B rewind
+and
+.BR ungetc (3)
+also clear the end-of-file indicator.
+.PP
+.B fileno
+returns the descriptor the stream reads and writes.
+.SH RETURN VALUE
+.B feof
+and
+.B ferror
+return non-zero if the indicator is set, otherwise 0.
+.B fileno
+returns the descriptor.
+.SH SEE ALSO
+.BR fgets (3),
+.BR fread (3),
+.BR fopen (3),
+.BR stdio (3)

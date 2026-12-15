@@ -1,0 +1,58 @@
+.TH PIDOF 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+pidof \- find the process IDs of running programs
+.SH SYNOPSIS
+.B pidof
+.RB [ \-s ]
+.RB [ \-o
+.IR pid ]
+.IR name ...
+.SH DESCRIPTION
+.B pidof
+prints, on one line separated by spaces, the process IDs of the
+processes running each program
+.IR name ,
+newest first.
+A process matches if
+.I name
+is exactly its name (as in
+.IR /proc/ pid /status ,
+at most 15 characters) or the last component of its first argument
+.RI ( argv [0]).
+.B pidof
+never lists itself, nor zombies.
+.SH OPTIONS
+.TP
+.B \-s
+Print only one process ID: the first found.
+.TP
+.BI \-o " pid"
+Leave out the process
+.IR pid .
+.SH EXIT STATUS
+0 if at least one process was found, 1 if none was (or for wrong
+arguments, 2).
+.SH EXAMPLES
+.EX
+pidof httpd
+kill $(pidof \-s spin)
+.EE
+.SH SEE ALSO
+.BR pgrep (1),
+.BR killall (1),
+.BR ps (1),
+.BR proc (5)
+.SH BUGS
+Only one
+.B \-o
+counts (the last), and it takes only a number, not
+.BR %PPID .
+There are no
+.BR \-x ,
+.B \-c
+or
+.B \-q
+options.
+"Newest first" means in the reverse of the order in which
+.I /proc
+lists the processes.

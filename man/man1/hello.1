@@ -1,0 +1,36 @@
+.TH HELLO 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+hello \- print this process's id, its parent's and its arguments
+.SH SYNOPSIS
+.B hello
+.RI [ arg ...]
+.SH DESCRIPTION
+.B hello
+prints one line with its process id, its parent's, the number of
+arguments (counting its own name) and each argument in brackets:
+.PP
+.EX
+$ hello a "b c"
+hello from pid 12 (parent 3), 3 args: [hello] [a] [b c]
+.EE
+.PP
+It is the smallest real program on the system, and is used as one:
+the kernel's tests load
+.I /bin/hello
+to check the ELF loader, the user tests
+.RB ( utests (1))
+read and map it to check the page cache and
+.BR mincore (2),
+and pass it a bad argument vector to check that
+.BR execve (2)
+rejects one; the host tests check the filesystem checker on a copy of
+it, and the test suite tries to install it as a kernel, which
+.BR kinstall (8)
+must refuse.
+It is also a quick way to see how the shell passes arguments.
+.SH EXIT STATUS
+Always 0.
+.SH SEE ALSO
+.BR exitcode (1),
+.BR utests (1),
+.BR execve (2)

@@ -1,0 +1,61 @@
+.TH STRINGS 1 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+strings \- find printable text in a file
+.SH SYNOPSIS
+.B strings
+.RB [ \-a ]
+.RB [ \-n
+.IR min ]
+.RB [ \-t
+.IR radix ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B strings
+writes every run of at least 4 printable characters (printable ASCII and
+tab) found in the
+.IR file s
+(standard input if there are none, or for
+.BR \- ),
+one run per line.
+The whole of each file is searched.
+.SH OPTIONS
+.TP
+.B \-a
+Accepted for compatibility; the whole file is always searched.
+.TP
+.BI \-n " min"
+Write runs of at least
+.I min
+characters instead of 4.
+It may be written in decimal, in octal with a leading 0, or in
+hexadecimal with
+.BR 0x .
+.TP
+.BI \-t " radix"
+Precede each string with its offset in the file, in 7 columns, in
+.B d
+decimal,
+.B o
+octal or
+.B x
+hexadecimal.
+.SH EXIT STATUS
+0, or 1 if a file could not be opened, 2 for a bad option.
+.SH EXAMPLES
+.EX
+strings /bin/ls | less
+strings \-n 8 \-t x core
+.EE
+.SH SEE ALSO
+.BR od (1),
+.BR xxd (1),
+.BR file (1)
+.SH BUGS
+Characters are single bytes: UTF-8 text outside ASCII is not found.
+There is no
+.B \-f
+(file names),
+.B \-e
+(encodings) or
+.BI \- min
+form.

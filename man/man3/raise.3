@@ -1,0 +1,32 @@
+.TH RAISE 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+raise \- send a signal to the calling process
+.SH SYNOPSIS
+.nf
+.B #include <signal.h>
+.PP
+.BI "int raise(int " sig );
+.fi
+.SH DESCRIPTION
+.B raise
+sends the signal
+.I sig
+to the calling process; it is
+.BR "kill(getpid(), sig)" .
+If the signal is not blocked, it is delivered before
+.B raise
+returns.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EINVAL
+.I sig
+is not a valid signal.
+.SH SEE ALSO
+.BR kill (2),
+.BR signal (3),
+.BR abort (3),
+.BR signal (7)

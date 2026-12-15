@@ -1,0 +1,115 @@
+.TH EXEC 3 2026-12-14 "Eunuchs 0.1"
+.SH NAME
+exec, execl, execlp, execle, execv, execvp \- run a program
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int execl(const char *" path ", const char *" arg ", ... /* NULL */);"
+.BI "int execlp(const char *" file ", const char *" arg ", ... /* NULL */);"
+.BI "int execle(const char *" path ", const char *" arg ", ... /* NULL, char *const " envp "[] */);"
+.BI "int execv(const char *" path ", char *const " argv []);
+.BI "int execvp(const char *" file ", char *const " argv []);
+.fi
+.SH DESCRIPTION
+These functions replace the program of the calling process with a new
+one, through
+.BR execve (2).
+.PP
+The
+.B l
+forms take the arguments as a list, ending with a NULL pointer, with
+.I arg
+as
+.IR argv [0];
+the
+.B v
+forms take a NULL-terminated vector.
+.B execle
+takes the environment after the NULL; the others pass the current
+.I environ
+(see
+.BR getenv (3)).
+.PP
+.B execlp
+and
+.B execvp
+search for
+.I file
+in the directories of the
+.B PATH
+environment variable (separated by
+.BR : ),
+or in
+.I /bin
+if
+.B PATH
+is not set; a
+.I file
+containing a
+.B /
+is used as it is.
+They try each directory in turn as long as the error is
+.BR ENOENT .
+.SH RETURN VALUE
+They return only on failure: \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B E2BIG
+More than 255 arguments in a list
+.RB ( execl ,
+.BR execlp ,
+.BR execle ).
+.TP
+.B ENOENT
+The program was not found in any directory of
+.BR PATH .
+.PP
+Also the errors of
+.BR execve (2).
+.SH ENVIRONMENT
+.TP
+.B PATH
+the directories
+.B execlp
+and
+.B execvp
+search.
+.SH EXAMPLES
+.EX
+execlp("ls", "ls", "\-l", "/tmp", (char *)NULL);
+perror("ls");
+_exit(127);
+.EE
+.SH SEE ALSO
+.BR execve (2),
+.BR fork (2),
+.BR system (3),
+.BR getenv (3),
+.BR environ (7)
+.SH BUGS
+.B execvp
+gives up at the first error other than
+.BR ENOENT ,
+for example
+.B EACCES
+in an early directory of
+.BR PATH ,
+instead of trying the rest.
+An empty directory in
+.B PATH
+means
+.I /
+rather than the current directory.
+Only ELF programs can be run: the kernel has no
+.B #!
+scripts, and unlike glibc's,
+.B execvp
+does not hand a file that fails with
+.B ENOEXEC
+to the shell.
+It builds paths of up to 255 bytes although
+.BR execve (2)
+accepts only 127.
