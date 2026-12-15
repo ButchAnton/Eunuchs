@@ -1,0 +1,62 @@
+.TH LAST 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+last \- the history of logins
+.SH SYNOPSIS
+.B last
+.RB [ \-n
+.IR N ]
+.RI [ user ...]
+.SH DESCRIPTION
+.B last
+reads
+.I /var/log/wtmp
+and lists the logins, newest first: the user, the terminal, the remote
+address (if any), the time of the login, and how it ended \(em the time
+of the logout and how long the session lasted,
+.B still logged in
+(no logout recorded yet),
+.B down
+(the system was shut down) or
+.B crash
+(the next record is a boot: the system stopped without a shutdown).
+Each boot is listed as
+.BR "reboot system boot" .
+The last line says when
+.I wtmp
+begins.
+.SH OPTIONS
+.TP
+.BI \-n " N\fR, " \- N
+Only the
+.I N
+newest lines.
+.TP
+.I user
+Only these users' logins (and no boots).
+.SH FILES
+.TP
+.I /var/log/wtmp
+The history
+.RB ( utmp (5)).
+.SH EXIT STATUS
+0; 1 if
+.I wtmp
+cannot be read; 2 for a bad option.
+.SH EXAMPLES
+(with the columns narrowed)
+.PP
+.EX
+$ last
+alice  console              Tue Dec 15 22:06 - 22:06  (00:00)
+root   console              Tue Dec 15 22:05 - 22:06  (00:00)
+reboot system boot          Tue Dec 15 22:05
+
+wtmp begins Tue Dec 15 22:05
+.EE
+.SH SEE ALSO
+.BR who (1),
+.BR login (1),
+.BR utmp (5)
+.SH BUGS
+.I wtmp
+grows without end; remove it (as root) to start afresh.

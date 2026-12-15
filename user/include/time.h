@@ -30,6 +30,8 @@ char *asctime_r(const struct tm *tm, char *buf);
 char *ctime(const time_t *t);
 char *ctime_r(const time_t *t, char *buf);
 size_t strftime(char *s, size_t max, const char *fmt, const struct tm *tm);
+#define CLOCK_REALTIME  0
+#define CLOCK_MONOTONIC 1
 int clock_gettime(int clock, struct timespec *ts);
 int gettimeofday(struct timeval *tv, void *tz);
 int nanosleep(const struct timespec *req, struct timespec *rem);

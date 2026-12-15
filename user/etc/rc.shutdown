@@ -1,0 +1,15 @@
+# /etc/rc.shutdown: run by init (with /bin/esh) when the system leaves
+# multi-user mode (shutdown, reboot, poweroff, init s), before it stops
+# every process. The daemons /etc/rc started are stopped here first.
+
+PATH=/bin
+setopt shwordsplit                     # $daemons is a list of words
+daemons=
+[ -f /etc/rc.conf ] && . /etc/rc.conf
+
+for d in $daemons; do
+    echo "rc.shutdown: stopping $d"
+    pkill -x $d
+done
+[ -f /etc/rc.shutdown.local ] && . /etc/rc.shutdown.local
+true

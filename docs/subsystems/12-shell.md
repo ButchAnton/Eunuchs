@@ -43,7 +43,7 @@ What it does not do (see Limitations for the details):
 | `esh -c 'commands' [name [args...]]` | Run a string. `name` becomes `$0`, `args` the positional parameters, whatever they look like: options are not looked for after the string (`esh -c 'echo $0' -x` prints `-x`). |
 | `esh file [args...]` | Run a script. |
 | `esh -s [args...]` | Read commands from stdin even with arguments; they become the positional parameters. |
-| `esh -i` | Interactive even without a terminal: prompts, but no job control or editor (`rshd` uses this). |
+| `esh -i` | Interactive even without a terminal: prompts, but no job control or editor. |
 | `esh -l`, or `argv[0]` starting with `-` | Login shell: also reads `/etc/esh_profile` and `~/.esh_profile`. |
 | `-x -e -u -v -f`, `-o option` | As with `set` (trace, errexit, nounset, verbose, no globbing; any option by name). |
 | `esh --version` | Print the version. |

@@ -1194,14 +1194,15 @@ static bool same_as_installed(struct efs *fs, const char *path, uint32_t ino)
     return same;
 }
 
-static int install_file(struct efs *fs, const char *path, const char *host, bool config)
+static int install_file(struct efs *fs, const char *path, const char *host, bool config, unsigned want)
 {
     size_t len;
     uint8_t *data = read_host(host, &len);
     if (!data)
         return -1;
     struct stat hst;
-    uint16_t mode = stat(host, &hst) == 0 && !(hst.st_mode & 0111) ? 0644 : 0755;
+    uint16_t mode = want ? (uint16_t)want
+                  : stat(host, &hst) == 0 && !(hst.st_mode & 0111) ? 0644 : 0755;
     int r = 0, ino = efs_lookup(fs, path);
     uint32_t crc = gpt_crc32(data, len);
     if (ino >= 0 && efs_inode(fs, (uint32_t)ino)->type == EFS_T_DIR) {
@@ -1230,6 +1231,8 @@ static int install_file(struct efs *fs, const char *path, const char *host, bool
         bool identical = clen == len && !memcmp(cur, data, len);
         free(cur);
         if (identical) {
+            if (want)
+                efs_inode(fs, (uint32_t)ino)->mode = mode;  /* a mode the spec names */
             n_same++;
         } else if (same_as_installed(fs, path, (uint32_t)ino)) {
             r = efs_replace(fs, (uint32_t)ino, data, len);
@@ -1352,7 +1355,13 @@ static int cmd_install(int argc, char **argv)
             }
         } else {
             *eq = 0;
-            r = eq[1] == '@' ? install_link(fs, spec, eq + 2) : install_file(fs, spec, eq + 1, config);
+            unsigned want = 0;                  /* PATH=HOST:MODE gives the file a mode */
+            char *colon = strrchr(eq + 1, ':');
+            if (eq[1] != '@' && colon && colon[1] >= '0' && colon[1] <= '7') {
+                *colon = 0;
+                sscanf(colon + 1, "%o", &want);
+            }
+            r = eq[1] == '@' ? install_link(fs, spec, eq + 2) : install_file(fs, spec, eq + 1, config, want);
         }
         if (r < 0) {
             if (r != -1)

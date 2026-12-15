@@ -1,38 +1,51 @@
-.TH RSHD 8 2026-12-14 "Eunuchs 0.1"
+.TH RSHD 8 2026-12-15 "Eunuchs 0.1"
 .SH NAME
-rshd \- remote shell server, without login
+rshd \- remote login server
 .SH SYNOPSIS
 .B rshd
 .RB [ \-p
 .IR port ]
 .SH DESCRIPTION
 .B rshd
-gives a shell to anyone who connects to its TCP port, 23 by default.
-For each connection it prints
+accepts connections on its TCP port, 23 by default.
+For each one it prints
 .PP
 .EX
 rshd: connection from 10.0.2.2:53190
 .EE
 .PP
-and starts, in a child process,
-.B /bin/esh \-i
-.RB ( esh (1))
+and starts, in a child process in a session of its own,
+.B login \-h
+.I address
+.RB ( login (1))
 with the connection as its standard input, output and error, after the
 greeting
-.BR "Eunuchs remote shell. Type 'exit' to leave." .
-The
-.B \-i
-makes the shell prompt even though its input is not a terminal.
-The session ends when the shell exits or the other end closes the
+.BR "Eunuchs remote login. Type 'exit' to leave." .
+.B login
+asks for a user name and password and starts the user's shell; the
+session ends when the shell exits or the other end closes the
 connection.
-Errors go to the standard error (one from the child, such as a shell
+Then
+.B rshd
+marks the login's record in
+.I /var/run/utmp
+dead and adds a logout record to
+.I /var/log/wtmp
+.RB ( utmp (5));
+.BR who (1)
+shows remote logins on lines named
+.BI net pid
+with the address they came from.
+Errors go to the standard error (one from the child, such as a
+.B login
 that cannot be started, goes to the connection).
 .PP
-It stays in the foreground, so it is usually started as
-.BR "rshd &" ;
-nothing starts it at boot.
-Port 23 is below 1024, so it must run as root, and the shells it starts
-run as root too.
+It stays in the foreground, so it is started as
+.BR "rshd &" ,
+or at boot from
+.I /etc/rc
+.RB ( rc.conf (5)).
+Port 23 is below 1024, so it must run as root.
 Under
 .BR "make run" ,
 port 2323 of the Mac (on 127.0.0.1 only) is forwarded to port 23 of the
@@ -52,14 +65,14 @@ It must be the first argument.
 1 if the port cannot be bound (in use, or below 1024 and the caller is
 not root); otherwise it does not exit.
 .SH SEE ALSO
-.BR esh (1),
+.BR login (1),
 .BR nc (1),
 .BR httpd (8),
 .BR echod (8),
 .BR tty (4)
 .SH BUGS
-There is no authentication and no encryption: whoever reaches the port
-has a root shell.
+There is no encryption: the password crosses the connection as typed,
+and the client echoes it.
 It is meant for a virtual machine on one's own computer, where QEMU
 forwards only from the Mac's loopback address.
 .PP

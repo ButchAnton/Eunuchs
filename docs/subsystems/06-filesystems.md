@@ -653,7 +653,7 @@ The boot loader (`boot/eboot.c`, [01](01-boot-and-platform.md#0-the-boot-loader-
   - `/dir/[:mode[:uid[:gid]]]`: a directory, created with any missing parents.
 - Blocks and inodes are allocated sequentially (`next_block`, `next_ino`).
 
-The Makefile no longer calls mkfs for the images: `tools/eudisk` makes them ([11](11-build-and-testing.md#disk-image-contents-fs_files-in-the-makefile)). `build/fs.img` (the tests' image) and `disk.img` (what `make run` uses) are GPT disks with `boot`, `boot.old`, `root` and `home` efs partitions. The root partition gets the user programs (`/bin/*`; the `eutils` names are hard links), the configuration files in `/etc` (marked `+` in `FS_FILES`), `/dev/`, `/proc/`, `/tmp/:0777`, `/www/`, `/home/` and `/home/guest/:0755:1000:1000`, the mount points `/boot/` and `/boot.old/`, the toolchain and the sources; the home partition gets `/guest/:0755:1000:1000`; the kernel goes to `boot:/kernel.elf` and `boot.old:/kernel.elf`. mkfs is built on the same host efs library (`tools/efs`) and still makes bare efs images; `mkfs --check` checks every partition of a GPT image.
+The Makefile no longer calls mkfs for the images: `tools/eudisk` makes them ([11](11-build-and-testing.md#disk-image-contents-fs_files-in-the-makefile)). `build/fs.img` (the tests' image) and `disk.img` (what `make run` uses) are GPT disks with `boot`, `boot.old`, `root` and `home` efs partitions. The root partition gets the user programs (`/bin/*`; the `eutils` names are hard links), the configuration files in `/etc` (marked `+` in `FS_FILES`), `/dev/`, `/proc/`, `/tmp/:0777`, `/www/`, `/var/` with `run/` and `log/`, `/home/` and `/home/guest/:0755:1000:1000`, the mount points `/boot/` and `/boot.old/`, the toolchain and the sources; the home partition gets `/guest/:0755:1000:1000`; the kernel goes to `boot:/kernel.elf` and `boot.old:/kernel.elf`. mkfs is built on the same host efs library (`tools/efs`) and still makes bare efs images; `mkfs --check` checks every partition of a GPT image.
 
 `/home` is now the home partition of the same disk, and `disk.img` is updated in place rather than rebuilt, so files there survive `make`; `home.img`, the old separate `/home` disk, is copied into a new `disk.img`'s home partition once (`eudisk copy`) and is no longer used.
 
@@ -916,7 +916,7 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 - No access time: `utimensat` ignores `times[0]` and `stat` reports the modification time as `st_atime`.
 - `utimensat` accepts only `AT_FDCWD` (or a NULL path with an fd) and ignores its flags, so `AT_SYMLINK_NOFOLLOW` sets the target's time, not the link's.
 - `st_dev` is a mount sequence number, not derived from the disk: it can change between boots if the set of mounts changes (for example `/home` attached or not), and a failed mount still uses up a number.
-- Ids are 16 bits; there are no supplementary groups and no sticky bit.
+- Ids are 16 bits; there is no sticky bit.
 - `faccessat` (system call 48) has no flags argument, so there is no `AT_EACCESS`; Linux's `faccessat2` is missing. Path search during `faccessat` still uses the effective ids.
 
 **Limits:**

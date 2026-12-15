@@ -25,10 +25,18 @@ Not used.
 The numeric group id (0 to 65535).
 .TP
 .I members
-User names, separated by commas, that also belong to the group.
-Only
-.B groups
-reads this field.
+User names, separated by commas, that also belong to the group: their
+supplementary groups, which
+.BR login (1)
+and
+.BR su (1)
+give them
+.RB ( initgroups (3)),
+and which
+.BR groups (1)
+and
+.BR id (1)
+list.
 .PP
 A user's own group is the
 .I gid
@@ -76,10 +84,12 @@ and you have edited it, your version stays and the new one is written as
 .BR getgrnam (3),
 .BR id (1),
 .BR ls (1),
-.BR chgrp (1)
+.BR chgrp (1),
+.BR groupadd (8),
+.BR getgroups (2)
 .SH BUGS
-Membership listed here gives no rights: the kernel has no supplementary
-groups, so a process is in exactly one group, its effective gid.
+Changes to the members take effect at the next login.
+At most 16 groups count (the effective one aside).
 .PP
 The C library reads lines of at most 1023 bytes and keeps at most 64
 members of a group.

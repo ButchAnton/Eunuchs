@@ -1,0 +1,113 @@
+.TH USERADD 8 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+useradd, userdel \- add or remove a user
+.SH SYNOPSIS
+.B useradd
+.RB [ \-m ]
+.RB [ \-u
+.IR uid ]
+.RB [ \-g
+.IR group ]
+.RB [ \-G
+.IR group , ...]
+.RB [ \-d
+.IR home ]
+.RB [ \-s
+.IR shell ]
+.RB [ \-c
+.IR comment ]
+.I user
+.br
+.B userdel
+.RB [ \-r ]
+.I user
+.SH DESCRIPTION
+.B useradd
+adds
+.I user
+to
+.I /etc/passwd
+and
+.IR /etc/shadow ,
+with a locked password: set one with
+.BR passwd (1)
+before the user can log in.
+The name is lower-case letters, digits,
+.B _
+and
+.BR \- ,
+starting with a letter or
+.BR _ ,
+at most 31 characters.
+Unless
+.B \-g
+names a group, the user gets a group of its own with the same name
+(and, if it is free, the same number).
+The defaults: the first free uid from 1000, home
+.BI /home/ user\fR,
+shell
+.BR /bin/esh .
+.PP
+.B userdel
+removes
+.I user
+from
+.IR /etc/passwd ,
+.I /etc/shadow
+and the member lists of
+.IR /etc/group ,
+and its own group if no one else has it as their group.
+It will not remove a user with uid 0.
+.PP
+Both are for root (the real user id must be 0).
+The files are rewritten whole: a new copy, then a rename.
+.SH OPTIONS
+.TP
+.B \-m
+Make the home directory (mode 755, owned by the user).
+.TP
+.BI \-u " uid"
+The user id.
+.TP
+.BI \-g " group"
+The user's group (a name or number); it must exist.
+.TP
+.BI \-G " group" , ...
+Supplementary groups: the user is added to their member lists.
+.TP
+.BI \-d " home"
+The home directory.
+.TP
+.BI \-s " shell"
+The login shell.
+.TP
+.BI \-c " comment"
+The comment field (usually the full name).
+.TP
+.B \-r
+.RB ( userdel )
+Remove the home directory and everything in it too.
+.SH FILES
+.IR /etc/passwd ,
+.IR /etc/shadow ,
+.I /etc/group
+.SH EXIT STATUS
+0 on success; 1 if the user exists (or does not), a group or id is
+wrong, or a file could not be written; 2 for bad options.
+.SH EXAMPLES
+.EX
+# useradd \-m \-G guest alice
+# passwd alice
+# userdel \-r alice
+.EE
+.SH SEE ALSO
+.BR passwd (1),
+.BR groupadd (8),
+.BR passwd (5),
+.BR shadow (5),
+.BR group (5)
+.SH BUGS
+There is no
+.BR usermod ;
+edit the files to change an account.
+Nothing stops removing a user who is logged in.

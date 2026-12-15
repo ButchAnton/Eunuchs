@@ -1,0 +1,70 @@
+.TH UTMP 5 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+utmp, wtmp \- who is logged in, and the history of logins
+.SH SYNOPSIS
+.B #include <utmp.h>
+.PP
+.B /var/run/utmp
+.br
+.B /var/log/wtmp
+.SH DESCRIPTION
+Both files are arrays of
+.BR "struct utmp" :
+.PP
+.EX
+struct utmp {
+    short ut_type;          /* what the record is (below) */
+    pid_t ut_pid;           /* the session's process */
+    char ut_line[16];       /* "console", or "net<pid>" (rshd) */
+    char ut_user[32];       /* the login name */
+    char ut_host[64];       /* where a remote login came from */
+    long ut_time;           /* seconds since 1970 */
+};
+.EE
+.PP
+The types:
+.B USER_PROCESS
+(a login),
+.B DEAD_PROCESS
+(its end),
+.B BOOT_TIME
+and
+.B SHUTDOWN_TIME
+(user
+.B reboot
+and
+.BR shutdown ,
+line
+.BR ~ ).
+.PP
+.I /var/run/utmp
+has a record for each terminal:
+.BR login (1)
+writes a
+.B USER_PROCESS
+record for its line, and when the session ends,
+.BR init (8)
+(or
+.BR rshd (8))
+turns it into a
+.B DEAD_PROCESS
+record, which a later login reuses.
+.B init
+empties the file at boot and adds the boot record.
+.PP
+.I /var/log/wtmp
+is only appended to: every login, logout, boot and shutdown.
+.SH FILES
+.IR /var/run/utmp ,
+.I /var/log/wtmp
+.SH SEE ALSO
+.BR who (1),
+.BR w (1),
+.BR last (1),
+.BR login (1),
+.BR getutent (3),
+.BR init (8)
+.SH BUGS
+The records are Eunuchs's own (smaller than Linux's).
+.I wtmp
+is never trimmed.

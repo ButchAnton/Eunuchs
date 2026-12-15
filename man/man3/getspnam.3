@@ -1,0 +1,45 @@
+.TH GETSPNAM 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+getspnam, getspent, setspent, endspent \- read /etc/shadow
+.SH SYNOPSIS
+.nf
+.B #include <shadow.h>
+.PP
+.BI "struct spwd *getspnam(const char *" name );
+.B struct spwd *getspent(void);
+.B void setspent(void);
+.B void endspent(void);
+.fi
+.SH DESCRIPTION
+These read
+.I /etc/shadow
+.RB ( shadow (5)),
+which only root can read.
+.B getspnam
+finds the entry for
+.IR name ;
+.B getspent
+returns the next entry (opening the file the first time),
+.B setspent
+goes back to the first and
+.B endspent
+closes the file.
+.PP
+.EX
+struct spwd {
+    char *sp_namp;          /* login name */
+    char *sp_pwdp;          /* hash ("" none, "!..." locked) */
+    long sp_lstchg;         /* day of the last change (from 1970) */
+    long sp_min, sp_max, sp_warn, sp_inact, sp_expire;
+    unsigned long sp_flag;
+};
+.EE
+.PP
+Empty number fields are \-1.
+.SH RETURN VALUE
+A pointer to a static structure, overwritten by the next call; NULL at
+the end, for an unknown name, or when the file cannot be read.
+.SH SEE ALSO
+.BR getpwnam (3),
+.BR crypt (3),
+.BR shadow (5)

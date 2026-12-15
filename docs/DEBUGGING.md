@@ -25,7 +25,7 @@ when it detects this.
 | `trace=<groups>` | Trace groups to record: `sched,irq,lock,mm,mark,syscall,proc,blk,fs,net`, `all`, `none` (default: all but `mm`) |
 | `tracedump=<path>` | With `ktest`/`utest`: write the trace to a host file after the tests (`make test` uses this) |
 | `utest` | Run the user-space test suite (`/bin/utests`) and power off with its result |
-| `init=<path>` | Program to run as pid 1 (default `/bin/init`, which runs the shell `/bin/esh -l`). Words after a lone `--` are its arguments: `init=/bin/init -- -1 /bin/hello` |
+| `init=<path>` | Program to run as pid 1 (default `/bin/init`, which runs `/etc/rc` and a login on the console). Words after a lone `--` are its arguments: `init=/bin/init -- -1 /bin/hello` |
 | `utest=<mode>` | Run one `utests` scenario (`persist-check`, `crash-commit-write`, ...) instead of the suite |
 | `fs.crash=<point>` | Stop the machine at `after-log`, `after-commit` or `mid-install` of the next filesystem commit (power-failure testing) |
 | `smp=<n>` | Use at most n CPUs (`smp=1`: uniprocessor). `make run CPUS=n` sets how many harts QEMU has (default 4) |
@@ -36,6 +36,7 @@ when it detects this.
 | `help` | List every boot option. Unknown options and bad values get a warning at boot, so typos don't go unnoticed |
 | `ip=<a.b.c.d>/<bits>[,<gateway>]` | eth0's address (default `10.0.2.15/24,10.0.2.2`, QEMU's user network) |
 | `net.drop=<percent>` | Drop that share of received packets (on `lo` too) at random, to exercise TCP's loss recovery |
+| `single` | Boot single-user: init runs a root shell (no login, no `/etc/rc`); exiting it goes multi-user |
 | `term=<type>` | The console's terminal type, which init passes on as `$TERM` (default `xterm-256color`; `make run` passes the Mac's). Unless `dumb`, the kernel asks the terminal its size at boot (`ESC [ 18 t`) |
 
 Every log line carries the time, the CPU that logged it, and the level: `[    2.622148] 1 E proc: ...` is CPU 1, error, subsystem `proc`.
@@ -116,7 +117,7 @@ devfs is mounted on `/dev` (`console null zero kmsg disk0 tty tty0`, the partiti
 
 ## User space and processes
 
-The system boots into `init`, which prints `/etc/motd` and runs the shell, **`esh`** (also `/bin/sh`), as a login shell.
+The system boots into `init`, which runs `/etc/rc` (the daemons named in `/etc/rc.conf`) and then `login` on the console: log in as **root**, which has no password (nor has guest; `passwd` sets one). `login` prints `/etc/motd` and runs the shell, **`esh`** (also `/bin/sh`), as a login shell. Boot with `single` (`make run APPEND=single`) for a root shell without a login; `init s` returns to it from multi-user mode.
 
 **The shell** is zsh-like; [subsystems/12-shell.md](subsystems/12-shell.md) is its manual. In short:
 - the language: pipelines, lists, `if`/`while`/`for`/`case`, functions, arrays, `[[ ]]`, `(( ))`, here-documents, and zsh's expansions (`${x:-d}`, `${(U)x}`, `{1..9}`, `**/*.c`);
@@ -131,10 +132,10 @@ For debugging scripts and the shell itself: `set -x` traces commands after expan
 **Utilities:**
 - files and text: `ls [-l] cat grep echo mkdir rm rmdir touch ln mv cp wc head tail tee stat chmod chown`
 - processes: `ps top kill`
-- system: `env id su date uname dmesg free sleep yes true false clear`
+- system: `env id date uname dmesg free sleep yes true false clear`
 - debugging: `strace` and `dbg`
 
-**Users**: root (0) and guest (1000) are listed in `/etc/passwd`. `su guest` switches users; `id` shows who you are. Permission bits are enforced on open, create, unlink, rename, exec and directory search. Root bypasses them, except that exec still needs an `x` bit. `/tmp` is world-writable.
+**Users**: root (0) and guest (1000) are listed in `/etc/passwd`, their (empty) passwords in `/etc/shadow`. `su guest` switches users; `login`, `passwd`, `useradd`/`userdel`, `groupadd`/`groupdel`, `who`, `w`, `last` and `users` manage and show accounts; `id` shows who you are. Permission bits are enforced on open, create, unlink, rename, exec and directory search. Root bypasses them, except that exec still needs an `x` bit. `/tmp` is world-writable.
 
 **Debugging from the shell:**
 - `strace <cmd>`: every system call with decoded arguments (signals by name, modes in octal)
@@ -229,7 +230,7 @@ Every panic also prints the current thread, the spinlocks held, the other CPUs (
 | Mac | Guest | Start in the guest |
 |---|---|---|
 | `localhost:8080` (`HTTP_PORT`) | tcp 80 | `httpd &` (serves `/www` and any `/proc` file: `curl localhost:8080/proc/net/tcp`) |
-| `localhost:2323` (`SHELL_PORT`) | tcp 23 | `rshd &` (a shell over the network: `nc localhost 2323`) |
+| `localhost:2323` (`SHELL_PORT`) | tcp 23 | `rshd &` or `daemons="rshd"` in `/etc/rc.conf` (a login over the network: `nc localhost 2323`) |
 | `localhost:5555` (`UDP_PORT`) | udp 7 | `echod &` (TCP and UDP echo) |
 
 If a port is taken on the Mac, QEMU refuses to start: use `make run HTTP_PORT=8081`, or `HOSTFWD=` for no forwarding. Programs: `ping`, `nc` (client, `-l` server, `-u` UDP), `ifconfig` (show/set), `netstat` (`-t -u -s -i -a`), `httpd`, `rshd`, `echod`, and `crc32` to check transfers.

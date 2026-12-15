@@ -17,4 +17,9 @@ void setgrent(void);
 struct group *getgrent(void);
 void endgrent(void);
 
+/* USER's groups from /etc/group, plus GROUP: setgroups (root only); and the
+   list itself (*n: room in, count out; -1 if there was not room). */
+int initgroups(const char *user, gid_t group);
+int getgrouplist(const char *user, gid_t group, gid_t *groups, int *n);
+
 #endif

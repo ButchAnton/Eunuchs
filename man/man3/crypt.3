@@ -1,0 +1,73 @@
+.TH CRYPT 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+crypt, crypt_gensalt_sha256 \- hash a password
+.SH SYNOPSIS
+.nf
+.B #include <crypt.h>
+.PP
+.BI "char *crypt(const char *" key ", const char *" setting );
+.B char *crypt_gensalt_sha256(void);
+.fi
+.SH DESCRIPTION
+.B crypt
+hashes the password
+.I key
+with SHA-256 the way glibc's
+.B crypt
+and
+.B "openssl passwd \-5"
+do (Ulrich Drepper's SHA-crypt).
+.I setting
+is
+.BI $5$ salt
+or
+.BI $5$rounds= n $ salt\fR,
+optionally followed by
+.B $
+and more (so a whole stored hash can be the setting).
+The salt is up to 16 characters (more are ignored);
+.I n
+is the number of rounds, 5000 by default, and kept between 1000 and
+999999999.
+The result is the setting followed by
+.B $
+and 43 characters of the hash, e.g.
+.BR $5$saltstring$5B8vYYiY.CVt1RlTTf8KbXBH3hsxY/GNooZaBBGWEc5 .
+.PP
+To check a password, compare
+.BI crypt( password ", " stored )
+with the stored hash.
+.PP
+.B crypt_gensalt_sha256
+returns a new setting with a random 16-character salt,
+.BR $5$ ...\fB$ .
+.SH RETURN VALUE
+.B crypt
+returns the hash in a static buffer, overwritten by the next call; NULL
+with
+.I errno
+set to
+.B EINVAL
+for a setting that is not
+.BR $5$ .
+.B crypt_gensalt_sha256
+returns a static buffer too.
+.SH EXAMPLES
+.EX
+const char *h = crypt(typed, sp\->sp_pwdp);
+if (h && strcmp(h, sp\->sp_pwdp) == 0)
+    /* the password is right */
+.EE
+.SH SEE ALSO
+.BR passwd (1),
+.BR getpass (3),
+.BR getspnam (3),
+.BR shadow (5)
+.SH BUGS
+Only SHA-256 hashes: not DES, MD5
+.RB ( $1$ )
+or SHA-512
+.RB ( $6$ ).
+There is no
+.I /dev/urandom
+yet, so the salt comes from hashing the clocks and the process id.

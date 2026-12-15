@@ -1,0 +1,46 @@
+.TH INITGROUPS 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+initgroups, getgrouplist \- a user's groups from /etc/group
+.SH SYNOPSIS
+.nf
+.B #include <grp.h>
+.PP
+.BI "int initgroups(const char *" user ", gid_t " group );
+.BI "int getgrouplist(const char *" user ", gid_t " group ", gid_t *" groups ", int *" n );
+.fi
+.SH DESCRIPTION
+.B getgrouplist
+puts
+.I group
+(usually the user's group from
+.IR /etc/passwd )
+and every group in
+.I /etc/group
+that lists
+.I user
+as a member into
+.IR groups ,
+which has room for
+.I *n
+of them, and sets
+.I *n
+to how many there are.
+.PP
+.B initgroups
+makes those the process's supplementary groups with
+.BR setgroups (2)
+(the first 16, if there are more), so it must be called as root, before
+.BR setuid (2).
+.SH RETURN VALUE
+.B getgrouplist
+returns the number of groups, or \-1 if there was not room for them all.
+.B initgroups
+returns 0, or \-1 with
+.I errno
+set by
+.BR setgroups (2).
+.SH SEE ALSO
+.BR getgroups (2),
+.BR getgrnam (3),
+.BR group (5),
+.BR login (1)

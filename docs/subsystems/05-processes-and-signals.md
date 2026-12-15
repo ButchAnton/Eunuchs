@@ -60,7 +60,8 @@ The process is allocated with `kzalloc` in `proc_alloc`, so every field not name
 | Signals | `sig_pending`, `sig_blocked`, `saved_blocked`, `restore_blocked`, `sigactions[32]` | Bit masks are `u32` (`NSIG` = 32, `SIGBIT(s)` = `1u << s`). |
 | Stop/continue | `stopped`, `stop_sig`, `stop_reported`, `cont_seq` | See "Stop and continue". |
 | Restart | `syscall_restart`, `restart_a0`, `nanosleep_restarting`, `nanosleep_deadline` | See "System-call restart". |
-| Credentials | `uid`, `euid`, `suid`, `gid`, `egid`, `sgid`, `umask` | All `u16`. There are no supplementary groups. |
+| Credentials | `uid`, `euid`, `suid`, `gid`, `egid`, `sgid`, `umask` | All `u16`. |
+| Supplementary groups | `groups[NGROUPS_MAX]`, `ngroups` | Up to 16 `u16` gids; copied by `fork`, kept by `exec`; set with `setgroups` (root only), read with `getgroups` (a size of 0 returns the count). `proc_in_group` checks the `egid` and these; shown as `groups` in `/proc/PID/status`. |
 | Job control | `pgid`, `sid`, `ctty` | `ctty` points to the controlling `struct tty` (only the console exists). |
 | Tracing | `tracer`, `ptrace_stopped`, `ptrace_resume_sig`, `ptrace_exit_report`, `si_signo`, `si_code`, `si_addr` | The debugger tracing this process, a tracing stop in progress, the signal the tracer passes on, whether a non-parent tracer must still be told of the exit, and why the last fault or trap signal was sent (`PTRACE_GETSIGINFO`). Changed under `proc_lock`. See [14](14-debugger.md). |
 
@@ -460,7 +461,7 @@ The shell (`esh`, [12-shell.md](12-shell.md#job-control)) is the main user:
 | `setgid(g)` | Same rule, but the privilege test is still `euid == 0`. |
 | `umask(m)` | Stores `m & 0777` and returns the old value. Spawned processes start with 022. |
 | `chmod`, `fchmod` | Root or the owner only (`-EPERM`). The filesystem must have `write_inode`. Sets `mode & 07777` inside a filesystem transaction. |
-| `chown` (`fchownat`) | Root may change both. The owner may change only the group, to its `egid` (no supplementary groups); a uid equal to the owner's counts as unchanged. -1 leaves a field unchanged. A change by non-root clears a regular file's setuid/setgid bits. |
+| `chown` (`fchownat`) | Root may change both. The owner may change only the group, to its `egid` or one of its supplementary groups; a uid equal to the owner's counts as unchanged. -1 leaves a field unchanged. A change by non-root clears a regular file's setuid/setgid bits. |
 | `access` (`faccessat`) | `vfs_permission` with the requested bits. This uses the **effective** ids (see `vfs.c: creds`), not the real ones as POSIX `access` requires. |
 | exec | `S_ISUID`/`S_ISGID` set `euid`/`suid` (`egid`/`sgid`) to the file's owner. |
 
@@ -632,7 +633,7 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 - **Signals**: 31 numbers in a `u32` mask, no real-time or queued signals (a second instance of a pending signal is merged), no `siginfo`, no `sigaltstack` (so a SIGSEGV handler cannot run after a stack overflow), signalling a zombie returns `ESRCH` (Linux returns 0).
 - **FP state across handlers is not fully symmetric**: if a handler is the first code in the thread to use floating point, the frame has `fp_valid = 0`, so `rt_sigreturn` leaves the handler's FP register values (and `FS` on) for the interrupted code. That code had never used FP, so it is harmless, but it is not a strict restore. Every frame is 568 bytes, FP area included, even for programs that never use FP.
 - **TTY job control is partial**: only one tty; no SIGTTOU or `TOSTOP` for writes or `tcsetpgrp` from the background; `TIOCSPGRP` accepts any number; `TIOCSCTTY` steals the console from another session; a session leader's exit does not detach the terminal or send SIGHUP; `tty.pgrp` is read and written without a lock.
-- **Credentials**: `u16` ids, no supplementary groups, no `setreuid`/`setresuid`/`setfsuid`; `access()` checks effective rather than real ids; there is no `nosuid` handling.
+- **Credentials**: `u16` ids, at most 16 supplementary groups, no `setreuid`/`setresuid`/`setfsuid`; `access()` checks effective rather than real ids; there is no `nosuid` handling.
 - **Restart corner cases**:
   - `rt_sigreturn` returns the restored `a0` through the normal dispatch path. If an asynchronously interrupted context happened to have `a0 == -512`, `syscall_dispatch` would treat it as `-ERESTARTSYS` and rewind `sepc`.
   - `nanosleep` restarted after an `SA_RESTART` handler sleeps only for the time left; Linux fails with `EINTR` instead.
@@ -658,5 +659,5 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 10. **Kick remote targets** — When `signal_send_locked` targets a thread that is running in user mode on another CPU, send it a reschedule IPI so the signal is delivered promptly rather than at the next tick. Impact: low. Effort: small.
 11. **Pid hash and pid reuse** — Replace the linear `proc_find` and O(n²) `proc_nth` with a pid hash or sorted list, and recycle pids below a maximum. This makes `/proc` listings and `kill` scale, and avoids the procfs inode overflow. Impact: low. Effort: medium.
 12. **Share program text** — Cache `exec_image` objects per inode, and map read-only segments from shared, refcounted pages instead of copying them eagerly in `elf_load`. Use a page list rather than one large `kmalloc`, which also lifts the 4 MiB program limit. Impact: medium. Effort: large.
-13. **Fuller credential model** — Add `setreuid`/`setresuid` (and the gid versions), supplementary groups, clearing of setuid/setgid bits on writes by non-owners, and real-id semantics for `access()`. Impact: low. Effort: medium.
+13. **Fuller credential model** — Add `setreuid`/`setresuid` (and the gid versions), clearing of setuid/setgid bits on writes by non-owners, and real-id semantics for `access()`. Impact: low. Effort: medium.
 14. **`sigaltstack` and `SA_SIGINFO`** — Let a SIGSEGV handler run after a stack overflow, and pass the fault address to handlers, using the `stval` that `user_fault` already has. Impact: low. Effort: medium.

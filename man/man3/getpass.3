@@ -1,0 +1,29 @@
+.TH GETPASS 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+getpass \- read a password without echo
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "char *getpass(const char *" prompt );
+.fi
+.SH DESCRIPTION
+.B getpass
+opens
+.I /dev/tty
+(the controlling terminal), turns echo off, writes
+.IR prompt ,
+reads a line, restores the terminal and writes a newline.
+Without a controlling terminal it reads standard input and writes the
+prompt to standard error, with echo as it is (over
+.BR rshd (8),
+the client's).
+At most 127 characters are kept.
+.SH RETURN VALUE
+The line without its newline, in a static buffer (clear it when done);
+NULL on a read error with nothing read.
+.SH SEE ALSO
+.BR login (1),
+.BR passwd (1),
+.BR crypt (3),
+.BR termios (3)

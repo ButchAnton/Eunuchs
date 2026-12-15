@@ -66,6 +66,8 @@ static void gen_uptime(print_fn print)
 
 static void gen_trace(print_fn print) { trace_print(print, 200); }
 
+static void gen_cmdline(print_fn print) { print("%s\n", cmdline_raw()); }
+
 static void gen_loadavg(print_fn print) { loadavg_print(print, proc_last_pid()); }
 
 /* For top and vmstat: times in ms since boot, per CPU busy and idle, and
@@ -141,6 +143,7 @@ static const struct {
     { "virtio", virtio_print },
     { "9p", p9_print },
     { "uptime", gen_uptime },
+    { "cmdline", gen_cmdline },
     { "loadavg", gen_loadavg },
     { "pipes", pipes_print },
     { "tty", tty_print },
@@ -203,6 +206,10 @@ static void gen_pid_locked(struct proc *p, int which, print_fn print)
                   (unsigned long)p->mm->cow_copies);
         print("uid %u euid %u gid %u egid %u umask %03o\n", p->uid, p->euid, p->gid, p->egid,
               p->umask);
+        print("groups");
+        for (int i = 0; i < p->ngroups; i++)
+            print(" %u", p->groups[i]);
+        print("\n");
         print("pgid %d\nsid %d\nstopped %d\nsig_pending %08x\nsig_blocked %08x\n", p->pgid,
               p->sid, p->stopped, p->sig_pending, p->sig_blocked);
         /* For ps: Unix state letter, times in ms, sizes in KiB, terminal. */

@@ -1,0 +1,89 @@
+.TH PASSWD 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+passwd \- change a password
+.SH SYNOPSIS
+.B passwd
+.RI [ user ]
+.br
+.B passwd
+.BR \-d " | " \-l " | " \-u
+.I user
+.br
+.B passwd \-S
+.RI [ user ]
+.SH DESCRIPTION
+.B passwd
+changes your password, or (for root) any user's.
+It asks for the new password twice, with echo off; you are asked for
+your current one first, unless you are root or have none.
+The new password is hashed with SHA-256
+.RB ( crypt (3),
+a
+.B $5$
+hash with a random salt) and stored in
+.IR /etc/shadow ,
+which only root can read;
+.B passwd
+is set-user-ID root so that it can write it.
+An empty new password leaves the old one.
+.SH OPTIONS
+.TP
+.B \-d
+Delete the password: the user logs in without one.
+Root only.
+.TP
+.B \-l
+Lock the password (a
+.B !
+before the hash): no password logs the user in, though root can still
+.BR su (1)
+to it.
+Root only.
+.TP
+.B \-u
+Unlock it again.
+Root only.
+.TP
+.B \-S
+Show the status: the name,
+.B P
+(a password),
+.B NP
+(none) or
+.B L
+(locked), and the date of the last change.
+.SH FILES
+.TP
+.I /etc/shadow
+The password hashes
+.RB ( shadow (5));
+rewritten through
+.I /etc/shadow.new
+and a rename.
+.SH EXIT STATUS
+0 on success; 1 if the user is unknown, the current password is wrong,
+the two new ones differ, or the file could not be written; 2 for a bad
+option.
+.SH EXAMPLES
+.EX
+$ passwd
+Changing password for alice.
+Current password:
+New password:
+Retype new password:
+passwd: password updated
+# passwd \-S guest
+guest NP 2026-12-15
+.EE
+.SH SEE ALSO
+.BR login (1),
+.BR su (1),
+.BR crypt (3),
+.BR shadow (5),
+.BR useradd (8)
+.SH BUGS
+Any password is accepted: there is no check of its length or strength.
+Two
+.B passwd
+commands at the same moment can lose one of the changes (there is no
+lock file).

@@ -155,6 +155,8 @@ struct proc_usage {
     u64 maxrss_kib;
 };
 
+#define NGROUPS_MAX 16
+
 struct proc {
     int pid;
     char name[16];
@@ -212,6 +214,8 @@ struct proc {
     /* Credentials */
     u16 uid, euid, suid;
     u16 gid, egid, sgid;
+    u16 groups[NGROUPS_MAX];        /* supplementary groups (setgroups) */
+    u8 ngroups;
     u16 umask;
 
     /* Job control */
@@ -292,6 +296,9 @@ struct proc *proc_nth(int n);               /* proc_lock held */
  * Kernel-internal: "interrupted by a signal; restart unless a handler without
  * SA_RESTART runs" (then the caller sees EINTR). Never reaches user space.
  */
+/* Is gid the process's effective group or one of its supplementary groups? */
+bool proc_in_group(const struct proc *p, unsigned gid);
+
 #define ERESTARTSYS 512
 /* syscall.c */
 void syscall_dispatch(struct trap_frame *tf);

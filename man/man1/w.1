@@ -1,0 +1,40 @@
+.TH W 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+w \- who is logged in and what they are doing
+.SH SYNOPSIS
+.B w
+.SH DESCRIPTION
+.B w
+prints a line like
+.BR uptime (1)'s
+(the time, how long the system has been up, the number of users and the
+load averages), then one line for each login in
+.IR /var/run/utmp :
+the user, the terminal, where the login came from, its time, and what is
+running in the session \(em the command line of its newest process.
+.SH FILES
+.TP
+.I /var/run/utmp
+Who is logged in
+.RB ( utmp (5)).
+.TP
+.IR /proc/uptime ", " /proc/loadavg ", " /proc/ pid /status
+The uptime, the load, and each process's session
+.RB ( proc (5)).
+.SH EXIT STATUS
+0; 2 if given arguments.
+.SH EXAMPLES
+.EX
+$ w
+ 22:06 up  0:00,  1 user,  load average: 1.06, 0.28, 0.09
+USER       TTY        FROM             LOGIN@ WHAT
+alice      console    -                22:06  w
+.EE
+.SH SEE ALSO
+.BR who (1),
+.BR uptime (1),
+.BR ps (1),
+.BR utmp (5)
+.SH BUGS
+There is no idle time, and the newest process is not always the one in
+the foreground.

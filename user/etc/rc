@@ -1,0 +1,21 @@
+# /etc/rc: run by init (with /bin/esh) when the system goes multi-user: at
+# boot, or when the single-user shell exits. It runs without a terminal;
+# what it prints goes to the console. The settings are in /etc/rc.conf.
+
+PATH=/bin
+setopt shwordsplit                     # $daemons is a list of words
+daemons=
+[ -f /etc/rc.conf ] && . /etc/rc.conf
+
+mkdir -p /var/run /var/log
+
+# The daemons, each with its log in /var/log; $NAME_flags are its options.
+for d in $daemons; do
+    eval "flags=\$${d}_flags"
+    echo "rc: starting $d $flags"
+    eval "$d $flags" >> /var/log/$d.log 2>&1 &
+done
+
+# Your own additions.
+[ -f /etc/rc.local ] && . /etc/rc.local
+true

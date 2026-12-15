@@ -39,6 +39,47 @@ long do_setgid(const u64 *a)
     return 0;
 }
 
+bool proc_in_group(const struct proc *p, unsigned gid)
+{
+    if (!p || gid == p->egid)
+        return true;
+    for (int i = 0; i < p->ngroups; i++)
+        if (p->groups[i] == gid)
+            return true;
+    return false;
+}
+
+/* getgroups(size, list): the supplementary groups; size 0 asks how many. */
+long do_getgroups(const u64 *a)
+{
+    struct proc *p = current_proc();
+    long size = (long)a[0];
+    if (size == 0)
+        return p->ngroups;
+    if (size < p->ngroups)
+        return -EINVAL;
+    if (p->ngroups && copy_to_user(a[1], p->groups, p->ngroups * sizeof(u16)))  /* (gid_t: 16 bits) */
+        return -EFAULT;
+    return p->ngroups;
+}
+
+/* setgroups(size, list): root only. */
+long do_setgroups(const u64 *a)
+{
+    struct proc *p = current_proc();
+    long size = (long)a[0];
+    if (p->euid != 0)
+        return -EPERM;
+    if (size < 0 || size > NGROUPS_MAX)
+        return -EINVAL;
+    u16 g[NGROUPS_MAX];
+    if (size && copy_from_user(g, a[1], size * sizeof(u16)))
+        return -EFAULT;
+    memcpy(p->groups, g, sizeof(g));
+    p->ngroups = (u8)size;
+    return 0;
+}
+
 long do_umask(const u64 *a)
 {
     struct proc *p = current_proc();
@@ -187,7 +228,7 @@ long do_fchownat(const u64 *a)
     fs_begin_op(ip->sb);
     ilock(ip);
     if (p->euid != 0 && (p->euid != ip->uid || (uid != -1 && (u16)uid != ip->uid) ||
-                         (gid != -1 && (u16)gid != p->egid && (u16)gid != ip->gid))) {
+                         (gid != -1 && !proc_in_group(p, (u16)gid) && (u16)gid != ip->gid))) {
         r = -EPERM;                     /* only root gives files away */
     } else {
         if (uid != -1)

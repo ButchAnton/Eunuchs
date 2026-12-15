@@ -1,0 +1,54 @@
+.TH GETUTENT 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+getutent, setutent, endutent, pututline, updwtmp \- read and write utmp and wtmp
+.SH SYNOPSIS
+.nf
+.B #include <utmp.h>
+.PP
+.B struct utmp *getutent(void);
+.B void setutent(void);
+.B void endutent(void);
+.BI "struct utmp *pututline(const struct utmp *" ut );
+.BI "void updwtmp(const char *" file ", const struct utmp *" ut );
+.fi
+.SH DESCRIPTION
+.B getutent
+returns the next record of
+.I /var/run/utmp
+.RB ( utmp (5)),
+opening it the first time;
+.B setutent
+goes back to the first record and
+.B endutent
+closes the file.
+.PP
+.B pututline
+writes
+.I ut
+over the live record (one that is not
+.B EMPTY
+or
+.BR DEAD_PROCESS )
+for the same line, or failing that the same pid; if there is none, over
+the first dead one, or at the end.
+It creates the file if needed (root only).
+.PP
+.B updwtmp
+appends
+.I ut
+to
+.IR file ,
+usually
+.B WTMP_FILE
+.RI ( /var/log/wtmp ).
+.SH RETURN VALUE
+.B getutent
+returns a static record, overwritten by the next call, or NULL at the
+end; so does
+.BR pututline ,
+the record written, or NULL if it could not be.
+.SH SEE ALSO
+.BR who (1),
+.BR last (1),
+.BR login (1),
+.BR utmp (5)

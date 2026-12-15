@@ -113,6 +113,13 @@ script
 It gets the console as its standard input, output and error and as its
 controlling terminal.
 .TP
+.B single
+Boot single-user: init runs a root shell on the console, with no login
+and no
+.IR /etc/rc ;
+exiting it goes multi-user
+.RB ( init (8)).
+.TP
 .BR ktest [\fB=\fIprefix\fR]
 Run the kernel's unit tests (those whose names start with
 .IR prefix ),

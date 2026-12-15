@@ -92,7 +92,7 @@ SWAP_MB ?= 128
 DISK_LAYOUT = boot:$(BOOT_MB) boot.old:$(BOOT_MB) root:$(FS_MB) home:$(HOME_MB) swap:$(SWAP_MB)
 HOME_FILES  = /guest/:0755:1000:1000
 EUTILS_LINKS = echo mkdir rm rmdir touch ln mv cp wc stat head tail tee chmod chown env id crc32 profile \
-               true false yes kill date dmesg sleep strace su dbg uname clear \
+               true false yes kill date dmesg sleep strace dbg uname clear \
                reboot poweroff halt
 # The manual: man/manN/NAME.N -> /usr/share/man/manN/NAME.N (see man(1), man(7))
 MAN_PAGES := $(wildcard man/man[1-9]/*.[1-9])
@@ -106,17 +106,21 @@ TEXTUTILS_LINKS = sort uniq cut tr nl tac rev paste comm cmp fold expand od xxd 
 FILEUTILS_LINKS = du df dd basename dirname realpath readlink mktemp chgrp file sync truncate mount umount \
                   seq expr test [ printf
 TERMUTILS_LINKS = stty tput clear reset resize
+LOGIN_LINKS     = su passwd useradd userdel groupadd groupdel who users w last
 SYSUTILS_LINKS  = timeout nohup time whoami groups hostname tty printenv uptime cal \
                   pgrep pkill pidof killall watch
 MULTI_LINKS = $(foreach l,$(TEXTUTILS_LINKS),/bin/$(l)=@/bin/textutils) \
               $(foreach l,$(FILEUTILS_LINKS),/bin/$(l)=@/bin/fileutils) \
               $(foreach l,$(SYSUTILS_LINKS),/bin/$(l)=@/bin/sysutils) \
-              $(foreach l,$(TERMUTILS_LINKS),/bin/$(l)=@/bin/termutils)
-FS_FILES = $(foreach p,$(UPROGS),/bin/$(notdir $(p))=$(BUILD)/user/stripped/$(notdir $(p))) \
+              $(foreach l,$(TERMUTILS_LINKS),/bin/$(l)=@/bin/termutils) \
+              $(foreach l,$(LOGIN_LINKS),/bin/$(l)=@/bin/login)
+FS_FILES = $(foreach p,$(UPROGS),/bin/$(notdir $(p))=$(BUILD)/user/stripped/$(notdir $(p))$(if $(filter login,$(notdir $(p))),:4755)) \
            $(foreach l,$(EUTILS_LINKS),/bin/$(l)=@/bin/eutils) $(MULTI_LINKS) /bin/sh=@/bin/esh /bin/less=@/bin/more /bin/apropos=@/bin/man /bin/whatis=@/bin/man /bin/gunzip=@/bin/gzip /bin/zcat=@/bin/gzip /bin/swapoff=@/bin/swapon \
            /bin/vi=@/bin/edit /bin/view=@/bin/edit /bin/emacs=@/bin/edit /bin/em=@/bin/edit \
            +/etc/motd=user/etc/motd +/etc/passwd=user/etc/passwd +/etc/group=user/etc/group \
            +/etc/hostname=user/etc/hostname +/etc/eshrc=user/etc/eshrc +/etc/terminfo=user/etc/terminfo /dev/ /proc/ /tmp/:0777 \
+           +/etc/shadow=user/etc/shadow:0600 +/etc/rc=user/etc/rc +/etc/rc.conf=user/etc/rc.conf \
+           +/etc/rc.shutdown=user/etc/rc.shutdown /var/ /var/run/ /var/log/ \
            /www/ /www/index.html=user/www/index.html \
            /home/ /home/guest/:0755:1000:1000 /mnt/ /mnt/host/ \
            $(foreach f,$(SYS_FILES),$(patsubst $(SYSROOT)%,%,$(f))=$(f)) \
@@ -625,7 +629,8 @@ $(BUILD)/host/test_buddy: kernel/mm/buddy.c
 $(BUILD)/host/test_tcp: kernel/net/tcp.c kernel/net/netbuf.c kernel/net/cksum.c
 # (term.h by itself in an include directory: the Mac has an ncurses one)
 $(BUILD)/host/test_terminfo: user/lib/term.c $(BUILD)/host/inc/term.h
-$(BUILD)/host/inc/term.h: user/include/term.h
+$(BUILD)/host/test_crypt: user/lib/crypt.c $(BUILD)/host/inc/crypt.h
+$(BUILD)/host/inc/%.h: user/include/%.h
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
 
@@ -633,7 +638,7 @@ $(BUILD)/host/%: tests/host/%.c
 	@mkdir -p $(dir $@)
 	$(call msg,HOSTCC,$@)
 	$(Q)$(HOSTCC) $(HOST_CFLAGS) $(if $(filter %test_tcp,$@),-DNET_HOST_TEST) \
-	    $(if $(filter %test_terminfo,$@),-I$(BUILD)/host/inc) -o $@ $(filter-out $(CC_ID) %.h,$^)
+	    $(if $(filter %test_terminfo %test_crypt,$@),-I$(BUILD)/host/inc) -o $@ $(filter-out $(CC_ID) %.h,$^)
 
 $(KOBJS) $(ULIB) $(UMULTI_OBJS) $(BUILD)/tcc/tcc.o \
   $(BUILD)/ksyms0.o $(BUILD)/ksyms.o \

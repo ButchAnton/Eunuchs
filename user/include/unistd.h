@@ -77,6 +77,10 @@ gid_t getgid(void);
 gid_t getegid(void);
 int setuid(uid_t uid);
 int setgid(gid_t gid);
+int getgroups(int size, gid_t list[]);
+int setgroups(size_t size, const gid_t *list);   /* (Linux and BSD; root only) */
+char *getpass(const char *prompt);
+char *crypt(const char *key, const char *setting);
 int chown(const char *path, int uid, int gid);
 int access(const char *path, int mode);
 

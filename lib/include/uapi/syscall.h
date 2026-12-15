@@ -55,6 +55,8 @@
     X(129, kill,        2, "dk")             \
     X(144, setgid,      1, "d")              \
     X(146, setuid,      1, "d")              \
+    X(158, getgroups,   2, "dp")             \
+    X(159, setgroups,   2, "dp")             \
     X(133, rt_sigsuspend, 1, "p")            \
     X(134, rt_sigaction, 3, "kpp")           \
     X(135, rt_sigprocmask, 3, "dpp")         \

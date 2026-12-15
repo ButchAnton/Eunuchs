@@ -234,7 +234,7 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - SIGCHLD and orphaned-group semantics: `SA_NOCLDSTOP`, `WCONTINUED`, SIGHUP (M/M).
 - Complete TTY job control (M/M).
 - Shared program text instead of one 4 MiB `kmalloc` per image (M/L).
-- Smaller items: an IPI so signals reach running targets promptly; a pid hash with pid reuse; `setresuid` and supplementary groups; `sigaltstack` and `SA_SIGINFO`.
+- Smaller items: an IPI so signals reach running targets promptly; a pid hash with pid reuse; `setresuid`; `sigaltstack` and `SA_SIGINFO`.
 
 ### [Filesystems](subsystems/06-filesystems.md#potential-improvements)
 - Propagate I/O errors (H/M).

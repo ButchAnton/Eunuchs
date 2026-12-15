@@ -1,78 +1,101 @@
-.TH SU 1 2026-12-14 "Eunuchs 0.1"
+.TH SU 1 2026-12-15 "Eunuchs 0.1"
 .SH NAME
 su \- run a shell as another user
 .SH SYNOPSIS
 .B su
+.RB [ \- | \-l ]
+.RB [ \-c
+.IR command ]
+.RB [ \-s
+.IR shell ]
 .RI [ user ]
 .SH DESCRIPTION
 .B su
-looks
-.I user
-(a login name or a uid; by default
-.BR root )
-up in
-.IR /etc/passwd ,
-sets its group and user ids to the user's
-.RB ( setgid (2),
-.BR setuid (2)),
-changes to the user's home directory, sets
+starts
+.IR user 's
+shell (by default
+.BR root 's)
+with the user's ids and supplementary groups.
+Anyone but root is first asked for
+.IR user 's
+password (none, if the user has an empty one in
+.IR /etc/shadow );
+a wrong one gives
+.B su: Authentication failure
+after a second's pause.
+.PP
+It changes to the user's home directory, sets
 .BR HOME ,
-.BR USER ,
-.B LOGNAME
-and
 .BR SHELL ,
-removes
-.BR HISTFILE ,
-and executes the user's shell from
-.I /etc/passwd
-.RB ( /bin/sh
-if the field is empty).
-The rest of the environment is kept.
+.B USER
+and
+.BR LOGNAME ,
+and removes
+.BR HISTFILE ;
+the rest of the environment is kept.
 Leaving that shell returns to the one that ran
 .BR su .
-.PP
-There is no password: only root can switch to another user, because
-.BR setuid (2)
-fails for anyone else.
-So
 .B su
-is the way down from root, for example to
-.BR guest ,
-not the way up.
+is set-user-ID root
+.RB ( login (1)
+is the same program).
+.SH OPTIONS
+.TP
+.BR \- ", " \-l ", " \-\-login
+A login shell: the environment is cleared (except
+.B TERM
+and
+.BR PATH )
+first, and the shell's
+.I argv[0]
+starts with
+.BR \- .
+.TP
+.BI \-c " command"
+Run
+.I command
+with the shell
+.RB ( "shell \-c command" )
+instead of an interactive shell.
+.TP
+.BI \-s " shell"
+Run
+.I shell
+instead of the user's.
+Root only.
 .SH FILES
 .TP
 .I /etc/passwd
 The users
-.RB ( passwd (5));
-only its first 1023 bytes are read.
+.RB ( passwd (5)).
+.TP
+.I /etc/shadow
+The password hashes
+.RB ( shadow (5)).
 .SH EXIT STATUS
-The exit status of the shell; 1 if the user is unknown or the ids
-could not be changed.
+The exit status of the shell; 1 if the user is unknown, the password is
+wrong or the ids could not be changed; 2 for a bad option.
 .SH EXAMPLES
 .EX
 # su guest
-$ id
-uid=1000(guest) gid=1000 euid=1000 egid=1000
-$ exit
+guest@eunuchs:~% su \-c whoami
+Password:
+root
+guest@eunuchs:~% exit
 #
 .EE
 .SH SEE ALSO
+.BR login (1),
+.BR passwd (1),
 .BR id (1),
 .BR whoami (1),
 .BR esh (1),
 .BR setuid (2),
-.BR passwd (5)
+.BR shadow (5)
 .SH BUGS
-No password is ever asked for (Eunuchs is a single-user machine in a
-VM).
-There is no
-.B \-
-or
-.B \-l
-(a login shell),
-.B \-c
-.I command
-or
-.BR \-s ;
-the shell is started without arguments, so it is not a login shell.
-Supplementary groups are not set.
+.B su
+always changes to the user's home directory (other systems do only with
+.BR \- ).
+Nothing is logged, and there is no
+.B wheel
+group limiting who may become root.

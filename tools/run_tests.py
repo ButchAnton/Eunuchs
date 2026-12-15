@@ -68,6 +68,12 @@ class Console:
     def line(self, text):
         self.send(text + "\r")
 
+    def login(self, timeout=20):
+        """Multi-user boot: log in as root (no password) at the console."""
+        self.expect("login: ", timeout)
+        self.line("root")
+        self.expect("root@eunuchs:/# ", timeout)
+
     def log_text(self):
         self.log.flush()
         return open(self.log.name).read()
@@ -134,22 +140,27 @@ def main():
     def fsck(name, **kw):
         return stage(name, [a.mkfs, "--check", img], **kw)
 
-    def interactive(name, steps, extra=(), image=None):
+    def interactive(name, steps, extra=(), image=None, append="", single=False):
         """steps: (send, expect[, prompt[, timeout]]) tuples. send is a command
         line (then we wait for `expect` and the next prompt, unless
         prompt=False) or bytes for raw keys like ^C (sent after a short pause
         so the target is running). image: a disk of its own instead of the
-        shared one."""
+        shared one. append: more kernel options; single: the boot is single-
+        user (a root shell, no login)."""
         t0 = time.time()
         logpath = os.path.join(logs, name + ".log")
         cmd = qemu
         if image:
             cmd = [arg.replace("file=%s," % img, "file=%s," % image) for arg in qemu]
         with open(logpath, "w") as log:
-            con = Console(cmd + list(extra) + ["-append", "panic=shutdown lockdep=panic " + a.append], log)
+            con = Console(cmd + list(extra) + ["-append", "panic=shutdown lockdep=panic %s %s" %
+                                                (a.append, append)], log)
             problem = None
             try:
-                con.expect("root@eunuchs:/# ", 20)
+                if single:
+                    con.expect("root@eunuchs:/# ", 20)
+                else:
+                    con.login()
                 for step in steps:
                     send, want = step[0], step[1]
                     prompt = step[2] if len(step) > 2 else True
@@ -201,7 +212,7 @@ def main():
                                         (opts, a.append)], log)
             problem = None
             try:
-                con.expect("root@eunuchs:/# ", 20)
+                con.login()
                 script(con, ports)
             except Exception as e:
                 problem = "%s: %s" % (type(e).__name__, e)
@@ -391,7 +402,7 @@ def main():
         ("echo $(( 6 * 7 )) ${HOME:-none} ~", "42 / /"),
         ("[[ abc == a* ]] && echo cond-ok", "cond-ok"),
         ("cat <<EOF", None, False), ("one $((1+1))", None, False), ("EOF", "one 2"),
-        ("ps -ef", "/bin/esh -l"),                         # cmdline from /proc/<pid>/cmdline
+        ("ps -ef", "console  00:00:00 -esh"),              # cmdline from /proc/<pid>/cmdline
         ("ps -o pid=,comm= -p 1", "    1 init"),
         ("ps -o ppid= -p $$", "    1\r\n"),                # the console shell is init's child
         ("ls -l /etc/passwd", "-rw-r--r-- 1 root root 72 "),
@@ -752,7 +763,7 @@ def main():
         ("echo hi | nc localhost 7007", "echod: tcp connection from 127.0.0.1"),
         ("kinstall -r /boot/kernel.elf", "init: rebooting", False),
         (None, "Eunuchs 0.1 (riscv64)", False, 30),
-        (None, "root@eunuchs:/# ", False, 30),
+        (None, "login: ", False, 30), ("root", "root@eunuchs:/# ", False),
     ], extra=["-netdev", "user,id=net0", "-device", "virtio-net-device,netdev=net0"], image=adminimg)
 
     # Fixes to esh, edit, db and tcc: exec's options, declaration builtins
@@ -1022,6 +1033,72 @@ def main():
         ("stty size", "10 40"),
     ])
 
+    # Logins and accounts: passwords in /etc/shadow (SHA-256 crypt), login,
+    # su and passwd (setuid root), useradd and userdel, supplementary groups,
+    # who, last; init s (single-user) and back, with /etc/rc starting a
+    # daemon. On a disk of its own: the accounts stay out of later stages.
+    loginimg = os.path.join(build, "test-login.img")
+    shutil.copyfile(img, loginimg)
+    interactive("logins and modes", [
+        ("ls -l /bin/login /bin/passwd /etc/shadow | cut -c1-10 | paste -s -d,",
+         "-rwsr-xr-x,-rwsr-xr-x,-rw-------"),
+        ("useradd -m -G guest alice && grep alice /etc/passwd /etc/group | paste -s -d' '",
+         "/etc/passwd:alice:x:1001:1001::/home/alice:/bin/esh /etc/group:guest:x:1000:alice /etc/group:alice:x:1001:"),
+        ("passwd -S alice", "alice L "),            # locked until it has a password
+        ("passwd alice", "New password: ", False),
+        ("s3cret", "Retype new password: ", False),
+        ("s3cret", "passwd: password updated"),
+        ("grep alice /etc/shadow | cut -c1-9", "alice:$5$"),
+        ("exit", "login: ", False),
+        ("alice", "Password: ", False),
+        ("wrong", "Login incorrect", False),
+        (None, "login: ", False),
+        ("alice", "Password: ", False),
+        ("s3cret", "alice@eunuchs:~% ", False),
+        ("id", "uid=1001(alice) gid=1001(alice) groups=1001(alice),1000(guest)"),
+        ("grep groups /proc/$$/status", "groups 1001 1000"),
+        ("touch /tmp/g && chown alice:guest /tmp/g && ls -l /tmp/g | awk '{print $4}'", "guest"),
+        ("cat /etc/shadow", "Permission denied"),
+        ("who", "alice      console"),
+        ("passwd", "Current password: ", False),
+        ("nope", "Authentication failure"),
+        ("su -c 'echo as-$(id -u)' guest", "as-1000"),   # guest has no password
+        ("passwd root", "only root may change"),
+        ("useradd bob", "only root may add"),
+        ("init s", "only root may change the mode"),
+        ("exit", "login: ", False),
+        ("root", "Last login:", False), (None, "root@eunuchs:/# ", False),
+        ("last alice | head -1", "alice      console"),
+        ("passwd root", "New password: ", False),
+        ("rootpw", "Retype new password: ", False),
+        ("rootpw", "passwd: password updated"),
+        ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
+        ("su -c whoami", "Password: ", False),
+        ("rootpw", "root"),
+        ("su -c whoami", "Password: ", False),
+        ("bad", "su: Authentication failure"),
+        ("exit", None),
+        ("passwd -d root && passwd -S root", "root NP"),
+        ("echo 'daemons=\"echod\"' >> /etc/rc.conf; init s", "init: single-user mode", False),
+        (None, "root@eunuchs:/# ", False),
+        ("echo users=$(who | wc -l | tr -d ' ')", "users=0"),
+        ("exit", "rc: starting echod", False),
+        (None, "login: ", False), ("root", "root@eunuchs:/# ", False),
+        ("pgrep -x echod > /dev/null && echo up", "up"),
+        ("userdel -r alice; grep -c alice /etc/passwd /etc/group /etc/shadow; ls /home",
+         "/etc/passwd:0\r\n/etc/group:0\r\n/etc/shadow:0\r\nguest"),
+    ], image=loginimg)
+
+    # Booting single-user (`single` on the kernel command line): a root
+    # shell, no login; exiting it goes multi-user.
+    interactive("single-user boot", [
+        ("cat /proc/cmdline", "single"),
+        ("echo users=$(who | wc -l | tr -d ' ')", "users=0"),
+        ("exit", "init: multi-user mode", False),
+        (None, "login: ", False), ("root", "root@eunuchs:/# ", False),
+        ("who | awk '{print $1, $2}'", "root console"),
+    ], append="single", single=True)
+
     interactive("boot loader, reboot", [
         ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
         ("reboot", "Operation not permitted"),
@@ -1034,7 +1111,7 @@ def main():
         ("rm /boot/kernel.elf && reboot", "eboot: boot:/kernel.elf: not found", False),
         (None, "eboot: loaded boot.old:/kernel.elf", False),
         (None, "Eunuchs 0.1 (riscv64)", False),
-        (None, "root@eunuchs:/# ", False),
+        (None, "login: ", False), ("root", "root@eunuchs:/# ", False),
         ("rm /boot.old/kernel.elf && reboot", "eboot: no kernel to boot", False),
         (None, "eboot: powering off", False),
     ], image=bootimg)
@@ -1063,7 +1140,7 @@ def main():
         (None, "init: rebooting", False),
         (None, "init: killing the processes that are left", False, 15),
         (None, "Eunuchs 0.1 (riscv64)", False, 20),
-        (None, "root@eunuchs:/# ", False, 20),
+        (None, "login: ", False, 20), ("root", "root@eunuchs:/# ", False),
         ("cat /persist2.txt", "survives"),
         ("sleep 100000 &", None),
         ("poweroff", "init: powering off", False),

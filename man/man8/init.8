@@ -1,14 +1,20 @@
-.TH INIT 8 2026-12-14 "Eunuchs 0.1"
+.TH INIT 8 2026-12-15 "Eunuchs 0.1"
 .SH NAME
-init \- the first process: runs the shell and shuts the system down
+init \- the first process: single- and multi-user modes, logins, shutting down
 .SH SYNOPSIS
 .B init
-.RI [ program
-.IR arg ...]
+.RB [ \-s ]
+.br
+.B init
+.I program
+.RI [ arg ...]
 .br
 .B init \-1
-.RI [ program
-.IR arg ...]
+.I program
+.RI [ arg ...]
+.br
+.B init
+.BR s " | " 0 " | " 6
 .SH DESCRIPTION
 .B init
 is process 1, the first program the kernel runs once it has mounted the
@@ -17,71 +23,84 @@ It is
 .I /bin/init
 unless the
 .B init=
-boot option names another
-.RB ( bootparam (7));
-the kernel starts it with no arguments.
+boot option names another; the words after a lone
+.B \-\-
+on the kernel command line are its arguments
+.RB ( bootparam (7)).
 .PP
-It prints
-.BI "init: pid 1, running " program\fR,
-copies
-.I /etc/motd
-to its standard output, and runs
-.I program
-with the
-.IR arg s
-\(em by default
-.B /bin/esh \-l
-(a login shell,
-.BR esh (1))
-on the console.
-.I program
-must be a full path name: it is not looked up in
-.BR PATH .
-The program starts with every signal at its default action and none
-blocked.
-.PP
-When the program exits,
+At boot it empties
+.I /var/run/utmp
+and adds a boot record to
+.I /var/log/wtmp
+.RB ( utmp (5)),
+and starts in one of two modes.
+.SS Single-user mode
+With
+.B \-s
+(or the boot option
+.BR single ),
 .B init
-prints a line such as
-.PP
-.EX
-init: /bin/esh (pid 7) exited with status 0; restarting
-.EE
-.PP
-waits 200 milliseconds and starts it again, so typing
-.B exit
-at the console shell gives a new shell, not a stopped machine.
-.PP
-As in every Unix, a process whose parent exits becomes a child of
-.BR init ,
-which collects its exit status when it exits so that it does not stay a
-zombie.
-.SS Shutting down
+prints
+.B "init: single-user mode; exit the shell to go multi-user"
+and runs a root shell,
+.BR "/bin/esh \-l" ,
+on the console: no login, no daemons.
+It is the mode for repairs.
+When the shell exits,
 .B init
-reboots the machine when it receives
-.BR SIGUSR1 ,
-and powers it off when it receives
+goes multi-user.
+.SS Multi-user mode
+.B init
+prints
+.BR "init: multi-user mode" ,
+runs
+.I /etc/rc
+.RB ( rc (8))
+with
+.B /bin/esh
+and waits for it to finish; it usually starts daemons
+.RB ( rc.conf (5)).
+Then it runs
+.BR login (1)
+on the console, and again each time the session ends.
+.PP
+Each login (and the single-user shell) runs in a session of its own
+with the console as its controlling terminal.
+When the session's leader exits, the kernel hangs up the job in the
+foreground, and
+.B init
+marks the login's
+.I utmp
+record dead and adds a logout record to
+.IR wtmp .
+.I /etc/rc
+runs in a session of its own without a terminal (its standard input is
+.IR /dev/null ),
+so the daemons it starts outlive logins.
+.SS Changing mode and shutting down
+.B init
+goes single-user when it receives
+.BR SIGTERM ,
+reboots on
+.B SIGUSR1
+and powers off on
 .BR SIGUSR2 .
-Only root may send a signal to process 1
-.RB ( kill (2)
-fails with
-.B EPERM
-for anyone else);
+Only root may signal process 1;
+.B "init s"
+.RB ( init
+run as a command),
 .BR shutdown (8),
 .BR reboot (8),
 .BR poweroff (8)
 and
 .BR halt (8)
 send them.
-Then
-.BR init :
+Leaving multi-user mode,
+.B init
+first runs
+.I /etc/rc.shutdown
+(which stops the daemons), then:
 .IP 1. 4
-prints
-.B init: rebooting
-or
-.BR "init: powering off" ,
-ignores further requests, and no longer restarts the shell;
-.IP 2. 4
 sends
 .BR SIGHUP ,
 .B SIGTERM
@@ -93,45 +112,83 @@ because the interactive shell ignores
 .BR SIGTERM ,
 .B SIGCONT
 so that stopped jobs run and die);
-.IP 3. 4
+.IP 2. 4
 waits up to 5 seconds for them to exit; if any are left, it prints
 .BR "init: killing the processes that are left" ,
 sends them
 .B SIGKILL
-and waits up to 5 seconds more;
-.IP 4. 4
+and waits up to 5 seconds more.
+.PP
+For single-user mode it then starts the root shell.
+For a reboot or power off it first prints
+.B init: rebooting
+or
+.BR "init: powering off" ,
+and afterwards adds a shutdown record to
+.IR wtmp ,
 calls
 .BR sync (2)
 and then
 .BR reboot (2),
-which syncs again, waiting until every completed write is on the disk,
-and restarts the machine through the boot loader or powers it off.
+which restarts the machine through the boot loader or powers it off.
+.PP
+As in every Unix, a process whose parent exits becomes a child of
+.BR init ,
+which collects its exit status when it exits so that it does not stay a
+zombie.
 .SH OPTIONS
 .TP
-.B \-1
+.B \-s
+Start in single-user mode.
+.TP
+.I program arg ...
 Run
 .I program
-once, without printing
-.IR /etc/motd ,
-and exit with its exit status (128 plus the signal number if it was
-killed by a signal) instead of restarting it.
+(a full path name) on the console instead of the modes and logins:
+no
+.IR /etc/rc ,
+no
+.IR utmp .
+When it exits,
+.B init
+prints a line such as
+.B "init: /bin/esh (pid 7) exited with status 0; restarting"
+and starts it again 200 milliseconds later.
+.TP
+.BI \-1 " program arg ..."
+Run
+.I program
+once and exit with its exit status (128 plus the signal number if it was
+killed by a signal).
 The kernel's
 .B utest
 boot option starts
 .B init \-1 /bin/utests
-this way to run the user-space tests; when
+this way; when
 .B init
 exits, the kernel powers off and QEMU exits with the result.
+.TP
+.BR s " (or " S ", " 1 ), " 0" ", " 6
+Run as a command (not as process 1), by root: ask process 1 to go
+single-user, power off, or reboot.
 .SH FILES
 .TP
-.I /bin/esh
-The program run by default.
+.IR /etc/rc ", " /etc/rc.shutdown
+Run when entering and leaving multi-user mode
+.RB ( rc (8)).
 .TP
-.I /etc/motd
-The message of the day, printed when
+.I /bin/login
+Run on the console in multi-user mode.
+.TP
+.IR /var/run/utmp ", " /var/log/wtmp
+Who is logged in, and the history
+.RB ( utmp (5)).
+.TP
+.I /proc/cmdline
+Where
 .B init
-starts (not with
-.BR \-1 ).
+looks for
+.BR single .
 .SH EXIT STATUS
 .B init
 does not exit, except with
@@ -139,34 +196,28 @@ does not exit, except with
 If process 1 exits other than through
 .BR \-1 ,
 the kernel panics.
-.SH NOTES
-There are no run levels, no
-.IR /etc/inittab ,
-no
-.I /etc/rc
-script and no
-.BR getty :
-the one program runs on the console, and daemons such as
-.BR httpd (8)
-are started by hand.
+As a command: 0 if the signal was sent, 1 if not (only root may), 2 for
+a bad argument.
+.SH EXAMPLES
+.EX
+command make run APPEND="single"        # boot single-user (on the Mac)
+# init s                               # go single-user now
+.EE
 .SH SEE ALSO
+.BR login (1),
 .BR esh (1),
 .BR kill (1),
+.BR rc (8),
 .BR shutdown (8),
 .BR reboot (8),
 .BR reboot (2),
-.BR kill (2),
+.BR utmp (5),
 .BR bootparam (7),
 .BR signal (7)
 .SH BUGS
-The program is restarted however quickly it fails: one that cannot run at
-all is started again every 200 milliseconds.
-.PP
-Because the kernel starts
-.B init
-without arguments, the
-.B init=
-boot option can choose the program but cannot pass it arguments, nor
-reach the
-.B \-1
-mode.
+There are no other run levels and no
+.IR /etc/inittab :
+the console is the only terminal, so there is one login at a time there
+(more come through
+.BR rshd (8)).
+A login that fails at once is restarted every 200 milliseconds.

@@ -23,10 +23,12 @@ and as given to
 .BR su (1).
 .TP
 .I password
-Not used: Eunuchs has no passwords and no
-.BR login .
-The shipped file has
-.BR x .
+.BR x :
+the password hash is in
+.I /etc/shadow
+.RB ( shadow (5)),
+which only root can read.
+Anything else is the hash itself (empty: no password).
 .TP
 .I uid
 The numeric user id.
@@ -116,12 +118,13 @@ turn uids into names with it.
 .PP
 To add a user, add a line with a new uid (and a group in
 .BR group (5)),
-and create the home directory with that owner:
+and create the home directory with that owner \(em or let
+.BR useradd (8)
+do all of it and give the user a password:
 .PP
 .EX
-echo 'ann:x:1001:1001:Ann:/home/ann:/bin/esh' >> /etc/passwd
-echo 'ann:x:1001:' >> /etc/group
-mkdir /home/ann && chown 1001:1001 /home/ann
+useradd \-m \-c Ann ann
+passwd ann
 .EE
 .SH FILES
 .TP
@@ -141,16 +144,14 @@ and you have edited it, your version stays and the new one is written as
 .BR group (5),
 .BR getpwnam (3),
 .BR su (1),
+.BR login (1),
+.BR passwd (1),
 .BR id (1),
 .BR esh (1),
+.BR shadow (5),
+.BR useradd (8),
 .BR path_resolution (7)
 .SH BUGS
-There are no passwords, no
-.IR /etc/shadow
-and no
-.BR login :
-only root can become another user, and nobody can become root.
-.PP
 .BR id (1)
 does not read the file: it knows only
 .B root

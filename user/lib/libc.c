@@ -228,6 +228,8 @@ gid_t getgid(void) { return SC0(SYS_getgid); }
 gid_t getegid(void) { return SC0(SYS_getegid); }
 int setuid(uid_t uid) { return ret(SC1(SYS_setuid, uid)); }
 int setgid(gid_t gid) { return ret(SC1(SYS_setgid, gid)); }
+int getgroups(int size, gid_t list[]) { return ret(SC2(SYS_getgroups, size, list)); }
+int setgroups(size_t size, const gid_t *list) { return ret(SC2(SYS_setgroups, size, list)); }
 int chmod(const char *path, int mode) { return ret(SC3(SYS_fchmodat, AT_FDCWD, path, mode)); }
 int fchmod(int fd, int mode) { return ret(SC2(SYS_fchmod, fd, mode)); }
 int umask(int mask) { return SC1(SYS_umask, mask); }

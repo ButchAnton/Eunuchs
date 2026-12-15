@@ -1,0 +1,79 @@
+.TH SHADOW 5 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+shadow \- the password hashes
+.SH SYNOPSIS
+.B /etc/shadow
+.SH DESCRIPTION
+.I /etc/shadow
+holds the users' password hashes, one line per user, nine fields
+separated by colons:
+.PP
+.EX
+alice:$5$Kq3...$Vb1...:20802:0:99999:7:::
+.EE
+.TP
+.I name
+The login name, as in
+.IR /etc/passwd .
+.TP
+.I hash
+The password hashed with SHA-256
+.RB ( crypt (3)):
+.BI $5$ salt $ hash\fR.
+Empty: no password (the user logs in without one).
+Starting with
+.B !
+or
+.BR * :
+locked; no password matches
+.RB ( "passwd \-l" ;
+.BR useradd (8)
+makes new users locked).
+.TP
+.I lastchg
+The day of the last change, counted from 1970-01-01.
+.TP
+.IR min ", " max ", " warn ", " inactive ", " expire ", " flag
+Password ageing (days); kept, but not acted on.
+.PP
+The file is mode 600, owned by root: only root, and the set-user-ID
+programs
+.BR login (1),
+.BR su (1)
+and
+.BR passwd (1),
+can read it.
+.I /etc/passwd
+has
+.B x
+in its password field for each user here; if that field holds anything
+else, it is the hash (or empty for none) and
+.I /etc/shadow
+is not consulted.
+.SH FILES
+.TP
+.I /etc/shadow
+.TP
+.I /etc/shadow.new
+The new copy while
+.BR passwd (1)
+or
+.BR useradd (8)
+writes it.
+.SH NOTES
+The installed system has
+.B root
+and
+.B guest
+with no password; set them with
+.BR passwd (1).
+The file is a configuration file to
+.BR eudisk :
+reinstalling keeps yours.
+.SH SEE ALSO
+.BR passwd (1),
+.BR login (1),
+.BR crypt (3),
+.BR getspnam (3),
+.BR passwd (5),
+.BR useradd (8)

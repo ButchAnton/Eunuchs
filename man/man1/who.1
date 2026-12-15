@@ -1,0 +1,60 @@
+.TH WHO 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+who, users \- who is logged in
+.SH SYNOPSIS
+.B who
+.RB [ \-H ]
+.RB [ \-q ]
+.RB [ \-b ]
+.RB [ "am i" ]
+.br
+.B users
+.SH DESCRIPTION
+.B who
+lists the users logged in, from
+.IR /var/run/utmp :
+the name, the terminal
+.RB ( console ,
+or
+.BI net pid
+for a login through
+.BR rshd (8)),
+the time of the login and, for a remote one, the address it came from.
+Records of sessions whose process has gone are skipped.
+.PP
+.B users
+prints just the names, sorted, on one line.
+.SH OPTIONS
+.TP
+.B \-H
+A heading line.
+.TP
+.B \-q
+Only the names, and a count.
+.TP
+.B \-b
+The time of the last boot.
+.TP
+.BR "am i" ", " \-m
+Only the login on this terminal.
+.SH FILES
+.TP
+.I /var/run/utmp
+Who is logged in
+.RB ( utmp (5)).
+.SH EXIT STATUS
+0; 2 for a bad option.
+.SH EXAMPLES
+.EX
+$ who
+root       console      Tue Dec 15 22:09
+guest      net14        Tue Dec 15 22:09 (127.0.0.1)
+$ users
+guest root
+.EE
+.SH SEE ALSO
+.BR w (1),
+.BR last (1),
+.BR whoami (1),
+.BR login (1),
+.BR utmp (5)

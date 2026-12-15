@@ -60,6 +60,9 @@ and
 .B cow
 (pages copied on write); a line
 .BI uid " u " euid " u " gid " g " egid " g " umask " m" ;
+.B groups
+and the supplementary group ids
+.RB ( getgroups (2));
 then
 .BR pgid ,
 .BR sid ,
@@ -204,6 +207,11 @@ use and in all, slabs, allocations, frees and peak; and large allocations.
 .I asids
 Per CPU, the address-space switches made with and without a TLB flush.
 .SS CPUs, threads and time
+.TP
+.I cmdline
+The kernel command line
+.RB ( bootparam (7)),
+on one line.
 .TP
 .I stat
 Lines of a name and a value, for

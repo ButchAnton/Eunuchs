@@ -2,7 +2,7 @@
  * eutils: one binary, many small tools, chosen by argv[0] (the disk image
  * has /bin/<tool> as hard links to it):
  *   echo mkdir rm rmdir touch ln mv cp wc stat head tail tee chmod chown env
- *   id crc32 profile true false yes kill date dmesg sleep strace su dbg uname clear
+ *   id crc32 profile true false yes kill date dmesg sleep strace dbg uname clear
  *   reboot poweroff halt
  *   (ln makes hard links, or symbolic ones with -s)
  */
@@ -412,43 +412,6 @@ static int tee(int argc, char **argv)
             write(fd, buf, n);
     }
     return 0;
-}
-
-static int lookup_user(const char *name, int *uid, int *gid, char *home, size_t hlen,
-                       char *shell, size_t slen)
-{
-    char buf[1024];
-    int fd = open("/etc/passwd", O_RDONLY);
-    long n = fd >= 0 ? read(fd, buf, sizeof(buf) - 1) : -1;
-    if (fd >= 0)
-        close(fd);
-    if (n <= 0)
-        return -1;
-    buf[n] = 0;
-    for (char *line = buf; line && *line;) {
-        char *next = strchr(line, '\n');
-        if (next)
-            *next++ = 0;
-        char *f[7];
-        int k = 0;
-        for (char *p = line; k < 7; k++) {
-            f[k] = p;
-            p = strchr(p, ':');
-            if (!p)
-                break;
-            *p++ = 0;
-        }
-        if (k >= 5 && (!strcmp(f[0], name) || (*name >= '0' && *name <= '9' && atoi(name) == atoi(f[2])))) {
-            *uid = atoi(f[2]);
-            *gid = atoi(f[3]);
-            snprintf(home, hlen, "%s", k >= 5 ? f[5] : "/");
-            if (shell)
-                snprintf(shell, slen, "%s", k >= 6 && f[6][0] ? f[6] : "/bin/sh");
-            return 0;
-        }
-        line = next;
-    }
-    return -1;
 }
 
 /* A signal by name (HUP, SIGHUP, any case) or number; -1 if there is none. */
@@ -1303,27 +1266,6 @@ int main(int argc, char **argv)
         dbg_strace(1);
         execvp(argv[1], argv + 1);
         return fail(argv[1]);
-    }
-    if (!strcmp(prog, "su")) {
-        int uid, gid;
-        char home[128];
-        const char *who = argc > 1 ? argv[1] : "root";
-        char shell[128];
-        if (lookup_user(who, &uid, &gid, home, sizeof(home), shell, sizeof(shell)) < 0) {
-            eprintf("su: no user %s in /etc/passwd\n", who);
-            return 1;
-        }
-        if (setgid(gid) < 0 || setuid(uid) < 0)
-            return fail("setuid (only root may switch users)");
-        chdir(home);
-        setenv("HOME", home, 1);
-        setenv("USER", who, 1);
-        setenv("LOGNAME", who, 1);
-        setenv("SHELL", shell, 1);
-        unsetenv("HISTFILE");
-        char *sh[] = { shell, 0 };
-        execv(sh[0], sh);
-        return fail(shell);
     }
     if (!strcmp(prog, "kill"))
         return kill_main(argc, argv);

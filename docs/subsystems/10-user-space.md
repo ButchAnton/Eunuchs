@@ -50,7 +50,10 @@ What it does not do:
 | `lib/include/uapi/termios.h` | `struct termios` (Linux layout), flags, `TCGETS`/`TIOC*` ioctl numbers, `struct winsize`. |
 | `user/include/*.h` | POSIX-style headers: `unistd.h`, `stdio.h`, `stdlib.h`, `string.h`, `errno.h`, `fcntl.h`, `signal.h`, `dirent.h`, `termios.h`, `time.h`, `poll.h`, `netdb.h`, `eunuchs.h`, `stdint.h`, `inttypes.h`, `limits.h`, `ctype.h`, `assert.h`, `math.h`, `regex.h`, `fnmatch.h`, `pwd.h`, `grp.h`, `setjmp.h`, `sys/{mman,select,socket,stat,types,time,wait}.h`, `netinet/in.h`, `arpa/inet.h`. |
 | `user/user.ld` | Linker script: text at `0x10000`, page-aligned r-x / r-- / rw- segments. |
-| `user/bin/init.c` | pid 1: prints `/etc/motd`, runs and restarts `/bin/esh -l`, reaps orphans; `-1` mode for tests. |
+| `user/bin/init.c` | pid 1: single- and multi-user modes (`/etc/rc`, a login on the console), shutting down, reaps orphans; `-1` mode for tests. |
+| `user/bin/login.c` | The accounts programs, one setuid-root binary: `login`, `su`, `passwd`, `useradd`, `userdel`, `groupadd`, `groupdel`, `who`, `users`, `w`, `last` ([Logins and accounts](#logins-and-accounts)). |
+| `user/lib/crypt.c`, `user/lib/users.c` | `crypt` (SHA-256, `$5$`); `shadow.h`, `initgroups`/`getgrouplist`, `getpass`, `utmp.h`. |
+| `user/etc/shadow`, `user/etc/rc`, `user/etc/rc.conf`, `user/etc/rc.shutdown` | Password hashes (root and guest: none); multi-user startup and shutdown scripts and their settings. |
 | `user/bin/esh/*.c` | The shell (one program from several files; see [12-shell.md](12-shell.md)). |
 | `user/bin/eutils.c` | Multi-call binary: 34 small tools chosen by `argv[0]`. |
 | `user/bin/textutils.c` | Multi-call binary: `sort uniq cut tr nl tac rev paste comm cmp fold expand od xxd strings cksum md5sum sha256sum` ([The text, file and system tools](#the-text-file-and-system-tools)). |
@@ -326,23 +329,38 @@ Programs that want big, page-granular memory can use `mmap(NULL, len, PROT_READ|
 
 ### init
 
-`init` (`user/bin/init.c`) runs as pid 1, started by the kernel's `kinit` (default `/bin/init`, overridable with the `init=` boot option).
+`init` (`user/bin/init.c`) runs as pid 1, started by the kernel's `kinit` (default `/bin/init`, overridable with the `init=` boot option; words after `--` on the command line are its arguments).
 
-1. Program to run: `argv[1..]`, or `/bin/esh -l` (a login shell) if none. `init -1 PROG ARGS...` means "once": the `utest` boot option starts `init -1 /bin/utests [arg]`.
-2. Prints `init: pid N, running PROG`, then (not in once mode) copies `/etc/motd` to stdout.
-3. Loop: fork and `execv` the program. Then `wait()` repeatedly. Children that are not the program are adopted orphans and are just reaped. When the program exits:
-   - in once mode, init returns its status (`128 + signal` if it was killed), and the kernel powers off with that result;
-   - otherwise it prints `init: /bin/esh (pid N) exited with status S; restarting`, sleeps 200 ms and starts it again.
+1. **Which way.** `init -1 PROG ARGS...` runs PROG once and returns its status (`128 + signal` if it was killed); the kernel then powers off with that result (the `utest` boot option starts `init -1 /bin/utests [arg]`). `init PROG ARGS...` runs PROG on the console and restarts it 200 ms after it exits (`init: PROG (pid N) exited with status S; restarting`), the old single-program behaviour: no rc, no utmp. Otherwise init has two modes.
+2. **Boot.** It truncates `/var/run/utmp` and adds a `BOOT_TIME` record to it and to `/var/log/wtmp`. It starts single-user with `-s`, or when `/proc/cmdline` has `single` (or `-s`, `S`) before any `--`; otherwise multi-user.
+3. **Single-user.** `init: single-user mode; exit the shell to go multi-user`, then `/bin/esh -l` as root (`HOME=/`) in a session of its own with the console as its controlling terminal (`setsid`, `TIOCSCTTY`, `tcsetpgrp`). When it exits, init goes multi-user.
+4. **Multi-user.** `init: multi-user mode`; `/bin/esh /etc/rc multiuser` in a session of its own without a terminal (stdin `/dev/null`, output to the console), waited for; then `/bin/login` in a login session (as above), again 200 ms after each session ends. When the login session's leader exits, the kernel hangs up its foreground job ([07](07-devices-and-tty.md#controlling-terminal-and-sessions)); init marks the login's utmp record `DEAD_PROCESS` (found by pid) and appends it to wtmp.
+5. **Signals.** SIGTERM asks for single-user mode (`init s`), SIGUSR1 for a reboot, SIGUSR2 for power off (only root may signal pid 1; `shutdown`, `reboot`, `poweroff` and `halt` send them). init keeps them and SIGCHLD blocked except while it sleeps in `sigsuspend` (it reaps with `waitpid(WNOHANG)`), so a signal that arrives just before it sleeps still wakes it. Its children start with the default mask and handlers.
+6. **Leaving multi-user** (`leave_multi`): `/etc/rc.shutdown` (if multi-user), then SIGHUP, SIGTERM and SIGCONT to every other process (`kill(-1)`; SIGHUP because the interactive shell ignores SIGTERM). It reaps for up to 5 s; if anything is left it prints `init: killing the processes that are left`, sends SIGKILL and reaps for up to 5 s more; every login still in utmp is logged out. For single-user mode it then starts the root shell. For a reboot or power off it first prints `init: rebooting` or `init: powering off`, and afterwards appends a `SHUTDOWN_TIME` record, calls `sync()` and `reboot(2)`.
+7. **As a command** (not pid 1): `init s` (or `S`, `1`), `init 0`, `init 6` send SIGTERM, SIGUSR2 or SIGUSR1 to pid 1.
 
-   init keeps SIGUSR1, SIGUSR2 and SIGCHLD blocked except while it sleeps in `sigsuspend` (it reaps with `waitpid(WNOHANG)`), so a signal that arrives just before it sleeps still wakes it. Its children start with the default mask and handlers.
-4. **Shutting down.** SIGUSR1 asks init to reboot, SIGUSR2 to power off (only root may signal pid 1; `shutdown`, `reboot`, `poweroff` and `halt` send them). init prints `init: rebooting` or `init: powering off`, stops restarting the shell, and sends SIGHUP, SIGTERM and SIGCONT to every other process (`kill(-1)`; SIGHUP because the interactive shell ignores SIGTERM). It reaps for up to 5 s; if anything is left it prints `init: killing the processes that are left`, sends SIGKILL and reaps for up to 5 s more. Then `sync()` and `reboot(2)`, which syncs again (waiting for the log commit) and resets or powers off.
+`/etc/rc` sets `PATH=/bin` and `shwordsplit`, reads `/etc/rc.conf`, makes `/var/run` and `/var/log`, and starts each name in `$daemons` in the background with `$NAME_flags`, appending its output to `/var/log/NAME.log`; then `/etc/rc.local` if present. `/etc/rc.shutdown` runs `pkill -x` on each daemon, then `/etc/rc.shutdown.local`. `rc.conf` ships with `daemons=""`.
+
+### Logins and accounts
+
+**Files.** `/etc/passwd` keeps `x` in the password field; the hashes are in `/etc/shadow` (mode 0600, the `:0600` in its `FS_FILES` spec), nine fields: `name:hash:lastchg:min:max:warn:inactive:expire:flag`. An empty hash means no password (root and guest ship that way), one starting with `!` or `*` is locked. `/etc/group`'s member lists are the supplementary groups.
+
+**libc.** `crypt` (`user/lib/crypt.c`) is Drepper's SHA-256 crypt, as glibc and `openssl passwd -5`: `$5$[rounds=N$]salt$hash`, 5000 rounds by default, salts up to 16 characters; it returns NULL (`EINVAL`) for other methods. `crypt_gensalt_sha256` makes a 16-character salt from `/dev/urandom` if it exists, else a SHA-256 of both clocks, the pid and a stack address. `user/lib/users.c` has `getspnam`/`getspent`/`setspent`/`endspent`; `getgrouplist` and `initgroups` (the user's group plus every `/etc/group` line naming the user, at most 16, through `setgroups`); `getpass` (`/dev/tty` with `ECHO` off, else stdin and stderr; 127 characters); and `utmp.h`: `struct utmp` (type, pid, line, user, host, time), `getutent`/`setutent`/`endutent`, `pututline` (over the live record for the same line or pid, else the first dead one, else appended) and `updwtmp`.
+
+**One binary.** `user/bin/login.c` is installed as `/bin/login`, mode 4755 (`:4755` in `FS_FILES`), with hard links `LOGIN_LINKS`: `su passwd useradd userdel groupadd groupdel who users w last`. `login`, `su` and `passwd` use root's rights; the four administration commands require a real uid of 0; `who`, `users`, `w` and `last` call `setgid(getgid())` and `setuid(getuid())` first. Account files are rewritten whole (`write_lines`: `FILE.new`, `fchmod`, `fsync`, `rename`).
+
+- **`login [-p] [-h host] [-f user] [user]`**: makes the terminal sane (`ICANON ECHO ISIG ICRNL OPOST ONLCR`), prompts `HOST login: `, then `Password: ` through `getpass` unless the hash is empty; an unknown user is asked too. A failure sleeps 1 s and prints `Login incorrect`; three end it. Root only: `-f` (no password), `-h`. Then `/etc/nologin` (stops everyone but root), the previous login from wtmp, a `USER_PROCESS` record (line `console`, or `netPID` without a terminal) in utmp and wtmp, `initgroups`, `setgid`, `setuid`, `chdir` home (else `/`), an environment of `TERM` and `PATH` plus `HOME`, `SHELL`, `USER`, `LOGNAME` (`-p` keeps the rest), `Last login: ...` and `/etc/motd` unless `~/.hushlogin`, and `execl(shell, "-esh")`.
+- **`su [-] [-l] [-c cmd] [-s shell] [user]`**: non-root callers give the target's password (none if it has an empty hash); `-s` is root's. It sets the groups and ids, `HOME`/`SHELL`/`USER`/`LOGNAME` (with `-`, a cleared environment first and a login shell), unsets `HISTFILE`, changes to the home directory and runs the shell (`-c`: `shell -c cmd`).
+- **`passwd [user]`**: users change their own (after the current password, if they have one), root anyone's. The new one is asked twice and stored as `crypt(pw, crypt_gensalt_sha256())` with `lastchg` set to today; if `/etc/passwd` held a hash it is replaced by `x`. `-d` (empty), `-l` (prefix `!`), `-u` (remove it) are root's; `-S` prints `NAME P|NP|L YYYY-MM-DD`.
+- **`useradd [-m] [-u uid] [-g group] [-G g,...] [-d home] [-s shell] [-c comment] user`**: the first free uid from 1000, a group of its own with the user's name (the uid as gid if free), home `/home/NAME`, shell `/bin/esh`, and a locked (`!`) shadow entry. **`userdel [-r] user`** removes the lines and memberships, and the user's own group if no one else uses it; `-r` removes the home directory tree. **`groupadd [-g gid] group`**, **`groupdel group`** (not a user's primary group).
+- **`who [-H] [-q] [-b] [am i]`**, **`users`**, **`w`**, **`last [-n N] [user...]`** read utmp and wtmp; a utmp record whose pid no longer exists (`kill(pid, 0)` fails with `ESRCH`) is skipped. `w`'s WHAT is the command line of the newest process in the session (`sid` from `/proc/PID/status`). `last` pairs each login with the next record for its line, or a later boot (`crash`) or shutdown (`down`).
 
 ### The shell
 
 The shell is `esh`; [12-shell.md](12-shell.md) describes the language, the line editor, and how they are implemented. As a user-space program, what matters here is:
 
 - **One binary, several sources.** It is built from `user/bin/esh/*.c` by the `UMULTI` rule and installed as `/bin/esh`, with `/bin/sh` a hard link to it. Invoked as `sh`, it turns on `shwordsplit` for POSIX scripts.
-- **Who runs it.** `init` starts `esh -l` on the console; `su` execs the shell field of `/etc/passwd`; `rshd` runs `esh -i` (prompts without a terminal).
+- **Who runs it.** `login` execs it as `-esh` (a login shell), and init runs `esh -l` in single-user mode and `esh /etc/rc`; `su` execs the shell field of `/etc/passwd`.
 - **The terminal.** It uses the TTY in raw mode while editing and restores the saved modes before running each command. It answers to the kernel's job control: process groups, `tcsetpgrp`, `SIGTTIN`/`SIGTTOU`, `WUNTRACED`. When the terminal answers a cursor-position query, it sets the kernel's window size with `TIOCSWINSZ`, so `top` and other programs see the real size.
 - **libc.** It relies on the libc's buffered stdout (flushed before every `fork`), `malloc` (plus its own per-command arena), `opendir`/`readdir`, `poll`, and the termios and signal wrappers.
 
@@ -643,7 +661,7 @@ All of them use the BSD socket API from `net.c`, with `resolve_host` for names (
   - `/proc/...` is served straight from procfs; any other path is under the root (`-r`, default `/www`), and `/` means `/index.html`. `inside` resolves the file with `realpath` and refuses (403) one that ends up outside the root (`realpath` of `-r`, taken at start-up) or, for `/proc/...`, outside `/proc`: a symbolic link may point anywhere under the root, but not out of it.
   - Directories get an HTML listing, built in a 64 KiB buffer by `add`, which stops at the end of it. A file is streamed (`send_file`) in 64 KiB reads with its `fstat` size as `Content-Length`; a procfs file, whose size is 0, is read whole into a growing buffer first so its length is known. `HEAD` gets the same status and headers as `GET` (the real length) and no body, for files, listings and errors alike. Responses are HTTP/1.0 with `Connection: close`.
   - It logs one line per request on stdout (errors go to stderr), and the parent reaps children with `WNOHANG` after each `accept`.
-- **`rshd`**: port 23 (`-p`). For each connection it forks, `dup2`s the socket onto fds 0-2, writes a greeting and `execv("/bin/esh", {"esh", "-i"})`. There is no authentication and no TTY, so `^C` does not reach remote commands. It logs each connection on stdout; errors go to stderr.
+- **`rshd`**: port 23 (`-p`). For each connection it forks; the child calls `setsid` (no controlling terminal, so `getpass` reads the socket), `dup2`s the socket onto fds 0-2, writes a greeting and runs `login -h ADDRESS`. A SIGCHLD handler (without `SA_RESTART`) interrupts `accept`, and each child reaped has its utmp record marked dead and appended to wtmp. There is no TTY, so `^C` does not reach remote commands. It logs each connection on stdout; errors go to stderr.
 - **`echod`**: TCP and UDP on port 7 (`-p`). The parent `poll`s both sockets with a 1 s timeout, answers UDP datagrams itself, and forks a child per TCP connection that echoes until EOF. It logs each TCP connection and each datagram on stdout; errors go to stderr.
 - **`nc`**: client (`nc [-u] [-v] host port`) or server (`nc -l [-u] [-k] [-v] port`).
   - `pump` polls the socket and stdin. At EOF on stdin it does `shutdown(SHUT_WR)` (TCP), or for UDP waits up to 1 s for replies.
@@ -722,7 +740,7 @@ Standalone programs (each `user/bin/NAME.c` → `/bin/NAME`):
 
 | Name | Usage | Notes |
 |---|---|---|
-| `init` | `init [-1] [PROG ARGS...]` | pid 1. Runs `/bin/esh -l` by default and restarts it 200 ms after it exits. `-1`: run once and return its status. SIGUSR1/SIGUSR2: shut down and reboot/power off (see [init](#init)). |
+| `init` | `init [-s]`, `init [-1] PROG [ARGS...]`, `init s\|0\|6` | pid 1: single-user (a root shell) or multi-user (`/etc/rc`, then `login` on the console). PROG: run that instead; `-1`: once. SIGTERM: single-user; SIGUSR1/SIGUSR2: reboot/power off. As a command: signal pid 1 (see [init](#init)). |
 | `shutdown` | `shutdown [-r\|-h\|-p\|-P] [-k] [TIME] [MESSAGE...]`, `shutdown -c [MESSAGE...]` | Root only. `-r` reboot, `-h`/`-p`/`-P` power off (the default; there is no halted state), `-k` only warn, `-c` cancel the pending shutdown. TIME: `now` (the default), `+MINUTES` or `HH:MM` (tomorrow if past). A delayed shutdown (`-k` too) runs in the background in a session of its own, with its pid in `/tmp/shutdown.pid`, written by the parent before it returns (one is pending only if that pid is a running `shutdown`, so the file left by a reboot is ignored); a second one is refused. The child waits on a pipe for the parent's message to be out before its first warning. Warnings (`*** System shutdown message from root ***`, the time left and MESSAGE) go to `/dev/console` when it starts, at 60, 30, 15, 10, 5, 2 and 1 minutes and 30 and 10 seconds before, and at the time. Then it syncs and signals init (SIGUSR1 reboot, SIGUSR2 power off). |
 | `esh` (also `sh`) | `esh`, `esh -c CMDS [NAME ARGS]`, `esh FILE [ARGS]`, `esh -i`, `esh -l` | The shell; see [12-shell.md](12-shell.md). |
 | `ls` | `ls [OPTION]... [FILE]...` | GNU-style; see [The `ls` command](#the-ls-command). |
@@ -790,7 +808,6 @@ Standalone programs (each `user/bin/NAME.c` → `/bin/NAME`):
 | `dmesg` | `dmesg` | Copies `/dev/kmsg`. |
 | `sleep` | `sleep SECS[.FRACTION]` | Millisecond resolution (three fraction digits). |
 | `strace` | `strace CMD [ARGS...]` | `dbg_strace(1)` then `execvp`; the trace goes to the kernel log/console. |
-| `su` | `su [USER]` | `setgid`+`setuid` from `/etc/passwd` (only root can switch), `chdir` home, sets `HOME`, `USER`, `LOGNAME` and `SHELL`, execs the user's shell from `/etc/passwd`. No password check. |
 | `dbg` | `dbg break \| mark TEXT \| vm \| files \| ps \| fscrash POINT` | Front end for `SYS_debug`. |
 | `uname` | `uname` | Prints `Eunuchs 0.1 riscv64`. |
 | `clear` | `clear` | ANSI home + clear screen. |
@@ -864,7 +881,7 @@ Standalone (Tier 2):
 | `timeout` | `timeout [-s SIGNAL] [-k DURATION] [--preserve-status] DURATION COMMAND [ARG...]` | DURATION: seconds with `s m h d`; 0 means none. Exit 124 on timeout. |
 | `nohup` | `nohup COMMAND [ARG...]` | Ignores SIGHUP; output to `nohup.out` (or `$HOME/nohup.out`) when standard output is a terminal. |
 | `time` | `time [-p \| -v] COMMAND [ARG...]` | `real`, `user` and `sys` on stderr. |
-| `whoami`, `groups` | `whoami`, `groups [USER...]` | Groups from `/etc/group` (the kernel has no supplementary groups). |
+| `whoami`, `groups` | `whoami`, `groups [USER...]` | Groups from `/etc/group` (what `login` and `su` give the kernel). |
 | `hostname` | `hostname [-s] [NAME]` | Setting it writes `/etc/hostname`. |
 | `tty` | `tty [-s]` | |
 | `printenv` | `printenv [NAME...]` | |
@@ -895,9 +912,11 @@ Standalone (Tier 2):
 | `/usr/src/eunuchs/` | the whole source tree needed to rebuild the system (kernel, libc, programs, tcc, kld, build scripts): `cd /usr/src/eunuchs && sh tools/selfhost.sh` ([13](13-toolchain.md#the-source-tree-in-the-image-usrsrceunuchs)) |
 | `/bin/<applet>` for every `EUTILS_LINKS` name | hard link to `/bin/eutils` (`=@/bin/eutils`) |
 | `/bin/<applet>` for every `TEXTUTILS_LINKS`, `FILEUTILS_LINKS` and `SYSUTILS_LINKS` name | hard links to `/bin/textutils`, `/bin/fileutils` and `/bin/sysutils` (`MULTI_LINKS`) |
-| `/etc/motd`, `/etc/passwd`, `/etc/group`, `/etc/hostname`, `/etc/eshrc` | `user/etc/`; marked `+` (configuration: if you edit one in `disk.img`, an update leaves yours and writes the new version as `FILE.new`) |
+| `/etc/motd`, `/etc/passwd`, `/etc/group`, `/etc/hostname`, `/etc/eshrc`, `/etc/shadow` (0600), `/etc/rc`, `/etc/rc.conf`, `/etc/rc.shutdown` | `user/etc/`; marked `+` (configuration: if you edit one in `disk.img`, an update leaves yours and writes the new version as `FILE.new`) |
 | `/dev/`, `/proc/` | empty mount points |
 | `/tmp/` | mode 0777 |
+| `/var/`, `/var/run/`, `/var/log/` | utmp, wtmp, and the daemons' logs |
+| `/bin/<applet>` for every `LOGIN_LINKS` name | hard links to `/bin/login` (mode 4755) |
 | `/www/`, `/www/index.html` | `user/www/index.html` |
 | `/usr/share/man/manN/` | `man/manN/*` (`MAN_PAGES`) |
 | `/bin/apropos`, `/bin/whatis` | hard links to `/bin/man` |
@@ -906,7 +925,7 @@ Standalone (Tier 2):
 
 `build/fs.img` (the tests' image) is made afresh whenever anything in it changes. `disk.img` (what `make run` uses) is made once and then updated in place: unchanged system files are replaced (hard links survive), files you modified are backed up to `/var/backup/DATE-TIME/` first, edited configuration files stay, and a record of what was installed is kept in `/var/lib/eudisk/manifest` ([11](11-build-and-testing.md)). So what you create there survives `make`.
 
-`/etc/passwd` has the standard seven fields. `lookup_user` in `eutils` reads the first 1023 bytes (for `su`; `chown` and `id` use libc's `getpwnam`/`getpwuid`); `esh` reads it for user names, home directories and `~user`:
+`/etc/passwd` has the standard seven fields (`chown`, `id` and the accounts programs use libc's `getpwnam`/`getpwuid`); `esh` reads it for user names, home directories and `~user`:
 
 ```
 root:x:0:0:root:/:/bin/esh
@@ -989,9 +1008,9 @@ Commands:
   - Macros, `.` and `:normal` cannot drive the `:` and `/` prompts (the prompt reads the terminal directly), so a recorded `:s///` waits for the user on replay. `N.` repeats the whole previous command N times (`3dd` then `2.` deletes six lines). `f`, `t` and `r` take one byte, not one UTF-8 character.
   - Registers `"1`–`"9`, `"_`, `"-` and appending with `"A` are not implemented; any other register name means the unnamed one. Marks do not move when lines are inserted or deleted above them.
   - In emacs, undoing back to the saved text does not clear the modified flag.
-- **`lookup_user` reads only 1023 bytes** of `/etc/passwd` (it is used by `su`; `ps`'s user and group lookup reads 2047).
+- **`ps`'s user and group lookup reads only 2047 bytes** of `/etc/passwd`.
 - **`httpd`**: a directory listing is cut at 64 KiB; there is no URL decoding and no access control.
-- **`su` has no password check** (it relies on `setuid` failing for non-root), and **`rshd` has no authentication**. Both are deliberate for a local VM. A remote `esh -i` has no terminal, so there is no `^C`, job control or line editing.
+- **Accounts.** No password ageing (the shadow fields are kept, not used), no lock-out beyond the 1 s pause, no `usermod`, no lock file against two writers, and `su` always changes to the home directory. Salts come from the clocks until there is a `/dev/urandom`. `rshd` sends passwords in the clear and its sessions have no terminal, so there is no `^C`, job control or line editing.
 
 ## Potential improvements
 

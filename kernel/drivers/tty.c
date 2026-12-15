@@ -920,6 +920,34 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
     return -ENOTTY;
 }
 
+/*
+ * A session leader that controls the terminal is exiting (POSIX's
+ * "controlling process"): its foreground group gets SIGHUP (and SIGCONT, so a
+ * stopped job can die), the terminal no longer belongs to the session, and
+ * no process of it keeps the terminal. A login's jobs end with the login.
+ */
+void tty_session_exit(struct proc *leader)
+{
+    struct tty *tty = &console_tty;
+    if (leader->ctty != tty || tty->sid != leader->sid)
+        return;
+    int pgrp = tty->pgrp;
+    unsigned long flags = spin_lock_irqsave(&tty->lock);
+    tty->sid = 0;
+    tty->pgrp = 0;
+    spin_unlock_irqrestore(&tty->lock, flags);
+    flags = spin_lock_irqsave(&proc_lock);
+    struct proc *p;
+    list_for_each_entry(p, &all_procs, all_node)
+        if (p->sid == leader->sid && p->ctty == tty)
+            p->ctty = NULL;
+    spin_unlock_irqrestore(&proc_lock, flags);
+    if (pgrp && pgrp != leader->pgid) {
+        signal_send_pgrp(pgrp, SIGHUP, leader->pid);
+        signal_send_pgrp(pgrp, SIGCONT, leader->pid);
+    }
+}
+
 /* A new session leader gets the console as its controlling terminal. */
 void tty_set_ctty(struct proc *p)
 {

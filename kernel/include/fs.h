@@ -243,6 +243,7 @@ void tty_query_size(void);          /* ask the terminal for its size (boot) */
 struct tty *tty_console(void);
 int tty_fg_pgrp(struct tty *tty);
 void tty_set_ctty(struct proc *p);
+void tty_session_exit(struct proc *leader);
 void tty_print(int (*print)(const char *fmt, ...));
 
 /* pipe.c */

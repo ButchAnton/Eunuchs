@@ -1,0 +1,69 @@
+.TH GETGROUPS 2 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+getgroups, setgroups \- the supplementary group IDs
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int getgroups(int " size ", gid_t " list []);
+.BI "int setgroups(size_t " size ", const gid_t *" list );
+.fi
+.SH DESCRIPTION
+Besides its effective group, a process has up to 16 supplementary
+groups.
+A file's group permission bits apply to the process if the file's group
+is its effective group or one of these;
+.BR chown (2)
+lets a file's owner give it to any of them.
+They are inherited across
+.BR fork (2)
+and
+.BR execve (2).
+.PP
+.B getgroups
+stores them in
+.I list
+and returns how many there are; with
+.I size
+0 it only returns the number.
+.B setgroups
+sets them; only root may.
+.BR login (1)
+and
+.BR su (1)
+set them from
+.I /etc/group
+with
+.BR initgroups (3).
+.PP
+The groups are also on the
+.B groups
+line of
+.IR /proc/ pid /status .
+.SH RETURN VALUE
+.B getgroups
+returns the number of groups,
+.B setgroups
+0; on error both return \-1 and set
+.IR errno .
+.SH ERRORS
+.TP
+.B EINVAL
+.I size
+is smaller than the number of groups
+.RB ( getgroups ),
+or more than 16
+.RB ( setgroups ).
+.TP
+.B EPERM
+.RB ( setgroups )
+The caller is not root.
+.TP
+.B EFAULT
+.I list
+is not readable or writable.
+.SH SEE ALSO
+.BR setgid (2),
+.BR getuid (2),
+.BR initgroups (3),
+.BR group (5)

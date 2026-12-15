@@ -1,0 +1,38 @@
+.TH RC.CONF 5 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+rc.conf \- what starts when the system goes multi-user
+.SH SYNOPSIS
+.B /etc/rc.conf
+.SH DESCRIPTION
+.I /etc/rc.conf
+is a shell script of variable settings, read by
+.I /etc/rc
+and
+.I /etc/rc.shutdown
+.RB ( rc (8)).
+.TP
+.B daemons
+The daemons to start, in order, separated by spaces, e.g.
+.BR "\(dqhttpd rshd echod\(dq" .
+Each one's output goes to
+.IR /var/log/ name .log .
+Empty by default.
+.TP
+.IB name _flags
+Options for daemon
+.IR name ,
+e.g.
+.BR "rshd_flags=\(dq\-p 2323\(dq" .
+.SH FILES
+.I /etc/rc.conf
+.SH NOTES
+It is a configuration file to
+.BR eudisk :
+reinstalling keeps yours (the new one goes to
+.IR /etc/rc.conf.new ).
+.SH SEE ALSO
+.BR rc (8),
+.BR init (8),
+.BR httpd (8),
+.BR rshd (8),
+.BR echod (8)

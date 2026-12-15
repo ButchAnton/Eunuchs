@@ -352,6 +352,7 @@ User space (`user/lib/libc.c`) maps `tcsetattr` (`TCSANOW`/`TCSADRAIN`/`TCSAFLUS
 
 - `tty_set_ctty(p)` (called by `proc_spawn` for kernel-spawned processes such as init) sets `p->ctty` and makes `p`'s session and group the TTY's.
 - `fork` copies `ctty` (`signal_fork`); `setsid` clears it (`do_setsid`). Only `TIOCSCTTY` or `tty_set_ctty` set it again. Opening `/dev/console` does not make it the controlling terminal; `O_NOCTTY` is defined but unused.
+- When a session leader that has a controlling terminal exits (`proc_exit` → `tty_session_exit`), the TTY's foreground group gets `SIGHUP` and `SIGCONT`, the TTY's session and group are cleared, and every process of the session loses its `ctty`, so the next login's leader can take the terminal with `TIOCSCTTY`.
 - The shell (`esh`) uses `tcsetpgrp` (`TIOCSPGRP`) to move jobs to the foreground. After a job that stopped or was killed by a signal it restores its saved modes (`TCSETSW`); after one that exited it keeps the terminal's settings as its own, so `stty` changes last (as in bash). While you edit a command line it puts the TTY in raw mode and reads keys with `ppoll` timeouts to tell a lone Escape from an escape sequence ([12-shell.md](12-shell.md#the-line-editor)).
 
 ### virtio-mmio initialization handshake: `virtio_find`
@@ -687,10 +688,10 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 
 **TTY**
 
-- Only the console TTY exists; no pseudo-terminals, so `rshd` sessions do not get a terminal.
+- Only the console TTY exists; no pseudo-terminals, so `rshd` logins do not get a terminal.
 - Speed, character size, parity, the delays and `CREAD` change nothing; `IXOFF`, `XCASE`, `ECHOPRT` and `PENDIN` are not implemented.
 - The size is only as good as the terminal's reports: a terminal that answers neither `ESC [ 18 t` nor cursor-position queries stays at 24 × 80 until `stty rows`/`cols`.
-- `TIOCSPGRP` does not check that the group exists in the session; `TIOCSCTTY` takes the terminal from another session without checking. No `SIGHUP` on session leader exit.
+- `TIOCSPGRP` does not check that the group exists in the session; `TIOCSCTTY` takes the terminal from another session without checking. The hangup on session leader exit goes only to the foreground group, not to stopped background jobs.
 - Console output is polled with interrupts off under `log_lock`, 256 bytes per chunk; a large write delays interrupts on that CPU for the time it takes the UART to accept 256 bytes.
 - `Ctrl-]` cannot be passed through to programs.
 
@@ -706,7 +707,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 2. **Add a read barrier in `virtq_get` and use the config generation counter** — Fence after reading `used->idx` and before reading the element; read 64-bit config fields under ConfigGeneration (0x0fc); wait for Status to read 0 after reset. Cheap spec compliance that matters on real hardware or other hypervisors. Impact: medium. Effort: small.
 3. **Per-request completion for block I/O** — Give each `blk_req` its own wait entry (or wake only the owner thread) instead of waking every waiter on `done_wq`. Reduces wakeups and context switches under concurrent I/O. Impact: medium. Effort: small.
 4. **Negotiate `VIRTIO_BLK_F_FLUSH` and issue flushes at log commit** — The efs log's crash guarantees assume durable completed writes; a flush after the commit block makes that explicit and holds with write-back caches. Impact: medium. Effort: small.
-5. **Validate `TIOCSPGRP`/`TIOCSCTTY`, send `SIGHUP`** — Check the target group belongs to the session; refuse to steal a terminal owned by another session; hang up the session when its leader exits. Impact: medium. Effort: small.
+5. **Validate `TIOCSPGRP`/`TIOCSCTTY`, send `SIGHUP`** — Check the target group belongs to the session; refuse to steal a terminal owned by another session; hang up background jobs too when the leader exits. Impact: medium. Effort: small.
 6. **Buffered, interrupt-driven UART output for the TTY** — Queue user output and drain it on the THR-empty interrupt, keeping polled output for printk and panics. Removes long interrupts-off windows during large writes. Impact: medium. Effort: medium.
 7. **Unit tests for the line discipline** — `KTEST`s that feed `tty_input` character sequences (erase, kill, word erase, `^D` placement, mode switches, queue overflow) and check `tty_read` results. The line accounting bug fixed earlier (H5 in IMPROVEMENTS.md) is the kind of thing they would catch. Impact: medium. Effort: small.
 8. **Notification suppression and TX batching** — Negotiate `VIRTIO_F_EVENT_IDX` or honor `used->flags`, and avoid a kick per packet; reap TX completions without an interrupt per frame. Fewer VM exits under load. Impact: low. Effort: medium.

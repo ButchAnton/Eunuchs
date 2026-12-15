@@ -1,0 +1,152 @@
+.TH LOGIN 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+login \- sign on to the system
+.SH SYNOPSIS
+.B login
+.RB [ \-p ]
+.RB [ \-h
+.IR host ]
+.RB [ \-f
+.IR user ]
+.RI [ user ]
+.SH DESCRIPTION
+.B login
+asks for a user name (the prompt is
+.IB hostname " login: "\c
+) unless one is given, then for the user's password, with echo off.
+A user whose password is empty in
+.I /etc/shadow
+is not asked for one.
+A wrong name or password gives
+.B Login incorrect
+after a second's pause, and the prompt again; after three failures
+.B login
+exits.
+.PP
+Then
+.B login
+records the login in
+.I /var/run/utmp
+and
+.I /var/log/wtmp
+.RB ( utmp (5)),
+sets the user's supplementary groups from
+.I /etc/group
+.RB ( initgroups (3)),
+its group and user ids, changes to its home directory, and sets up the
+environment: everything is removed except
+.B TERM
+and
+.BR PATH ,
+and
+.BR HOME ,
+.BR SHELL ,
+.B USER
+and
+.B LOGNAME
+are set from
+.IR /etc/passwd .
+It prints the time and terminal of the user's last login and
+.IR /etc/motd ,
+unless the home directory has a file
+.IR .hushlogin ,
+and executes the user's shell as a login shell (its
+.I argv[0]
+starts with
+.BR \- ,
+which
+.BR esh (1)
+takes like
+.BR \-l ).
+.PP
+.BR init (8)
+runs
+.B login
+on the console in multi-user mode, and
+.BR rshd (8)
+runs it for each remote connection.
+It is set-user-ID root, so it can also be run from a shell: the login
+then replaces that shell.
+.PP
+When the session ends (the shell exits), whoever started
+.B login
+marks its
+.I utmp
+record dead and adds a logout record to
+.IR wtmp .
+.SH OPTIONS
+.TP
+.B \-p
+Keep the environment (besides setting
+.BR HOME ,
+.BR SHELL ,
+.B USER
+and
+.BR LOGNAME ).
+.TP
+.BI \-h " host"
+The login comes from
+.I host
+(it goes in the
+.I utmp
+record).
+Root only.
+.TP
+.BI \-f " user"
+.I user
+has been authenticated already: no password is asked.
+Root only.
+.SH FILES
+.TP
+.I /etc/passwd
+The accounts
+.RB ( passwd (5)).
+.TP
+.I /etc/shadow
+The password hashes
+.RB ( shadow (5)).
+.TP
+.I /etc/group
+Supplementary groups
+.RB ( group (5)).
+.TP
+.I /etc/motd
+Printed after a login.
+.TP
+.I /etc/nologin
+If it exists, only root may log in; it is printed to everyone else.
+.TP
+.IR /var/run/utmp ", " /var/log/wtmp
+Who is logged in, and the history
+.RB ( utmp (5)).
+.SH EXIT STATUS
+1 after three failed attempts, at the end of input, or when
+.I /etc/nologin
+stops the user; 2 for a bad option; 127 if the shell cannot be run.
+On success
+.B login
+becomes the shell.
+.SH EXAMPLES
+.EX
+eunuchs login: alice
+Password:
+Last login: Tue Dec 15 22:06 on console
+alice@eunuchs:~%
+.EE
+.SH SEE ALSO
+.BR su (1),
+.BR passwd (1),
+.BR who (1),
+.BR last (1),
+.BR crypt (3),
+.BR shadow (5),
+.BR utmp (5),
+.BR init (8),
+.BR rshd (8)
+.SH BUGS
+There is no lock-out after repeated failures beyond the pause, no
+password ageing (the
+.I shadow
+fields after the hash are kept but not acted on), and the terminal is
+not given to the user (it stays
+.BR root 's).

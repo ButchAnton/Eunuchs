@@ -624,6 +624,8 @@ long sys_fork(void)
     child->strace = parent->strace == 2 ? 2 : 0;
     child->uid = parent->uid, child->euid = parent->euid, child->suid = parent->suid;
     child->gid = parent->gid, child->egid = parent->egid, child->sgid = parent->sgid;
+    memcpy(child->groups, parent->groups, sizeof(child->groups));
+    child->ngroups = parent->ngroups;
     child->umask = parent->umask;
     memcpy(child->cmdline, parent->cmdline, parent->cmdline_len);
     child->cmdline_len = parent->cmdline_len;
@@ -762,6 +764,8 @@ void proc_exit(int status)
      * it, the scheduler must not switch back onto it (it would re-activate a
      * page table that is being freed).
      */
+    if (p->sid == p->pid && p->ctty)
+        tty_session_exit(p);            /* a login ends: hang up its jobs */
     proc_usage_self(p, &p->usage);     /* for the parent's wait4 and getrusage */
     unsigned long flags = spin_lock_irqsave(&proc_lock);
     struct mm *mm = p->mm;

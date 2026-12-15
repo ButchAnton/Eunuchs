@@ -454,7 +454,9 @@ int vfs_access(struct inode *ip, int mask, u16 uid, u16 gid)
             return -EACCES;
         return 0;
     }
-    int bits = uid == ip->uid ? (ip->mode >> 6) : gid == ip->gid ? (ip->mode >> 3) : ip->mode;
+    struct proc *p = current_proc();
+    bool group = gid == ip->gid || (p && ip->gid != p->egid && proc_in_group(p, ip->gid));
+    int bits = uid == ip->uid ? (ip->mode >> 6) : group ? (ip->mode >> 3) : ip->mode;
     return (bits & mask & 7) == (mask & 7) ? 0 : -EACCES;
 }
 

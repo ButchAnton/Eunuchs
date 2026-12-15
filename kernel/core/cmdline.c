@@ -98,6 +98,7 @@ static const struct {
     { "panic", "=shutdown", "shutdown", "exit QEMU on panic instead of entering the monitor" },
     { "init", "=path", NULL, "program to run as pid 1 (default /bin/init); words after -- are its arguments" },
     { "term", "=type", NULL, "the console's terminal type, init's $TERM (default xterm-256color)" },
+    { "single", "", NULL, "boot single-user: init runs a root shell, no login" },
     { "ktest", "[=prefix]", NULL, "run the kernel unit tests, then power off" },
     { "utest", "[=mode]", NULL, "run the user tests (or one scenario), then power off" },
     { "tracedump", "=host-path", NULL, "after ktest/utest, write the trace to the Mac" },

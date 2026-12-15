@@ -1,0 +1,34 @@
+.TH GROUPADD 8 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+groupadd, groupdel \- add or remove a group
+.SH SYNOPSIS
+.B groupadd
+.RB [ \-g
+.IR gid ]
+.I group
+.br
+.B groupdel
+.I group
+.SH DESCRIPTION
+.B groupadd
+adds
+.I group
+to
+.IR /etc/group ,
+with the first free group id from 1000 unless
+.B \-g
+gives one, and no members (add them by editing the file, or with
+.BR "useradd \-G" ).
+.B groupdel
+removes it, unless it is some user's group in
+.IR /etc/passwd .
+Both are for root.
+.SH FILES
+.I /etc/group
+.SH EXIT STATUS
+0 on success; 1 if the group exists (or does not), the id is taken, or
+the file could not be written; 2 for bad arguments.
+.SH SEE ALSO
+.BR useradd (8),
+.BR groups (1),
+.BR group (5)

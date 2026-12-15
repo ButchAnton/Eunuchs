@@ -1,0 +1,87 @@
+.TH RC 8 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+rc, rc.shutdown \- the multi-user startup and shutdown scripts
+.SH SYNOPSIS
+.B /etc/rc
+.br
+.B /etc/rc.shutdown
+.SH DESCRIPTION
+.BR init (8)
+runs
+.I /etc/rc
+with
+.B /bin/esh
+when the system goes multi-user \(em at boot, or when the single-user
+shell exits \(em and waits for it before the first login.
+It runs as root in a session of its own, without a terminal; its
+standard input is
+.I /dev/null
+and its output goes to the console.
+.PP
+.I /etc/rc
+reads
+.I /etc/rc.conf
+.RB ( rc.conf (5)),
+makes
+.I /var/run
+and
+.I /var/log
+if they are missing, and starts each daemon named in
+.B daemons
+in the background, with the options in
+.IB name _flags
+and its output appended to
+.IR /var/log/ name .log ,
+printing
+.BI "rc: starting " name
+for each.
+Last it reads
+.I /etc/rc.local
+if there is one.
+.PP
+.I /etc/rc.shutdown
+runs when the system leaves multi-user mode (a shutdown, reboot or
+power off, or
+.BR "init s" ),
+before
+.B init
+stops every process: it stops each daemon of
+.B daemons
+.RB ( "pkill \-x" ,
+printing
+.BI "rc.shutdown: stopping " name\fR)
+and reads
+.I /etc/rc.shutdown.local
+if there is one.
+.PP
+Both scripts turn on
+.B shwordsplit
+.RB ( esh (1)),
+so that
+.B $daemons
+splits into words.
+.SH FILES
+.TP
+.I /etc/rc.conf
+The settings.
+.TP
+.IR /etc/rc.local ", " /etc/rc.shutdown.local
+Your additions (not installed).
+.TP
+.IR /var/log/ name .log
+Each daemon's output.
+.SH EXAMPLES
+To start the web server and remote logins at boot, put in
+.IR /etc/rc.conf :
+.PP
+.EX
+daemons="httpd rshd"
+rshd_flags="\-p 23"
+.EE
+.SH SEE ALSO
+.BR init (8),
+.BR rc.conf (5),
+.BR esh (1),
+.BR httpd (8),
+.BR rshd (8),
+.BR echod (8)
