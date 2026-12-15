@@ -75,7 +75,7 @@ The system is a single-user teaching OS running in a VM, but it does have users 
   - `shutdown(SHUT_WR)` in SYN_SENT is ignored.
   - ECONNRESET is reported as EPIPE, and `SO_ERROR` doesn't clear.
 - **Network logging:** `net_log` levels don't match the kernel's log levels (TCP state changes need `log=net:trace`; level 5 can't print).
-- **Terminal:** `TIOCSPGRP`/`TIOCSCTTY` are not validated, and there are no pseudo-terminals.
+- **Terminal:** `TIOCSPGRP`/`TIOCSCTTY` are not validated; pseudo-terminal slaves are not given to their user (`grantpt` does nothing).
 - **Filesystem:**
   - Pipes ignore `O_NONBLOCK`.
   - `getdents64` truncates 59-byte names.

@@ -1,0 +1,78 @@
+.TH OPENPTY 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+openpty, forkpty, login_tty \- pseudo-terminal helpers
+.SH SYNOPSIS
+.nf
+.B #include <pty.h>
+.PP
+.BI "int openpty(int *" master ", int *" slave ", char *" name ,
+.BI "            const struct termios *" t ", const struct winsize *" ws );
+.BI "pid_t forkpty(int *" master ", char *" name ,
+.BI "              const struct termios *" t ", const struct winsize *" ws );
+.PP
+.B #include <utmp.h>
+.PP
+.BI "int login_tty(int " fd );
+.fi
+.SH DESCRIPTION
+.B openpty
+opens a free pseudo-terminal pair
+.RB ( pty (4)),
+unlocks it and opens its slave, both with
+.BR O_NOCTTY ,
+and stores the descriptors in
+.I *master
+and
+.IR *slave .
+If
+.I name
+is not NULL the slave's path is copied to it (16 bytes are enough).
+If
+.I t
+or
+.I ws
+is not NULL the slave gets those settings or that size.
+.PP
+.B login_tty
+makes
+.I fd
+(a terminal) the controlling terminal of a new session: it calls
+.BR setsid ,
+.B TIOCSCTTY
+and
+.BR tcsetpgrp ,
+makes
+.I fd
+the standard input, output and error, and closes it.
+.PP
+.B forkpty
+calls
+.B openpty
+and
+.BR fork ;
+the child closes the master and calls
+.B login_tty
+on the slave (it exits with status 1 if that fails), and the parent
+closes the slave.
+.SH RETURN VALUE
+.B openpty
+and
+.B login_tty
+return 0, or \-1 with
+.I errno
+set.
+.B forkpty
+returns 0 in the child, the child's pid in the parent, or \-1.
+.SH EXAMPLES
+See
+.BR pty (4).
+.SH SEE ALSO
+.BR posix_openpt (3),
+.BR pty (4),
+.BR setsid (2),
+.BR telnetd (8)
+.SH BUGS
+.B forkpty
+gives no sign in the parent when the child's
+.B login_tty
+fails, beyond the child's exit status.

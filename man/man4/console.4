@@ -15,7 +15,8 @@ QEMU connects it to the terminal it was started from
 .RB ( \-nographic ),
 so what you type there is the console's input and the console's output
 appears there.
-It is the only terminal Eunuchs has.
+Remote logins use pseudo-terminals instead
+.RB ( pty (4)).
 .PP
 .I /dev/console
 and
@@ -112,10 +113,7 @@ flags, the line being edited and the counters
 .BR monitor (7),
 .BR bootparam (7)
 .SH BUGS
-There is one terminal: no pseudo-terminals and no other serial lines, so
-sessions started by
-.BR rshd (8)
-have no terminal at all.
+There are no other serial lines.
 .PP
 Output is polled with interrupts off, 256 bytes at a time, so a large write
 delays interrupts on its CPU while the UART drains.

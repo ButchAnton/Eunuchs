@@ -704,7 +704,7 @@ def main():
         ("ifconfig lo", "inet 127.0.0.1"),
         ("httpd 2>&1 | tr a-z A-Z", "HTTPD: PORT 80:"),
         ("echod 2>&1 | tr a-z A-Z", "ECHOD: PORT 7:"),
-        ("rshd 2>&1 | tr a-z A-Z", "RSHD: PORT 23:"),
+        ("rshd 2>&1 | tr a-z A-Z", "RSHD: PORT 514:"),
         ("exit", None),
         # kinstall: --rollback refuses a non-kernel and leaves no .new files
         ("cp /bin/hello /boot.old/kernel.elf && kinstall --rollback; echo rc=$?", "not rolling back", False),
@@ -1033,6 +1033,41 @@ def main():
         ("stty size", "10 40"),
     ])
 
+    # Pseudo-terminals: tests/guest/ptytest.c (from a 9p share) checks
+    # openpty, the slave's line discipline, the size, locking, EIO and the
+    # hangup of forkpty's child; then a telnet login over the loopback
+    # (telnetd, telnet with ^X as its escape since ^] is the monitor's): the
+    # session is on /dev/ttyp0 with the console's size, ^C reaches its job,
+    # a console resize reaches it, and quitting the client hangs it up,
+    # background job included, and frees the pair.
+    pty_share = os.path.join(build, "test-pty")
+    shutil.rmtree(pty_share, ignore_errors=True)
+    os.makedirs(pty_share)
+    shutil.copy(os.path.join(ROOT, "tests", "guest", "ptytest.c"), pty_share)
+    guest = "guest@eunuchs:~% "
+    interactive("pseudo-terminals", [
+        ("tcc -o /tmp/pt /mnt/host/ptytest.c && /tmp/pt", "PTY PASS", True, 60),
+        ("ls -l /dev/ptmx | cut -c1-10", "crw-rw-rw-"),
+        ("telnetd & sleep 1", "telnetd: telnet on port 23"),
+        ("telnet -e ^X localhost", "Escape character is '^X'.", False),
+        (None, "login: ", False),
+        ("guest", guest, False),
+        ("tty", "/dev/ttyp0", False), (None, guest, False),
+        ("stty size", "24 80", False), (None, guest, False),
+        ("echo n=$(who | grep -c 'guest *ttyp0 .*(127.0.0.1)')", "n=1", False), (None, guest, False),
+        ("sleep 30", None, False),
+        (b"\x03", guest, False),
+        (b"\x1b[8;33;102t", None, False),
+        ("stty size", "33 102", False), (None, guest, False),
+        ("sleep 300 &", guest, False),
+        (b"\x18", "telnet> ", False),
+        ("quit", "Connection closed."),
+        ("sleep 1; echo n=$(ps -ef | grep -v grep | grep -c 'sleep 300') p=$(ls /dev | grep -c ttyp)", "n=0 p=0"),
+        ("last guest | head -1 | grep -c 'ttyp0 *127.0.0.1'", "1\r\n"),
+        ("stty sane; echo n=$(who | grep -c ttyp)", "n=0"),
+    ], extra=["-fsdev", "local,id=pty,path=%s,security_model=none" % pty_share,
+              "-device", "virtio-9p-device,fsdev=pty,mount_tag=host"])
+
     # Logins and accounts: passwords in /etc/shadow (SHA-256 crypt), login,
     # su and passwd (setuid root), useradd and userdel, supplementary groups,
     # who, last; init s (single-user) and back, with /etc/rc starting a
@@ -1129,7 +1164,7 @@ def main():
         ("exit", None),
         ("shutdown -x", "usage: shutdown"),
         ("shutdown -r 25:00", "bad time"),
-        ("shutdown -r +5 back soon", "scheduled reboot at"),
+        ("shutdown -r +5 back soon", "scheduled reboot at", False),   # (wall and the prompt race)
         (None, "going down for reboot in 5 minutes!", False),
         ("shutdown now", "already pending"),
         ("shutdown -c", "has been cancelled"),

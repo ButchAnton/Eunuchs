@@ -83,6 +83,23 @@ Store the number of bytes waiting to be read (an
 .BR int )
 at
 .IR arg .
+.SS Pseudo-terminals
+A pseudo-terminal's slave takes the requests above.
+Its master
+.RI ( /dev/ptmx )
+takes
+.B TIOCGPTN
+(the pair's number),
+.B TIOCSPTLCK
+(lock or unlock the slave),
+.BR TIOCGWINSZ ,
+.B TIOCSWINSZ
+and
+.B TCGETS
+(the slave's), and
+.B FIONREAD
+(output waiting to be read)
+.RB ( pty (4)).
 .SS Sockets
 Any socket
 .RB ( socket (2))

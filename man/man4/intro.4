@@ -24,8 +24,15 @@ like any other file.
 lists them:
 .TP
 .BR console ", " tty0
-The system console: the serial port, and the only terminal
+The system console: the serial port
 .RB ( console (4)).
+.TP
+.BR ptmx ", " ttyp0 " ... " ttypf
+Pseudo-terminals: opening
+.B ptmx
+gives a new pair's master, and its slave appears as
+.BI ttyp N
+.RB ( pty (4)).
 .TP
 .B tty
 The controlling terminal of the process that opens it; the line

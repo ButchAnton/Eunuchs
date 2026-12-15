@@ -191,6 +191,8 @@ struct termios {
 #define TIOCINQ    FIONREAD
 #define TIOCNOTTY  0x5422
 #define TIOCGSID   0x5429
+#define TIOCGPTN   0x80045430       /* a pty master's number N (/dev/ttypN) */
+#define TIOCSPTLCK 0x40045431       /* lock (1) or unlock (0) a pty's slave */
 
 struct winsize {
     uint16_t ws_row, ws_col, ws_xpixel, ws_ypixel;

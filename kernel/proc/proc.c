@@ -806,8 +806,10 @@ void proc_exit(int status)
         signal_send_locked(p->tracer, SIGCHLD, p->pid);
         wake_up(&p->tracer->child_wq);
     }
-    if (wake_init && initproc)
+    if (wake_init && initproc) {        /* zombies it inherited: init waits for SIGCHLD */
+        signal_send_locked(initproc, SIGCHLD, 0);
         wake_up(&initproc->child_wq);
+    }
     wake_up(&p->exit_wq);
     current->proc = NULL;
     spin_unlock_irqrestore(&proc_lock, flags);

@@ -1,5 +1,6 @@
 /*
- * TTY: the line discipline for the console, plus job control.
+ * TTY: the line discipline for the console and the pseudo-terminals, plus
+ * job control.
  *
  * Input (from the UART interrupt), in the order POSIX gives:
  *   - ISTRIP; IGNCR, ICRNL and INLCR translate or drop CR and NL.
@@ -40,6 +41,12 @@
  * Speed, character size, parity and the delays are kept and reported but
  * change nothing: the line is QEMU's virtual UART.
  *
+ * Pseudo-terminals (at the end): opening /dev/ptmx gives the master side of a
+ * free pair; its slave, /dev/ttypN, is a tty like the console whose output
+ * goes to a buffer the master reads, and what the master writes is the
+ * slave's input. Size reports are only looked for on the console (a pty's
+ * master sets the size with TIOCSWINSZ).
+ *
  * Debugging: `tty` in the monitor and /proc/tty show the termios flags, the
  * size, the foreground group and session, the line being edited and queued
  * input.
@@ -67,6 +74,8 @@
 #define Q_EOF   0x100           /* end of a line committed with VEOF (no character) */
 #define Q_DELIM 0x200           /* with a character: VEOL or VEOL2, which ends a line */
 
+struct pty;
+
 struct tty {
     spinlock_t lock;
     struct termios t;
@@ -92,7 +101,65 @@ struct tty {
     char rep[16];               /* a size report being recognised */
     int rep_len;
     u64 in, out, dropped, sigs, resizes;
+    struct pty *pty;            /* a pty's slave side; NULL: the console */
+    bool hungup;                /* the pty's master was closed */
 };
+
+#define NPTY_BUF 4096           /* a pty's output, waiting for the master to read it */
+
+struct pty {
+    struct tty tty;
+    int n;                      /* /dev/ttypN */
+    bool used, master, locked;
+    int slaves;                 /* open files on the slave side */
+    bool slave_opened;          /* (the master reads EIO once the last is closed) */
+    u8 out[NPTY_BUF];
+    u32 ohead, otail;
+    struct waitqueue mread;     /* master readers: output to read */
+    struct waitqueue mwrite;    /* master writers: room in the slave's input */
+    struct waitqueue swrite;    /* slave writers: room in out[] */
+};
+
+static struct pty ptys[NPTY];
+static spinlock_t pty_lock = SPINLOCK_INIT("pty");
+
+static u32 pty_room(struct pty *pt) { return NPTY_BUF - (pt->ohead - pt->otail); }
+
+/* Output bytes, processed already: to the UART, or to a pty's buffer (what
+   does not fit is dropped; writers wait for room first). Under tty->lock. */
+static void tty_emit(struct tty *tty, const char *s, int n)
+{
+    struct pty *pt = tty->pty;
+    if (!pt) {
+        console_write_raw_locked(s, n);
+        return;
+    }
+    if (!pt->master)
+        return;
+    for (int i = 0; i < n; i++) {
+        if (!pty_room(pt)) {
+            tty->dropped += n - i;
+            break;
+        }
+        pt->out[pt->ohead++ % NPTY_BUF] = (u8)s[i];
+    }
+}
+
+/* After output to a pty (outside the lock): wake its master's readers. */
+static void tty_kick(struct tty *tty)
+{
+    if (tty->pty)
+        wake_up(&tty->pty->mread);
+}
+
+/* The tty an open file is on: the console unless it is a pty's slave or
+   /dev/tty (whose open records the tty in f->priv). */
+static struct tty console_tty;
+
+static struct tty *ftty(struct file *f)
+{
+    return f && f->priv ? (struct tty *)f->priv : &console_tty;
+}
 
 static struct tty console_tty = {
     .lock = SPINLOCK_INIT("tty"),
@@ -126,9 +193,12 @@ static void tty_defaults(struct tty *tty)
     t->c_cc[VLNEXT] = 0x16;     /* ^V */
 }
 
+void pty_init(void);
+
 void tty_init(void)
 {
     tty_defaults(&console_tty);
+    pty_init();
 }
 
 struct tty *tty_console(void) { return &console_tty; }
@@ -208,13 +278,13 @@ static void echo_out(struct tty *tty, const char *s, int len)
     int n = 0;
     for (int i = 0; i < len; i++) {
         if (n > (int)sizeof(buf) - 16) {
-            console_write_raw_locked(buf, n);
+            tty_emit(tty, buf, n);
             n = 0;
         }
         n += opost(tty, s[i], buf + n);
     }
     if (n)
-        console_write_raw_locked(buf, n);
+        tty_emit(tty, buf, n);
 }
 
 static void echo_str(struct tty *tty, const char *s) { echo_out(tty, s, (int)strlen(s)); }
@@ -586,6 +656,7 @@ static void after_input(struct tty *tty, int sig, int sigpgrp, int winch)
     if (winch)
         signal_send_pgrp(winch, SIGWINCH, 0);
     wake_up(&tty->rwait);
+    tty_kick(tty);
 }
 
 /* Run the kept characters rep[0..n) through as ordinary input. */
@@ -603,15 +674,14 @@ static int release_report(struct tty *tty)
     return sig;
 }
 
-/* One input character, from the UART interrupt. */
-void tty_input(char c)
+/* One input character: from the UART interrupt, or a pty's master. */
+static void tty_input_on(struct tty *tty, char c)
 {
-    struct tty *tty = &console_tty;
     int sig = 0, winch = 0, sigpgrp = 0;
 
     unsigned long flags = spin_lock_irqsave(&tty->lock);
     tty->in++;
-    if (!tty->lnext && (tty->rep_len || c == '\033')) {
+    if (!tty->pty && !tty->lnext && (tty->rep_len || c == '\033')) {
         int r = report_step(tty, c);
         if (r == 2)
             winch = apply_report(tty);
@@ -629,6 +699,8 @@ out:
     spin_unlock_irqrestore(&tty->lock, flags);
     after_input(tty, sig, sigpgrp, winch);
 }
+
+void tty_input(char c) { tty_input_on(&console_tty, c); }
 
 /* The end of a burst: a kept prefix short enough to be a key (ESC, ESC [,
    ESC [ 8) goes on as input now, so the ESC key is never delayed. */
@@ -663,6 +735,8 @@ static u32 queued(struct tty *tty)
 
 static bool readable(struct tty *tty)
 {
+    if (tty->hungup)
+        return true;
     if (tty->t.c_lflag & ICANON)
         return tty->delims > 0;
     return tty->qhead != tty->qtail;
@@ -670,7 +744,7 @@ static bool readable(struct tty *tty)
 
 static long tty_read(struct file *f, void *buf, size_t n, bool user)
 {
-    struct tty *tty = &console_tty;
+    struct tty *tty = ftty(f);
     long r = job_control(tty, SIGTTIN);
     if (r)
         return r;
@@ -734,6 +808,8 @@ static long tty_read(struct file *f, void *buf, size_t n, bool user)
             break;
     }
     spin_unlock_irqrestore(&tty->lock, flags);
+    if (tty->pty)
+        wake_up(&tty->pty->mwrite);
     if (user ? copy_to_user((uintptr_t)buf, tmp, got) : (memcpy(buf, tmp, got), 0))
         return -EFAULT;
     return got;
@@ -743,8 +819,10 @@ static long tty_read(struct file *f, void *buf, size_t n, bool user)
 
 static long tty_write(struct file *f, const void *buf, size_t n, bool user)
 {
-    (void)f;
-    struct tty *tty = &console_tty;
+    struct tty *tty = ftty(f);
+    struct pty *pt = tty->pty;
+    if (tty->hungup)
+        return -EIO;
     if (tty->t.c_lflag & TOSTOP) {
         long r = job_control(tty, SIGTTOU);
         if (r)
@@ -758,6 +836,13 @@ static long tty_write(struct file *f, const void *buf, size_t n, bool user)
             if (wait_event_interruptible(&tty->owait, !tty->stopped))
                 return done ? (long)done : -ERESTARTSYS;
         }
+        if (pt && pty_room(pt) < sizeof(outb)) {   /* wait for the master to read */
+            current->wait_what = "pty output";
+            if (wait_event_interruptible(&pt->swrite, pty_room(pt) >= sizeof(outb) || tty->hungup))
+                return done ? (long)done : -ERESTARTSYS;
+            if (tty->hungup)
+                return done ? (long)done : -EIO;
+        }
         size_t c = MIN(n - done, sizeof(in));
         if (user ? copy_from_user(in, (uintptr_t)buf + done, c)
                  : (memcpy(in, (const u8 *)buf + done, c), 0))
@@ -766,10 +851,17 @@ static long tty_write(struct file *f, const void *buf, size_t n, bool user)
         int m = 0;
         for (size_t i = 0; i < c; i++)
             m += opost(tty, in[i], outb + m);
-        bool discard = tty->t.c_lflag & FLUSHO;
+        if (!(tty->t.c_lflag & FLUSHO)) {
+            if (pt)
+                tty_emit(tty, outb, m);
+            else {
+                spin_unlock_irqrestore(&tty->lock, flags);
+                console_write_raw_locked(outb, m);
+                flags = spin_lock_irqsave(&tty->lock);
+            }
+        }
         spin_unlock_irqrestore(&tty->lock, flags);
-        if (!discard)
-            console_write_raw_locked(outb, m);
+        tty_kick(tty);
         done += c;
     }
     tty->out += n;
@@ -780,8 +872,7 @@ static long tty_write(struct file *f, const void *buf, size_t n, bool user)
 
 static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
 {
-    (void)f;
-    struct tty *tty = &console_tty;
+    struct tty *tty = ftty(f);
     struct proc *p = current_proc();
     long r;
     switch (req) {
@@ -832,7 +923,7 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
         case TCION: {
             char c = (char)tty->t.c_cc[arg == TCIOFF ? VSTOP : VSTART];
             if (c)
-                console_write_raw_locked(&c, 1);
+                tty_emit(tty, &c, 1);
             break;
         }
         default:
@@ -841,6 +932,7 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
         }
         spin_unlock_irqrestore(&tty->lock, flags);
         wake_up(&tty->owait);
+        tty_kick(tty);
         return 0;
     }
     case TCFLSH: {
@@ -865,8 +957,9 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
             return -EPERM;
         if (copy_from_user(&c, arg, 1))
             return -EFAULT;
-        tty_input(c);
-        tty_input_end();
+        tty_input_on(tty, c);
+        if (!tty->pty)
+            tty_input_end();
         return 0;
     }
     case TIOCGPGRP:
@@ -928,8 +1021,8 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
  */
 void tty_session_exit(struct proc *leader)
 {
-    struct tty *tty = &console_tty;
-    if (leader->ctty != tty || tty->sid != leader->sid)
+    struct tty *tty = leader->ctty;
+    if (!tty || tty->sid != leader->sid)
         return;
     int pgrp = tty->pgrp;
     unsigned long flags = spin_lock_irqsave(&tty->lock);
@@ -958,15 +1051,292 @@ void tty_set_ctty(struct proc *p)
 
 static u32 tty_poll(struct file *f, struct poll_table *pt)
 {
-    (void)f;
-    struct tty *tty = &console_tty;
+    struct tty *tty = ftty(f);
     poll_wait(pt, &tty->rwait);
     poll_wait(pt, &tty->owait);
-    return (readable(tty) ? POLLIN : 0) | (tty->stopped ? 0 : POLLOUT);
+    if (tty->pty)
+        poll_wait(pt, &tty->pty->swrite);
+    if (tty->hungup)
+        return POLLIN | POLLHUP;
+    bool room = !tty->pty || pty_room(tty->pty) >= 1024;
+    return (readable(tty) ? POLLIN : 0) | (!tty->stopped && room ? POLLOUT : 0);
 }
 
+static void tty_close(struct file *f);
+
 const struct chr_ops tty_ops = { .read = tty_read, .write = tty_write, .ioctl = tty_ioctl,
-                                 .poll = tty_poll };
+                                 .poll = tty_poll, .close = tty_close };
+
+const char *tty_name(struct tty *tty)
+{
+    static const char names[NPTY][6] = { "ttyp0", "ttyp1", "ttyp2", "ttyp3", "ttyp4", "ttyp5",
+        "ttyp6", "ttyp7", "ttyp8", "ttyp9", "ttypa", "ttypb", "ttypc", "ttypd", "ttype", "ttypf" };
+    return !tty ? "-" : tty->pty ? names[tty->pty->n] : "console";
+}
+
+/* ---- pseudo-terminals ---- */
+
+/*
+ * A pair is in use from the open of /dev/ptmx until both sides are closed.
+ * The slave can be opened only while the master is open and unlocked
+ * (TIOCSPTLCK 0, unlockpt). Closing the master hangs up the slave: its
+ * session's foreground group and leader get SIGHUP (the group SIGCONT too),
+ * reads return end of file and writes EIO. Once every slave file is closed,
+ * master reads return EIO. Lock order: pty_lock, then a tty's lock or
+ * proc_lock.
+ */
+
+#define PTM_ROOM (QUEUE - 256)      /* master writes wait above this much queued input */
+
+void pty_init(void)
+{
+    for (int i = 0; i < NPTY; i++) {
+        struct pty *pt = &ptys[i];
+        pt->n = i;
+        pt->tty.pty = pt;
+        spin_init(&pt->tty.lock, "pty-tty");
+        waitqueue_init(&pt->tty.rwait, "tty-read");
+        waitqueue_init(&pt->tty.owait, "tty-stopped");
+        waitqueue_init(&pt->mread, "pty-master-read");
+        waitqueue_init(&pt->mwrite, "pty-master-write");
+        waitqueue_init(&pt->swrite, "pty-output");
+    }
+}
+
+/* A pair being handed out: as new (under pty_lock). */
+static void pty_reset(struct pty *pt)
+{
+    struct tty *tty = &pt->tty;
+    tty_defaults(tty);
+    tty->line_len = 0;
+    tty->qhead = tty->qtail = 0;
+    tty->delims = 0;
+    tty->sid = tty->pgrp = 0;
+    tty->ws = (struct winsize){ 24, 80, 0, 0 };
+    tty->stopped = tty->lnext = tty->hungup = false;
+    tty->column = tty->canon_column = 0;
+    tty->rep_len = 0;
+    tty->in = tty->out = tty->dropped = tty->sigs = tty->resizes = 0;
+    pt->ohead = pt->otail = 0;
+    pt->slaves = 0;
+    pt->slave_opened = false;
+    pt->locked = true;
+}
+
+/* Both sides closed (under pty_lock): free, and no process keeps it as its
+   controlling terminal (the next user of the pair would get them). */
+static void pty_release(struct pty *pt)
+{
+    unsigned long flags = spin_lock_irqsave(&proc_lock);
+    struct proc *p;
+    list_for_each_entry(p, &all_procs, all_node)
+        if (p->ctty == &pt->tty)
+            p->ctty = NULL;
+    spin_unlock_irqrestore(&proc_lock, flags);
+    pt->used = false;
+}
+
+bool pty_in_use(int n) { return n >= 0 && n < NPTY && ptys[n].used; }
+
+static int ptm_open(struct file *f)
+{
+    unsigned long flags = spin_lock_irqsave(&pty_lock);
+    for (int i = 0; i < NPTY; i++) {
+        struct pty *pt = &ptys[i];
+        if (pt->used)
+            continue;
+        pty_reset(pt);
+        pt->used = pt->master = true;
+        spin_unlock_irqrestore(&pty_lock, flags);
+        f->priv = &pt->tty;
+        return 0;
+    }
+    spin_unlock_irqrestore(&pty_lock, flags);
+    return -EAGAIN;
+}
+
+static bool ptm_readable(struct pty *pt)
+{
+    return pt->ohead != pt->otail || (pt->slave_opened && !pt->slaves);
+}
+
+static long ptm_read(struct file *f, void *buf, size_t n, bool user)
+{
+    struct tty *tty = ftty(f);
+    struct pty *pt = tty->pty;
+    if (!n)
+        return 0;
+    if (!ptm_readable(pt)) {
+        if (f->flags & O_NONBLOCK)
+            return -EAGAIN;
+        current->wait_what = "pty master read";
+        if (wait_event_interruptible(&pt->mread, ptm_readable(pt)))
+            return -ERESTARTSYS;
+    }
+    u8 tmp[512];
+    size_t got = 0;
+    n = MIN(n, sizeof(tmp));
+    unsigned long flags = spin_lock_irqsave(&tty->lock);
+    while (got < n && pt->otail != pt->ohead)
+        tmp[got++] = pt->out[pt->otail++ % NPTY_BUF];
+    spin_unlock_irqrestore(&tty->lock, flags);
+    if (!got)
+        return -EIO;                    /* the slave side was closed */
+    wake_up(&pt->swrite);
+    if (user ? copy_to_user((uintptr_t)buf, tmp, got) : (memcpy(buf, tmp, got), 0))
+        return -EFAULT;
+    return got;
+}
+
+/* What the master writes is typed on the slave. */
+static long ptm_write(struct file *f, const void *buf, size_t n, bool user)
+{
+    struct tty *tty = ftty(f);
+    struct pty *pt = tty->pty;
+    char in[128];
+    size_t done = 0;
+    while (done < n) {
+        if (queued(tty) > PTM_ROOM) {
+            if (f->flags & O_NONBLOCK)
+                return done ? (long)done : -EAGAIN;
+            current->wait_what = "pty master write";
+            if (wait_event_interruptible(&pt->mwrite, queued(tty) <= PTM_ROOM))
+                return done ? (long)done : -ERESTARTSYS;
+        }
+        size_t c = MIN(n - done, sizeof(in));
+        if (user ? copy_from_user(in, (uintptr_t)buf + done, c)
+                 : (memcpy(in, (const u8 *)buf + done, c), 0))
+            return done ? (long)done : -EFAULT;
+        for (size_t i = 0; i < c; i++)
+            tty_input_on(tty, in[i]);
+        done += c;
+    }
+    return n;
+}
+
+static long ptm_ioctl(struct file *f, unsigned long req, uintptr_t arg)
+{
+    struct tty *tty = ftty(f);
+    struct pty *pt = tty->pty;
+    switch (req) {
+    case TIOCGPTN:
+        return copy_to_user(arg, &pt->n, sizeof(int));
+    case TIOCSPTLCK: {
+        int v;
+        if (copy_from_user(&v, arg, sizeof(v)))
+            return -EFAULT;
+        pt->locked = v != 0;
+        return 0;
+    }
+    case FIONREAD: {
+        int k = (int)(pt->ohead - pt->otail);
+        return copy_to_user(arg, &k, sizeof(k));
+    }
+    case TCGETS:
+    case TIOCGWINSZ:
+    case TIOCSWINSZ:                    /* the slave's (SIGWINCH to its foreground) */
+        return tty_ioctl(f, req, arg);
+    }
+    return -ENOTTY;
+}
+
+static u32 ptm_poll(struct file *f, struct poll_table *ptab)
+{
+    struct tty *tty = ftty(f);
+    struct pty *pt = tty->pty;
+    poll_wait(ptab, &pt->mread);
+    poll_wait(ptab, &pt->mwrite);
+    u32 m = queued(tty) <= PTM_ROOM ? POLLOUT : 0;
+    if (pt->ohead != pt->otail)
+        m |= POLLIN;
+    if (pt->slave_opened && !pt->slaves)
+        m |= POLLIN | POLLHUP;
+    return m;
+}
+
+static void ptm_close(struct file *f)
+{
+    struct tty *tty = ftty(f);
+    struct pty *pt = tty->pty;
+    unsigned long flags = spin_lock_irqsave(&tty->lock);
+    int sid = tty->sid, pgrp = tty->pgrp;
+    tty->hungup = true;
+    tty->sid = tty->pgrp = 0;
+    spin_unlock_irqrestore(&tty->lock, flags);
+    wake_up(&tty->rwait);
+    wake_up(&tty->owait);
+    wake_up(&pt->swrite);
+    if (pgrp) {
+        signal_send_pgrp(pgrp, SIGHUP, 0);
+        signal_send_pgrp(pgrp, SIGCONT, 0);
+    }
+    if (sid && sid != pgrp)
+        signal_send_pgrp(sid, SIGHUP, 0);
+    flags = spin_lock_irqsave(&pty_lock);
+    pt->master = false;
+    if (!pt->slaves)
+        pty_release(pt);
+    spin_unlock_irqrestore(&pty_lock, flags);
+}
+
+/* /dev/ttypN (devfs keeps N in the inode). */
+static int pts_open(struct file *f)
+{
+    struct pty *pt = &ptys[f->ip->u.data[0] % NPTY];
+    unsigned long flags = spin_lock_irqsave(&pty_lock);
+    if (!pt->used || !pt->master || pt->locked) {
+        spin_unlock_irqrestore(&pty_lock, flags);
+        return -EIO;
+    }
+    pt->slaves++;
+    pt->slave_opened = true;
+    spin_unlock_irqrestore(&pty_lock, flags);
+    f->priv = &pt->tty;
+    return 0;
+}
+
+/* /dev/tty: the caller's controlling terminal. */
+int tty_open_ctty(struct file *f)
+{
+    struct proc *p = current_proc();
+    if (p && !p->ctty)
+        return -ENXIO;
+    struct tty *tty = p ? p->ctty : &console_tty;
+    struct pty *pt = tty->pty;
+    if (pt) {
+        unsigned long flags = spin_lock_irqsave(&pty_lock);
+        if (!pt->used || !pt->master) {
+            spin_unlock_irqrestore(&pty_lock, flags);
+            return -ENXIO;
+        }
+        pt->slaves++;
+        spin_unlock_irqrestore(&pty_lock, flags);
+        f->priv = tty;
+    }
+    f->cops = &tty_ops;
+    return 0;
+}
+
+static void tty_close(struct file *f)
+{
+    struct tty *tty = f->priv;
+    if (!tty || !tty->pty)
+        return;
+    struct pty *pt = tty->pty;
+    unsigned long flags = spin_lock_irqsave(&pty_lock);
+    bool last = --pt->slaves == 0;
+    if (last && !pt->master)
+        pty_release(pt);
+    spin_unlock_irqrestore(&pty_lock, flags);
+    if (last)
+        wake_up(&pt->mread);
+}
+
+const struct chr_ops ptmx_ops = { .open = ptm_open, .read = ptm_read, .write = ptm_write,
+                                  .ioctl = ptm_ioctl, .poll = ptm_poll, .close = ptm_close };
+const struct chr_ops pts_ops = { .open = pts_open, .read = tty_read, .write = tty_write,
+                                 .ioctl = tty_ioctl, .poll = tty_poll, .close = tty_close };
+
 
 /* ---- debugging ---- */
 
@@ -1007,4 +1377,13 @@ void tty_print(print_fn print)
     print("  in %lu, out %lu, dropped %lu, signals sent %lu, size changes %lu\n",
           (unsigned long)tty->in, (unsigned long)tty->out, (unsigned long)tty->dropped,
           (unsigned long)tty->sigs, (unsigned long)tty->resizes);
+    for (int i = 0; i < NPTY; i++) {
+        struct pty *pt = &ptys[i];
+        if (!pt->used)
+            continue;
+        print("%s: session %d, foreground process group %d, %d rows, %d columns, master %s, "
+              "%d slave files, %u bytes for the master%s\n", tty_name(&pt->tty), pt->tty.sid,
+              pt->tty.pgrp, pt->tty.ws.ws_row, pt->tty.ws.ws_col, pt->master ? "open" : "closed",
+              pt->slaves, pt->ohead - pt->otail, pt->tty.hungup ? ", hung up" : "");
+    }
 }

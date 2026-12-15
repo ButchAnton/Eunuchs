@@ -1,6 +1,7 @@
 /*
  * devfs, mounted on /dev: console, null, zero, kmsg (kernel log snapshot),
- * disk0, disk1 (whole disks) and disk0p1... (their partitions), read-only.
+ * disk0, disk1 (whole disks) and disk0p1... (their partitions), read-only;
+ * ptmx and the slaves of the pseudo-terminals in use, ttyp0-ttypf.
  */
 #define LOG_SUBSYS SUBSYS_VFS
 #include <console.h>
@@ -14,7 +15,10 @@
 #include <virtio.h>
 
 enum { DEV_ROOT = 1, DEV_CONSOLE, DEV_NULL, DEV_ZERO, DEV_KMSG, DEV_DISK0, DEV_TTY, DEV_TTY0,
-       DEV_DISK1, DEV_MAX, DEV_VOL = DEV_MAX, DEV_END = DEV_VOL + MAX_VOLUMES };
+       DEV_DISK1, DEV_PTMX, DEV_MAX, DEV_PTS = DEV_MAX, DEV_VOL = DEV_PTS + NPTY,
+       DEV_END = DEV_VOL + MAX_VOLUMES };
+
+static bool is_pts(u32 ino) { return ino >= DEV_PTS && ino < DEV_VOL; }
 
 /* disk0, disk1: which whole disk, or -1 */
 static int disk_of(u32 ino)
@@ -37,6 +41,8 @@ static bool is_disk(u32 ino) { return disk_of(ino) >= 0 || ino >= DEV_VOL; }
 /* Devices that exist (a disk device only if that disk is attached). */
 static bool dev_exists(u32 ino)
 {
+    if (is_pts(ino))
+        return pty_in_use((int)(ino - DEV_PTS));
     if (ino >= DEV_VOL)
         return vol_of(ino) >= 0;
     int d = disk_of(ino);
@@ -63,14 +69,7 @@ static long out(void *dst, const void *src, size_t n, bool user)
 }
 
 /* /dev/tty: the caller's controlling terminal. */
-static int ctty_open(struct file *f)
-{
-    struct proc *p = current_proc();
-    if (p && !p->ctty)
-        return -ENXIO;
-    f->cops = &tty_ops;
-    return 0;
-}
+static int ctty_open(struct file *f) { return tty_open_ctty(f); }
 
 static long null_rd(struct file *f, void *b, size_t n, bool u) { (void)f, (void)b, (void)n, (void)u; return 0; }
 static long sink_wr(struct file *f, const void *b, size_t n, bool u) { (void)f, (void)b, (void)u; return n; }
@@ -163,10 +162,17 @@ static const struct {
     [DEV_KMSG]    = { "kmsg", &kmsg_ops, 0444 },
     [DEV_DISK0]   = { "disk0", &disk_ops, 0440 },
     [DEV_DISK1]   = { "disk1", &disk_ops, 0440 },
+    [DEV_PTMX]    = { "ptmx", &ptmx_ops, 0666 },
 };
+
+static bool has_name(u32 ino) { return ino >= DEV_MAX || devs[ino].name; }
 
 static const char *dev_name(u32 ino)
 {
+    static const char pts[NPTY][6] = { "ttyp0", "ttyp1", "ttyp2", "ttyp3", "ttyp4", "ttyp5",
+        "ttyp6", "ttyp7", "ttyp8", "ttyp9", "ttypa", "ttypb", "ttypc", "ttypd", "ttype", "ttypf" };
+    if (is_pts(ino))
+        return pts[ino - DEV_PTS];
     return ino >= DEV_VOL ? blk_name(vol_of(ino)) : devs[ino].name;
 }
 
@@ -178,10 +184,17 @@ static int dev_read_inode(struct inode *ip)
         ip->mode = 0755;
         return 0;
     }
-    if (ip->ino >= DEV_END || (ip->ino < DEV_MAX && !devs[ip->ino].name) || !dev_exists(ip->ino))
+    if (ip->ino >= DEV_END || !has_name(ip->ino) || !dev_exists(ip->ino))
         return -ENOENT;
     ip->type = I_CHR;
     ip->nlink = 1;
+    if (is_pts(ip->ino)) {
+        ip->mode = 0620;
+        ip->rdev = ip->ino;
+        ip->cops = &pts_ops;
+        ip->u.data[0] = ip->ino - DEV_PTS;      /* which pair, for pts_open */
+        return 0;
+    }
     ip->mode = ip->ino >= DEV_VOL ? 0440 : devs[ip->ino].mode;
     ip->rdev = ip->ino;
     ip->cops = ip->ino >= DEV_VOL ? &disk_ops : devs[ip->ino].ops;
@@ -196,7 +209,7 @@ static u32 dev_lookup(struct inode *dir, const char *name)
     if (!strcmp(name, ".") || !strcmp(name, ".."))
         return DEV_ROOT;
     for (u32 i = DEV_CONSOLE; i < DEV_END; i++)
-        if (dev_exists(i) && (i >= DEV_VOL || devs[i].name) && !strcmp(name, dev_name(i)))
+        if (has_name(i) && dev_exists(i) && !strcmp(name, dev_name(i)))
             return i;
     return 0;
 }

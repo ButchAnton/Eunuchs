@@ -37,4 +37,6 @@ struct utmp *pututline(const struct utmp *ut);
 /* Append UT to the history file FILE. */
 void updwtmp(const char *file, const struct utmp *ut);
 
+int login_tty(int fd);             /* pty.c */
+
 #endif

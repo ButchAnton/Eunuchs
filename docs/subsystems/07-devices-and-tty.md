@@ -35,7 +35,7 @@ This document covers the hardware-facing half of Eunuchs: the PLIC interrupt rou
 | `kernel/core/console.c` | 84 | Console abstraction over the UART (or SBI before it); UART IRQ handler; `Ctrl-]` to the monitor |
 | `kernel/core/printk.c: console_write_locked` | — | Console output serialized with kernel log lines (used by the TTY) |
 | `kernel/include/console.h` | — | Console and UART prototypes |
-| `kernel/drivers/tty.c` | 982 | Console TTY: line discipline, output processing, termios, VMIN/VTIME, window size and size reports, job control, `tty_ops` |
+| `kernel/drivers/tty.c` | 1389 | TTYs (the console and the pseudo-terminals' slaves): line discipline, output processing, termios, VMIN/VTIME, window size and size reports, job control, `tty_ops`; pty pairs (`ptmx_ops`, `pts_ops`) |
 | `lib/include/uapi/termios.h` | 201 | `struct termios` (Linux layout), every Linux flag, speed and `c_cc` index, ioctl numbers, `struct winsize` |
 | `kernel/include/virtio.h` | 94 | Virtqueue/ring structures, `struct virtio_dev`, transport and block API |
 | `kernel/drivers/virtio.c` | 254 | virtio-mmio transport, feature negotiation, `virtq_*`, `dma_addr`, `/proc/virtio` |
@@ -45,7 +45,8 @@ This document covers the hardware-facing half of Eunuchs: the PLIC interrupt rou
 | `kernel/drivers/virtio_net.c` | 123 | virtio-net as `eth0`: RX buffer posting, TX, IRQ |
 | `kernel/drivers/goldfish_rtc.c` | 21 | `rtc_time_ns` |
 | `kernel/mm/vmm.c: ioremap` | — | Map an MMIO range into the direct map |
-| `kernel/fs/devfs.c` | — | `/dev` filesystem: device table, `/dev/tty` redirection, `kmsg`, whole disks and partitions |
+| `kernel/fs/devfs.c` | — | `/dev` filesystem: device table, `/dev/tty` redirection, `kmsg`, whole disks and partitions, `ptmx` and the `ttypN` slaves in use |
+| `user/lib/pty.c` | — | `posix_openpt`, `grantpt`, `unlockpt`, `ptsname`, `ptsname_r`, `openpty`, `forkpty`, `login_tty` |
 | `kernel/core/fdt.c` (match code) | — | Fills `platform.uart`, `.plic`, `.rtc`, `.virtio[]` from `compatible` strings |
 | `user/lib/libc.c` | — | The termios API: `tcgetattr`, `tcsetattr`, `cfmakeraw`, the speed functions, `tcdrain`, `tcflush`, `tcflow`, `tcsendbreak`, `tcgetpgrp`/`tcsetpgrp`, `tcgetsid`, `tcgetwinsize`/`tcsetwinsize`, `isatty` |
 | `tools/console.py` | — | `make run`'s wrapper: QEMU on a pty, a size report on each Mac window resize |
@@ -194,7 +195,7 @@ Only `VIRTIO_NET_F_MAC` (bit 5) is requested; with no `MRG_RXBUF`, every frame (
 
 ### The TTY
 
-There is exactly one TTY, `console_tty` (`kernel/drivers/tty.c`):
+A `struct tty` (`kernel/drivers/tty.c`) is the console's (`console_tty`) or a pseudo-terminal's slave side (`ptys[n].tty`):
 
 | Field | Meaning |
 |---|---|
@@ -210,6 +211,9 @@ There is exactly one TTY, `console_tty` (`kernel/drivers/tty.c`):
 | `sid`, `pgrp` | Session and foreground process group |
 | `ws` | `struct winsize`, 24 × 80 until the terminal or `TIOCSWINSZ` says otherwise |
 | `in`, `out`, `dropped`, `sigs`, `resizes` | Counters for `tty` / `/proc/tty` |
+| `pty`, `hungup` | The pair it belongs to (NULL: the console); the master was closed |
+
+Every function of the line discipline takes the `struct tty`; a file's is `ftty(f)`: `f->priv` for a pty slave or a `/dev/tty` open (set at open), else the console. Output that has been processed goes through `tty_emit`: to the UART (`console_write_raw_locked`) for the console, or into the pair's `out` ring for a pty.
 
 Two-stage input buffering in canonical mode: characters accumulate in `line` while being edited, and are copied to `q` (`commit_line`) when the line ends. In raw mode characters go straight to `q`. Readers only take from `q`.
 
@@ -355,6 +359,21 @@ User space (`user/lib/libc.c`) maps `tcsetattr` (`TCSANOW`/`TCSADRAIN`/`TCSAFLUS
 - When a session leader that has a controlling terminal exits (`proc_exit` → `tty_session_exit`), the TTY's foreground group gets `SIGHUP` and `SIGCONT`, the TTY's session and group are cleared, and every process of the session loses its `ctty`, so the next login's leader can take the terminal with `TIOCSCTTY`.
 - The shell (`esh`) uses `tcsetpgrp` (`TIOCSPGRP`) to move jobs to the foreground. After a job that stopped or was killed by a signal it restores its saved modes (`TCSETSW`); after one that exited it keeps the terminal's settings as its own, so `stty` changes last (as in bash). While you edit a command line it puts the TTY in raw mode and reads keys with `ppoll` timeouts to tell a lone Escape from an escape sequence ([12-shell.md](12-shell.md#the-line-editor)).
 
+### Pseudo-terminals
+
+`struct pty` (16 of them, `ptys[NPTY]`, static) holds the slave's `struct tty` plus: `n`; `used`, `master` (open), `locked`; `slaves` (open slave files) and `slave_opened`; `out[4096]` with `ohead`/`otail`, what the slave prints, for the master to read; and wait queues `mread` (master readers), `mwrite` (master writers waiting for the slave's input to drain) and `swrite` (slave writers waiting for room in `out`). `pty_lock` guards allocation and the open counts; the rest is under the slave tty's lock.
+
+- **`/dev/ptmx`** (`ptmx_ops`): `ptm_open` takes the first unused pair, resets it (`pty_reset`: `stty sane` settings, 24 × 80, empty queues, locked) and puts its tty in `f->priv`; `EAGAIN` if all 16 are in use.
+- **Master read** (`ptm_read`): waits for `out` to have bytes, takes up to 512 and wakes `swrite`. Once a slave has been opened and every slave file is closed, with `out` empty it returns `-EIO`: the session is over.
+- **Master write** (`ptm_write`): each byte goes through `tty_input_on(tty, c)`, the same input path as a key on the console (signals, echo, canonical editing), except that size reports are only recognised on the console. It waits on `mwrite` while more than `QUEUE - 256` entries are queued (`tty_read` wakes it).
+- **Slave write** (`tty_write`): waits on `swrite` until `out` has room for a whole processed chunk (1 KiB), then `tty_emit`s into `out` and wakes `mread` (`tty_kick`). Echo that does not fit is dropped (`dropped`).
+- **Master ioctls** (`ptm_ioctl`): `TIOCGPTN`, `TIOCSPTLCK`, `FIONREAD` (bytes in `out`); `TCGETS`, `TIOCGWINSZ` and `TIOCSWINSZ` act on the slave (`SIGWINCH` to its foreground group).
+- **`/dev/ttypN`** (`pts_ops`; devfs keeps `N` in `ip->u.data[0]`): `pts_open` fails with `EIO` unless the pair is in use, its master open and unlocked; it counts the open in `slaves`. `/dev/tty` on a pty counts too (`tty_open_ctty`). `tty_close` decrements; the last close wakes `mread`.
+- **Hangup** (`ptm_close`): sets `hungup` and clears the tty's session and group; sends `SIGHUP` and `SIGCONT` to the old foreground group and `SIGHUP` to the session leader's group; wakes the slave's readers and writers. Slave reads then return 0 (`readable` is true when hung up) and writes `-EIO`.
+- **Release**: when neither side is open, `pty_release` clears `ctty` in every process that still had the pair as its controlling terminal (so the pair's next user does not inherit them) and marks it unused; its `/dev/ttypN` disappears.
+
+Lock order: `pty_lock` → a tty lock, and `pty_lock` → `proc_lock` (`pty_release`). Wake-ups happen after the tty lock is dropped.
+
 ### virtio-mmio initialization handshake: `virtio_find`
 
 `virtio_find(id, want, dev)` is `virtio_find_from(0, id, want, dev)`. `virtio_find_from(from, ...)` starts the scan at slot `from` and records the slot it used in `dev->slot`, so a driver can find several devices of one type by calling it again from `dev->slot + 1`. For each slot `i` from `from` in `platform.virtio[]`:
@@ -499,11 +518,13 @@ One interrupt line serves both queues; the handler always checks both.
 | `tty` | 7 | `ctty_ops` | 0666 | The caller's controlling terminal |
 | `tty0` | 8 | `tty_ops` | 0620 | Same console TTY |
 | `disk1` | 9 | `disk_ops` | 0440 | Read-only whole disk 1; present only when `blk_disk_count() > 1` |
-| `disk0p1`, … | 10 + volume | `disk_ops` | 0440 | Read-only partition (`blk_name`); only volumes that are partitions |
+| `ptmx` | 10 | `ptmx_ops` | 0666 | A new pseudo-terminal pair's master |
+| `ttyp0` … `ttypf` | 11 … 26 | `pts_ops` | 0620 | The slaves of the pairs in use (`pty_in_use`) |
+| `disk0p1`, … | 27 + volume | `disk_ops` | 0440 | Read-only partition (`blk_name`); only volumes that are partitions |
 
 `dev_read_inode` marks entries `I_CHR` and sets `ip->cops`; `vfs_open` copies `cops` into the file and calls `cops->open` if present (`kernel/fs/vfs.c`). `read`, `write`, `ioctl`, `poll` and `close` on a file go through `f->cops` (`kernel/fs/file.c`, `do_ioctl`).
 
-- `/dev/tty`: `ctty_open` returns `-ENXIO` if the caller's process has no controlling terminal; otherwise it replaces `f->cops` with `tty_ops`. Its placeholder `read`/`write` exist only so `vfs_open`'s access checks pass. Kernel threads (no process) can open it.
+- `/dev/tty`: `ctty_open` (`tty_open_ctty`) returns `-ENXIO` if the caller's process has no controlling terminal; otherwise it replaces `f->cops` with `tty_ops` and, for a pty, records the tty in `f->priv` and counts the open. Its placeholder `read`/`write` exist only so `vfs_open`'s access checks pass. Kernel threads (no process) can open it.
 - `/dev/disk0`, `/dev/disk1`, `/dev/disk0p1`…: `disk_of(ino)` gives a whole disk's number and `vol_of(ino)` a partition's volume; `disk_rd` reads one page at a time through `blk_disk_rw` or `blk_rw` into a temporary page, copying out the requested part. An error before any byte is transferred returns `-EIO` (also for a copy-out fault).
 - `dev_readdir` lists `.`, `..` and then inodes 2 … `DEV_MAX - 1` in order, skipping disk nodes whose disk is not attached (`dev_exists`; `dev_lookup` and `dev_read_inode` use the same test), so the enum must stay dense and every entry must have a name.
 
@@ -529,7 +550,8 @@ A checklist, following the existing drivers:
 | Lock | Type | Protects | Taken from |
 |---|---|---|---|
 | `virtqueue.lock` (`"virtqueue"`) | spinlock, irqsave | descriptor table, free list, `nfree`, avail ring, `last_used`, `cookies`, counters | `virtq_add` (threads, IRQ), `virtq_get` (IRQ, `net_xmit`) |
-| `console_tty.lock` (`"tty"`) | spinlock, irqsave | `t`, `line`, `q`, `delims` | `tty_input` (IRQ), `tty_read`, `TCSETS*` |
+| `console_tty.lock` (`"tty"`), each pty's `tty.lock` (`"pty-tty"`) | spinlock, irqsave | `t`, `line`, `q`, `delims`; a pty's `out` ring | `tty_input` (IRQ), `tty_read`, `TCSETS*`, the master's read and write |
+| `pty_lock` | spinlock, irqsave | pair allocation, `master`, `slaves`, `locked` | `ptmx`/`ttypN` open and close |
 | `log_lock` | spinlock, irqsave | console output ordering | `console_write_locked` (TTY echo and writes), printk |
 | `proc_lock` | spinlock | process group membership and signal state | `signal_send_pgrp` from `tty_input` (after the TTY lock is dropped) |
 | `kpt_lock` | spinlock | kernel page table | `vm_map` via `ioremap` after `vm_init` |
@@ -575,7 +597,8 @@ Lock order observed in this code: `tty` → `log_lock` (echo and erase output ha
 | `void console_enable_irq(void)`, `console_rx_char(char)` | `core/console.c` | `kmain`, UART IRQ |
 | `void tty_init(void)`, `void tty_input(char)`, `void tty_input_end(void)`, `void tty_query_size(void)` | `drivers/tty.c` | `kmain`, console |
 | `void tty_set_ctty(struct proc *)`, `struct tty *tty_console(void)` | `drivers/tty.c` | `proc/proc.c` |
-| `const struct chr_ops tty_ops` | `drivers/tty.c` | devfs |
+| `const struct chr_ops tty_ops`, `ptmx_ops`, `pts_ops`; `int tty_open_ctty(struct file *)`; `bool pty_in_use(int)` | `drivers/tty.c` | devfs |
+| `const char *tty_name(struct tty *)` | `drivers/tty.c` | procfs (`/proc/PID/stat`'s tty) |
 | `u64 rtc_time_ns(void)` | `drivers/goldfish_rtc.c` | time syscalls, efs, VFS |
 | `blk_print`, `virtio_print`, `tty_print`, `irq_print` | various | monitor, procfs |
 
@@ -591,7 +614,7 @@ No device-specific system calls. Devices are reached through `open`/`read`/`writ
 | `/proc/blk` | `blk_print` | one block per disk (`diskN: virtio-blk ...`), with its volumes (`volume N: disk0p3 root sectors A-B (M MiB)`): capacity, queue size and free descriptors, IRQ, reads/writes (count and KiB), errors, average and max latency, in-flight count |
 | `/proc/9p` | `p9_print` | per 9P device: tag, requests, bytes out and in |
 | `/proc/virtio` | `virtio_print` | every virtio slot: base, IRQ, device type, version, status register |
-| `/proc/tty` | `tty_print` | session, foreground group, size, termios flags, line being edited, queued entries and complete lines, in/out/dropped/signals |
+| `/proc/tty` | `tty_print` | session, foreground group, size, termios flags, line being edited, queued entries and complete lines, in/out/dropped/signals; a line per pty in use |
 
 ### Monitor commands
 
@@ -688,7 +711,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 
 **TTY**
 
-- Only the console TTY exists; no pseudo-terminals, so `rshd` logins do not get a terminal.
+- Pseudo-terminals: 16 static pairs (about 150 KiB); slaves are always root's with mode 0620 (`grantpt` does nothing); no packet mode, `TIOCSIG` or master-side settings.
 - Speed, character size, parity, the delays and `CREAD` change nothing; `IXOFF`, `XCASE`, `ECHOPRT` and `PENDIN` are not implemented.
 - The size is only as good as the terminal's reports: a terminal that answers neither `ESC [ 18 t` nor cursor-position queries stays at 24 × 80 until `stty rows`/`cols`.
 - `TIOCSPGRP` does not check that the group exists in the session; `TIOCSCTTY` takes the terminal from another session without checking. The hangup on session leader exit goes only to the foreground group, not to stopped background jobs.
@@ -699,7 +722,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 
 - The RTC is read-only; no `settimeofday`/`clock_settime` path, no alarm.
 - `rtc_time_ns` maps its page lazily without a lock.
-- `/dev/disk0` returns `-EIO` for a copy-out fault before any data is transferred, instead of `-EFAULT`. `/dev/console`, `/dev/tty0` and `/dev/tty` are all the same device. The devfs header comment lists only five devices.
+- `/dev/disk0` returns `-EIO` for a copy-out fault before any data is transferred, instead of `-EFAULT`. `/dev/console` and `/dev/tty0` are the same device, and so is `/dev/tty` for a process on the console. The devfs header comment lists only five devices.
 
 ## Potential improvements
 

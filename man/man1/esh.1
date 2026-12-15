@@ -1011,9 +1011,13 @@ warns
 .B "esh: you have suspended jobs."
 and the second one exits
 .RB ( checkjobs ).
-When an interactive shell exits, its jobs are sent
+When an interactive shell exits, or is itself sent
 .B SIGHUP
-.RB ( hup ).
+(its terminal hung up), its jobs are sent
+.B SIGHUP
+.RB ( hup ),
+and stopped ones
+.BR SIGCONT .
 Scripts do not create process groups, but
 .B &
 and

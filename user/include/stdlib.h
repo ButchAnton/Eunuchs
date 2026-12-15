@@ -24,6 +24,13 @@ void abort(void) __attribute__((noreturn));
 int atexit(void (*fn)(void));
 int system(const char *cmd);
 
+/* Pseudo-terminals (pty.c; see posix_openpt(3)). */
+int posix_openpt(int flags);
+int grantpt(int fd);
+int unlockpt(int fd);
+char *ptsname(int fd);
+int ptsname_r(int fd, char *buf, size_t len);
+
 int atoi(const char *s);
 long atol(const char *s);
 long long atoll(const char *s);

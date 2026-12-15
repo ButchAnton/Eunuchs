@@ -99,7 +99,8 @@ zombie),
 .B vsz_kib
 (virtual size),
 .B tty
-.RB ( console
+.RB ( console ,
+.BI ttyp N
 or
 .BR \- ),
 .B tpgid
@@ -334,7 +335,8 @@ The terminal
 .RB ( tty (4)):
 session, foreground process group, window size, the termios flags, the line
 being edited, queued input, and characters in, out and dropped and signals
-sent.
+sent; then a line for each pseudo-terminal in use
+.RB ( pty (4)).
 .SS Network
 .TP
 .I net/dev

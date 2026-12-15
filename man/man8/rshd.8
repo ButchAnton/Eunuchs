@@ -1,13 +1,18 @@
 .TH RSHD 8 2026-12-15 "Eunuchs 0.1"
 .SH NAME
-rshd \- remote login server
+rshd \- remote login server without a terminal
 .SH SYNOPSIS
 .B rshd
 .RB [ \-p
 .IR port ]
 .SH DESCRIPTION
 .B rshd
-accepts connections on its TCP port, 23 by default.
+accepts connections on its TCP port, 514 by default.
+For logins on a terminal, use
+.BR telnetd (8)
+instead.
+.PP
+.B rshd
 For each one it prints
 .PP
 .EX
@@ -45,21 +50,19 @@ It stays in the foreground, so it is started as
 or at boot from
 .I /etc/rc
 .RB ( rc.conf (5)).
-Port 23 is below 1024, so it must run as root.
-Under
-.BR "make run" ,
-port 2323 of the Mac (on 127.0.0.1 only) is forwarded to port 23 of the
-guest; connect from the Mac with
+Port 514 is below 1024, so it must run as root.
+Connect with
+.BR nc (1):
 .PP
 .EX
-nc localhost 2323
+nc localhost 514
 .EE
 .SH OPTIONS
 .TP
 .BI \-p " port"
 Listen on
 .I port
-instead of 23.
+instead of 514.
 It must be the first argument.
 .SH EXIT STATUS
 1 if the port cannot be bound (in use, or below 1024 and the caller is
@@ -67,6 +70,7 @@ not root); otherwise it does not exit.
 .SH SEE ALSO
 .BR login (1),
 .BR nc (1),
+.BR telnetd (8),
 .BR httpd (8),
 .BR echod (8),
 .BR tty (4)
@@ -76,9 +80,8 @@ and the client echoes it.
 It is meant for a virtual machine on one's own computer, where QEMU
 forwards only from the Mac's loopback address.
 .PP
-The remote shell has no terminal (Eunuchs has no pseudo-terminals): no
-line editing, no job control, and the interrupt character does not reach
-the commands it runs.
+The remote shell has no terminal: no line editing, no job control, and
+the interrupt character does not reach the commands it runs.
 Full-screen programs such as
 .BR top (1)
 do not work in it.

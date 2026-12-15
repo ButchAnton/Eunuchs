@@ -1,0 +1,106 @@
+.TH TELNET 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+telnet \- connect to a telnet server
+.SH SYNOPSIS
+.B telnet
+.RB [ \-e
+.IR char ]
+.I host
+.RI [ port ]
+.SH DESCRIPTION
+.B telnet
+connects to
+.I port
+(23 by default) of
+.I host
+(a name in
+.I /etc/hosts
+or an address), prints
+.PP
+.EX
+Trying 127.0.0.1...
+Connected to localhost.
+Escape character is '^]'.
+.EE
+.PP
+and passes what you type to the server and what it sends to the
+terminal.
+.PP
+It starts in
+.IR "line mode" :
+the terminal edits and echoes each line, which is sent with CR LF when
+you press Return.
+This suits servers that are not telnet servers, such as
+.BR httpd (8).
+When the server offers to echo, as
+.BR telnetd (8)
+does, it switches to
+.IR "character mode" :
+the terminal is raw, each key is sent at once (Return as CR NUL, so
+.BR ^C ,
+.B ^Z
+and the arrow keys reach the remote programs), and the server does the
+echoing.
+It sends its terminal type
+.RB ( TERM )
+and window size when the server asks, and the size again whenever the
+window changes
+.RB ( SIGWINCH ).
+It refuses every other option.
+.PP
+The escape character gives a
+.B telnet>
+prompt, in line mode:
+.BR quit
+(or
+.BR q ,
+.BR close )
+ends the connection; an empty line goes back to it.
+The connection also ends when the server closes it
+.RB ( "Connection closed by foreign host." )
+or at the end of the input, when it is not a terminal.
+.SH OPTIONS
+.TP
+.BI \-e " char"
+The escape character, as
+.BI ^ X
+(a control character),
+.B ^?
+(DEL), a single character, or
+.B none
+for no escape character.
+The default is
+.BR ^] ,
+which on the Eunuchs console enters the kernel's debug monitor
+.RB ( monitor (7))
+before
+.B telnet
+sees it; use another there, such as
+.BR "\-e ^X" .
+.SH EXIT STATUS
+0 when the connection ends, 1 if it cannot be made, 2 for a usage error.
+.SH EXAMPLES
+.EX
+$ telnet \-e ^X localhost
+.EE
+.PP
+.EX
+$ telnet localhost 80
+GET / HTTP/1.0
+(an empty line)
+.EE
+.SH SEE ALSO
+.BR telnetd (8),
+.BR nc (1),
+.BR login (1),
+.BR pty (4)
+.SH BUGS
+Killed by a signal, it leaves the terminal raw;
+.B "stty sane"
+repairs it.
+There is no
+.BR send ,
+.B mode
+or
+.B open
+command, and no IPv6.

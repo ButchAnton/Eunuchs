@@ -208,7 +208,7 @@ Packets live in **netbufs**: 2 KiB with 128 bytes of headroom, so each layer pre
 
 **Sockets** (`socket.c`): stream, datagram and raw sockets are files. Blocking calls wait on a per-socket counter bumped by every wakeup, and `poll` reads a cached readiness mask.
 
-With QEMU's user-mode network the guest is 10.0.2.15 and the Mac is 10.0.2.2. `make run` forwards Mac ports 8080, 2323 and 5555 to the guest's `httpd`, `rshd` and `echod`.
+With QEMU's user-mode network the guest is 10.0.2.15 and the Mac is 10.0.2.2. `make run` forwards Mac ports 8080, 2323 and 5555 to the guest's `httpd`, `telnetd` and `echod`.
 
 Watch: `/proc/net/*`, `net` and `netstat` in the monitor, `log=net:debug` for a line per packet, `build/net.pcap`, the `net` trace group, `eu-net` in GDB, and `net.drop=` to inject packet loss.
 

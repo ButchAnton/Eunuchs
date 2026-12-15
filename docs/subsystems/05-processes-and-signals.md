@@ -62,7 +62,7 @@ The process is allocated with `kzalloc` in `proc_alloc`, so every field not name
 | Restart | `syscall_restart`, `restart_a0`, `nanosleep_restarting`, `nanosleep_deadline` | See "System-call restart". |
 | Credentials | `uid`, `euid`, `suid`, `gid`, `egid`, `sgid`, `umask` | All `u16`. |
 | Supplementary groups | `groups[NGROUPS_MAX]`, `ngroups` | Up to 16 `u16` gids; copied by `fork`, kept by `exec`; set with `setgroups` (root only), read with `getgroups` (a size of 0 returns the count). `proc_in_group` checks the `egid` and these; shown as `groups` in `/proc/PID/status`. |
-| Job control | `pgid`, `sid`, `ctty` | `ctty` points to the controlling `struct tty` (only the console exists). |
+| Job control | `pgid`, `sid`, `ctty` | `ctty` points to the controlling `struct tty` (the console or a pseudo-terminal's slave). |
 | Tracing | `tracer`, `ptrace_stopped`, `ptrace_resume_sig`, `ptrace_exit_report`, `si_signo`, `si_code`, `si_addr` | The debugger tracing this process, a tracing stop in progress, the signal the tracer passes on, whether a non-parent tracer must still be told of the exit, and why the last fault or trap signal was sent (`PTRACE_GETSIGINFO`). Changed under `proc_lock`. See [14](14-debugger.md). |
 
 ### `struct exec_image`
@@ -262,7 +262,7 @@ On failure (no `mm` or no thread) the child is unlinked under `proc_lock` and fr
 2. Saves its resource use in `p->usage` (`proc_usage_self`, while the thread and the address space still exist), then detaches the address space under `proc_lock` (`p->mm = NULL`), switches to the kernel page table (`vm_activate(NULL)`), then `mm_destroy`. The order matters: if the thread is preempted during the destroy, the scheduler must not reactivate a page table that is being freed (`sched.c` calls `vm_activate(next->proc->mm)`).
 3. `files_close_all` (descriptors and cwd) and `set_image(p, NULL)`.
 4. Under `proc_lock`:
-   - Reparents every child to `initproc`. If the exiting process *is* init, the children get `parent = NULL`. If any reparented child is already a zombie, init is woken.
+   - Reparents every child to `initproc`. If the exiting process *is* init, the children get `parent = NULL`. If any reparented child is already a zombie, init is sent `SIGCHLD` (user-space init sleeps in `sigsuspend` until one arrives) and its `child_wq` is woken.
    - Sets `exit_status` and `P_ZOMBIE`, and sets `thread = NULL`.
    - Sends `SIGCHLD` to the parent (`signal_send_locked`). With the default action it is discarded, because `CHLD` is `I`. It then wakes the parent's `child_wq`.
    - Wakes `exit_wq` for kernel waiters.
@@ -434,7 +434,7 @@ Then:
 - **`setsid`**: fails with `-EPERM` if the caller is already a group leader (`pgid == pid`). Otherwise `sid = pgid = pid` and `ctty = NULL`.
 - **Inheritance**: `fork` copies `pgid`, `sid` and `ctty` (`signal_fork`); `exec` keeps them.
 
-TTY side (`kernel/drivers/tty.c`, a single `console_tty` that has `sid` and `pgrp` fields):
+TTY side (`kernel/drivers/tty.c`; each `struct tty`, the console's or a pty's, has `sid` and `pgrp` fields):
 
 | Mechanism | Behaviour |
 |---|---|

@@ -245,6 +245,11 @@ int tty_fg_pgrp(struct tty *tty);
 void tty_set_ctty(struct proc *p);
 void tty_session_exit(struct proc *leader);
 void tty_print(int (*print)(const char *fmt, ...));
+#define NPTY 16                     /* pseudo-terminal pairs: /dev/ptmx, /dev/ttyp0-f */
+extern const struct chr_ops ptmx_ops, pts_ops;
+const char *tty_name(struct tty *tty);  /* "console", "ttypN"; "-" for NULL */
+bool pty_in_use(int n);
+int tty_open_ctty(struct file *f);  /* /dev/tty */
 
 /* pipe.c */
 int pipe_create(struct file **rf, struct file **wf);

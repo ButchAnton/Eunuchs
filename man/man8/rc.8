@@ -75,8 +75,8 @@ To start the web server and remote logins at boot, put in
 .IR /etc/rc.conf :
 .PP
 .EX
-daemons="httpd rshd"
-rshd_flags="\-p 23"
+daemons="httpd telnetd"
+telnetd_flags="\-p 23"
 .EE
 .SH SEE ALSO
 .BR init (8),

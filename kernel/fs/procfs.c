@@ -233,7 +233,7 @@ static void gen_pid_locked(struct proc *p, int which, print_fn print)
         print("ustate %c\nstart_ms %lu\ncpu_ms %lu\nvsz_kib %lu\ntty %s\ntpgid %d\npsr %d\n", st,
               (unsigned long)(p->started * 1000 / tbase),
               (unsigned long)(t ? thread_cpu_ticks(t) * 1000 / tbase : 0),
-              (unsigned long)(vsz / 1024), p->ctty ? "console" : "-",
+              (unsigned long)(vsz / 1024), tty_name(p->ctty),
               p->ctty ? tty_fg_pgrp(p->ctty) : -1, t ? t->cpu : -1);
         print("sig_caught");
         for (int s = 1; s < 32; s++)

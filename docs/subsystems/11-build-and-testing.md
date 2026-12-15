@@ -23,7 +23,7 @@ Out of scope: the efs on-disk format and the fsck rules (see the filesystem docu
 | `user/user.ld` | User linker script: static binaries at `0x10000`, three `PT_LOAD` segments (r-x, r--, rw-) |
 | `tools/gen_ksyms.py` | Turns `nm -n` output into `ksyms.S` (the `.ksyms` section); with empty input, an empty table for pass 1 |
 | `tools/mkfs/mkfs.c` | Host tool: `mkfs IMAGE SIZE_MB SPEC...` builds `build/fs.img`; `mkfs --check IMAGE` is fsck |
-| `tools/run_tests.py` | `make test`: the multi-boot scenario (41 stages), console "expect", network harness, logs and pcaps |
+| `tools/run_tests.py` | `make test`: the multi-boot scenario (42 stages), console "expect", network harness, logs and pcaps |
 | `tools/ci.py` | `make ci`: clean build, host tests, `make test` on 4 and 1 CPUs, soak, replay check; summary |
 | `tools/timeout.py` | Runs a command and kills it after N seconds (exit 124); used because QEMU ignores `SIGALRM` |
 | `kernel/include/ktest.h` | `KTEST()` registration macro and the `KT_EXPECT*`/`KT_ASSERT` macros |
@@ -394,7 +394,7 @@ python3 tools/run_tests.py --qemu "$(QEMU) $(QEMUBASE)" --image build/fs.img \
     --mkfs build/tools/mkfs --timeout $(TEST_TIMEOUT) --append "$(APPEND)"
 ```
 
-The 41 stages, in order:
+The 42 stages, in order:
 
 | # | Stage | Kind | Options / action | Pass criteria |
 |---|---|---|---|---|
@@ -431,14 +431,15 @@ The 41 stages, in order:
 | 31 | `kernel signal and net fixes` | interactive | see below | every expected string within its timeout |
 | 32 | `toolchain and editors` | interactive | see below | every expected string within its timeout |
 | 33 | `terminals` | interactive | see below | every expected string within its timeout |
-| 34 | `logins and modes` | interactive | on its own copy of the disk, with a NIC; see below | every expected string within its timeout |
-| 35 | `single-user boot` | interactive | `single`; see below | every expected string within its timeout |
-| 36 | `boot loader, reboot` | interactive | on its own copy of the disk; see below | every expected string within its timeout |
-| 37 | `shutdown` | interactive | on its own copy of the disk; see below | every expected string within its timeout |
-| 38 | `host share (9p)` | interactive | boots with `build/test-share` shared as `host`; see below | every expected string within its timeout |
-| 39 | `host share, Mac side` | host | checks `build/test-share` on the Mac | see below |
-| 40 | `network` | network | `net_basics` | script completes without exception |
-| 41 | `network, 5% loss` | network | `net.drop=5`, `net_lossy` | script completes |
+| 34 | `pseudo-terminals` | interactive | boots with `build/test-pty` shared as `host`; see below | every expected string within its timeout |
+| 35 | `logins and modes` | interactive | on its own copy of the disk, with a NIC; see below | every expected string within its timeout |
+| 36 | `single-user boot` | interactive | `single`; see below | every expected string within its timeout |
+| 37 | `boot loader, reboot` | interactive | on its own copy of the disk; see below | every expected string within its timeout |
+| 38 | `shutdown` | interactive | on its own copy of the disk; see below | every expected string within its timeout |
+| 39 | `host share (9p)` | interactive | boots with `build/test-share` shared as `host`; see below | every expected string within its timeout |
+| 40 | `host share, Mac side` | host | checks `build/test-share` on the Mac | see below |
+| 41 | `network` | network | `net_basics` | script completes without exception |
+| 42 | `network, 5% loss` | network | `net.drop=5`, `net_lossy` | script completes |
 
 Every boot gets `panic=shutdown lockdep=panic` first and `--append` last. Stage 1 does not forbid `LOCKDEP` or `HUNG THREAD`, because the kernel self-tests for lockdep and the hung-thread detector trigger those reports on purpose.
 
@@ -458,17 +459,19 @@ The crash stages use `dbg_fscrash()` from `utests` (`scenario`): write `part1`, 
 
 **Terminals steps** (stage 33): `stty rows 30 cols 101` then `stty size` and `stty -a`; `stty -g` saves and restores the settings around `stty intr ^X -echoctl`; a size report typed into the console (`ESC [ 8 ; 33 ; 102 t`) runs a `trap ... WINCH` and sets `stty size` to `33 102`; `tput` prints `cols`, `lines`, `colors`, `cup`, a 256-color `setaf` and vt100's `longname`, fails for an unknown terminal; `clear`; `top` refuses `TERM=dumb` and an unknown type; `resize` reports a terminal that doesn't answer; a non-canonical read with `min 0 time 5` returns nothing; then a curses program compiled with tcc draws a box, gets `KEY_RESIZE` from a size report and `KEY_UP` from `ESC O A`, and prints the new size; last, `less` and `edit` are resized while they run: `less`'s next page then holds 11 lines, and `edit` redraws its mode line 40 columns wide.
 
-**Logins and modes steps** (stage 34, on `build/test-login.img`): `/bin/login` is mode 4755 and `/etc/shadow` 0600; `useradd -m -G guest alice` and `passwd -S` (`alice L`); `passwd alice` sets a password, stored as `alice:$5$`; logging in as alice fails once with a wrong password (`Login incorrect`) and then succeeds; `id` shows `groups=1001(alice),1000(guest)` and `/proc/$$/status` `groups 1001 1000`; alice can `chown` a file to `guest` but cannot read `/etc/shadow`; `who`; `passwd` with a wrong current password fails; as guest, `su -c` to guest, and `passwd root`, `useradd bob` and `init s` are refused; root's login shows `Last login:`, `last alice` lists her session; with a root password `su` from guest works with it and fails without it (`passwd -d root` removes it again); with `daemons="echod"` in `rc.conf`, `init s` gives the single-user shell (no users), exiting it `rc: starting echod` and a login prompt, and `pgrep echod` finds it; `userdel -r alice`.
+**Pseudo-terminals steps** (stage 34): `tests/guest/ptytest.c`, compiled with tcc from the share, must print `PTY PASS` (openpty and the names, a line typed on the master read on the slave and echoed, `ONLCR` and `FIONREAD` on the master, raw mode, the size set on the master, a locked slave refusing to open, `EIO` on the master after the slave closes, the pair freed, and a `forkpty` child that is a session leader on the slave and dies of `SIGHUP` when the master is closed); `/dev/ptmx` is `crw-rw-rw-`; with `telnetd &`, `telnet -e ^X localhost` logs in as guest on `/dev/ttyp0` with the console's 24 × 80, `who` lists `ttyp0 ... (127.0.0.1)`, `^C` interrupts a remote `sleep 30`, a console size report becomes the remote `stty size` (`33 102`), and after `sleep 300 &` the escape and `quit` end it: the sleep is gone, `/dev` has no `ttyp`, `last` shows the session from 127.0.0.1 and `who` no `ttyp` line.
 
-**Single-user boot steps** (stage 35): booted with `single`, the root shell comes up without a login; `/proc/cmdline` holds `single`, `users` prints nothing; `exit` goes multi-user, and after a login `who` lists `root console`.
+**Logins and modes steps** (stage 35, on `build/test-login.img`): `/bin/login` is mode 4755 and `/etc/shadow` 0600; `useradd -m -G guest alice` and `passwd -S` (`alice L`); `passwd alice` sets a password, stored as `alice:$5$`; logging in as alice fails once with a wrong password (`Login incorrect`) and then succeeds; `id` shows `groups=1001(alice),1000(guest)` and `/proc/$$/status` `groups 1001 1000`; alice can `chown` a file to `guest` but cannot read `/etc/shadow`; `who`; `passwd` with a wrong current password fails; as guest, `su -c` to guest, and `passwd root`, `useradd bob` and `init s` are refused; root's login shows `Last login:`, `last alice` lists her session; with a root password `su` from guest works with it and fails without it (`passwd -d root` removes it again); with `daemons="echod"` in `rc.conf`, `init s` gives the single-user shell (no users), exiting it `rc: starting echod` and a login prompt, and `pgrep echod` finds it; `userdel -r alice`.
 
-**Boot loader steps** (stage 36, on a separate copy of the image: `interactive()` takes an `image=` argument): as `guest`, `reboot` gives `Operation not permitted` and `kinstall --rollback` `Permission denied`; as root, `kinstall` lists `/boot.old/kernel.elf`, `kinstall /bin/hello` is refused (`not a Eunuchs kernel`), `kinstall /boot.old/kernel.elf` says it is `in /boot/kernel.elf already`, `kinstall --rollback` swaps (`(was in /boot.old/kernel.elf)`); then `rm /boot/kernel.elf && reboot` must show `eboot: boot:/kernel.elf: not found`, `eboot: loaded boot.old:/kernel.elf`, the kernel's banner and a root prompt, and `rm /boot.old/kernel.elf && reboot` must give `eboot: no kernel to boot` and `eboot: powering off`.
+**Single-user boot steps** (stage 36): booted with `single`, the root shell comes up without a login; `/proc/cmdline` holds `single`, `users` prints nothing; `exit` goes multi-user, and after a login `who` lists `root console`.
 
-**Host share steps** (stage 38): `run_tests.py` first recreates `build/test-share` with `from-mac.txt`, `gone.txt` and an empty `sub/`, and boots with that directory shared (`interactive()` now takes extra QEMU arguments). In the guest: `cat /mnt/host/from-mac.txt`; write `from-guest.txt`, `mkdir d`, `mv` the file into it and `ls` it; `cp /bin/cat` into the share, `rm gone.txt`, `chmod 600 from-mac.txt`; `cd /mnt/host/sub && pwd`; `tcc -o /mnt/host/hello /usr/src/echod.c`; a directory listed, then changed (`rm` of one of its files), must list without the removed name (a second listing never reuses the first one's buffered `Treaddir` batch), and `rm -rf` of the tree works; finally `tcc -o /tmp/asmtest /mnt/host/asmtest.S /mnt/host/asmtest.c && /tmp/asmtest` (the two files are copied from `tests/guest/` into the share) must print `sum=55 shifts=f000000006064245 big=123456789abcdef0 table=4321 inc=42 call=20`: tcc's assembler running on Eunuchs, exercising a macro with a default argument, `.irp`, numeric local labels in both directions, shifts, a 64-bit `li`, `la` of `.data`, an `lr`/`sc` loop, a call back into C, and the `fp` register name. **Mac side** (stage 39, no boot): `d/g.txt` holds `made in eunuchs`, `cat.bin` is byte-identical to `build/user/stripped/cat`, `gone.txt` is gone, `from-mac.txt` has mode 0600, and `hello` exists and starts with `\x7fELF`.
+**Boot loader steps** (stage 37, on a separate copy of the image: `interactive()` takes an `image=` argument): as `guest`, `reboot` gives `Operation not permitted` and `kinstall --rollback` `Permission denied`; as root, `kinstall` lists `/boot.old/kernel.elf`, `kinstall /bin/hello` is refused (`not a Eunuchs kernel`), `kinstall /boot.old/kernel.elf` says it is `in /boot/kernel.elf already`, `kinstall --rollback` swaps (`(was in /boot.old/kernel.elf)`); then `rm /boot/kernel.elf && reboot` must show `eboot: boot:/kernel.elf: not found`, `eboot: loaded boot.old:/kernel.elf`, the kernel's banner and a root prompt, and `rm /boot.old/kernel.elf && reboot` must give `eboot: no kernel to boot` and `eboot: powering off`.
 
-**`net_basics`** (stage 40): `ping -c 2 gateway` and `ping -c 2 localhost` with `0% packet loss`; starts `httpd &` and `echod &`; fetches `/` from the host-forwarded HTTP port and requires `Hello from Eunuchs`; fetches `/proc/net/tcp` and requires `ESTABLISHED`; UDP echo of `udp echo test`; 1 MiB from the Mac to `nc -l 5000 | crc32` with a CRC check (`bulk_to_guest`); the guest sends `/bin/sh` to a listener on the Mac (`nc host PORT < /bin/sh`) and the CRC printed by the guest must match; `netstat -s` must mention `retransmits`.
+**Host share steps** (stage 39): `run_tests.py` first recreates `build/test-share` with `from-mac.txt`, `gone.txt` and an empty `sub/`, and boots with that directory shared (`interactive()` now takes extra QEMU arguments). In the guest: `cat /mnt/host/from-mac.txt`; write `from-guest.txt`, `mkdir d`, `mv` the file into it and `ls` it; `cp /bin/cat` into the share, `rm gone.txt`, `chmod 600 from-mac.txt`; `cd /mnt/host/sub && pwd`; `tcc -o /mnt/host/hello /usr/src/echod.c`; a directory listed, then changed (`rm` of one of its files), must list without the removed name (a second listing never reuses the first one's buffered `Treaddir` batch), and `rm -rf` of the tree works; finally `tcc -o /tmp/asmtest /mnt/host/asmtest.S /mnt/host/asmtest.c && /tmp/asmtest` (the two files are copied from `tests/guest/` into the share) must print `sum=55 shifts=f000000006064245 big=123456789abcdef0 table=4321 inc=42 call=20`: tcc's assembler running on Eunuchs, exercising a macro with a default argument, `.irp`, numeric local labels in both directions, shifts, a 64-bit `li`, `la` of `.data`, an `lr`/`sc` loop, a call back into C, and the `fp` register name. **Mac side** (stage 40, no boot): `d/g.txt` holds `made in eunuchs`, `cat.bin` is byte-identical to `build/user/stripped/cat`, `gone.txt` is gone, `from-mac.txt` has mode 0600, and `hello` exists and starts with `\x7fELF`.
 
-**`net_lossy`** (stage 41, booted with `net.drop=5`, which drops 5% of received packets on every interface including loopback): concatenates several binaries into `/tmp/big`, sends it over loopback with `nc` (our TCP at both ends) and compares CRCs; sends 128 KiB from the Mac (kept short because QEMU's slirp TCP is the sender); `netstat -s` must mention `dropped on purpose`.
+**`net_basics`** (stage 41): `ping -c 2 gateway` and `ping -c 2 localhost` with `0% packet loss`; starts `httpd &` and `echod &`; fetches `/` from the host-forwarded HTTP port and requires `Hello from Eunuchs`; fetches `/proc/net/tcp` and requires `ESTABLISHED`; UDP echo of `udp echo test`; 1 MiB from the Mac to `nc -l 5000 | crc32` with a CRC check (`bulk_to_guest`); the guest sends `/bin/sh` to a listener on the Mac (`nc host PORT < /bin/sh`) and the CRC printed by the guest must match; `netstat -s` must mention `retransmits`.
+
+**`net_lossy`** (stage 42, booted with `net.drop=5`, which drops 5% of received packets on every interface including loopback): concatenates several binaries into `/tmp/big`, sends it over loopback with `nc` (our TCP at both ends) and compares CRCs; sends 128 KiB from the Mac (kept short because QEMU's slirp TCP is the sender); `netstat -s` must mention `dropped on purpose`.
 
 After the stages, if `build/ktest-trace.bin` exists the runner converts it with `tools/trace/eutrace.py perfetto` to `build/ktest-trace.json`. It prints `N stages, P passed, F failed: ...` and exits 1 if any stage failed. A failing stage does not stop the run.
 
@@ -573,7 +576,7 @@ Internal file targets you may name directly: `build/tcc/xtcc` (the host cross Ti
 | `SH_TIMEOUT` | `120` | Seconds per boot stage when `make selfhost` tests the tcc-built kernel |
 | `HOME_MB` | `64` | The home partition's size (when an image is created) |
 | `HTTP_PORT` | `8080` | Host port → guest TCP 80 |
-| `SHELL_PORT` | `2323` | Host port → guest TCP 23 (`rshd`) |
+| `SHELL_PORT` | `2323` | Host port → guest TCP 23 (`telnetd`) |
 | `UDP_PORT` | `5555` | Host port → guest UDP 7 (`echod`) |
 | `HOSTFWD` | built from the three ports | Override the whole `hostfwd=` list; `HOSTFWD=` disables forwarding |
 | `V` | unset | `V=1` shows full compiler commands instead of `CC file` lines |

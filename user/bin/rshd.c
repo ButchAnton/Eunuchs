@@ -1,6 +1,6 @@
 /*
- * rshd [-p port]: remote logins (default port 23; make run forwards
- * localhost:2323 on the Mac to it: `nc localhost 2323`). Each connection
+ * rshd [-p port]: remote logins without a terminal (default port 514; for
+ * logins with one, see telnetd). Each connection
  * runs /bin/login -h ADDRESS in a session of its own, with the socket as
  * stdin, stdout and stderr; the user's shell follows. There is no terminal
  * (the client echoes what you type, passwords too) and no encryption: this
@@ -44,7 +44,7 @@ static void logged_out(pid_t pid)
 
 int main(int argc, char **argv)
 {
-    int port = 23;
+    int port = 514;
     if (argc > 2 && !strcmp(argv[1], "-p"))
         port = atoi(argv[2]);
     int s = socket(AF_INET, SOCK_STREAM, 0);

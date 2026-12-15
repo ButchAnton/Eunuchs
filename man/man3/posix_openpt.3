@@ -1,0 +1,83 @@
+.TH POSIX_OPENPT 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+posix_openpt, grantpt, unlockpt, ptsname, ptsname_r \- open a pseudo-terminal
+.SH SYNOPSIS
+.nf
+.B #include <stdlib.h>
+.B #include <fcntl.h>
+.PP
+.BI "int posix_openpt(int " flags );
+.BI "int grantpt(int " fd );
+.BI "int unlockpt(int " fd );
+.BI "char *ptsname(int " fd );
+.BI "int ptsname_r(int " fd ", char *" buf ", size_t " len );
+.fi
+.SH DESCRIPTION
+.B posix_openpt
+opens
+.I /dev/ptmx
+with
+.I flags
+.RB ( O_RDWR ,
+usually with
+.BR O_NOCTTY ),
+which gives the master side of a free pseudo-terminal
+.RB ( pty (4)).
+.PP
+.B grantpt
+would give the slave to the caller; on Eunuchs slaves are always root's
+with mode 0620, so it only checks that
+.I fd
+is a master.
+.B unlockpt
+unlocks the slave so that it can be opened.
+.PP
+.B ptsname
+returns the slave's name,
+.BI /dev/ttyp N\c
+, in a static buffer;
+.B ptsname_r
+puts it in
+.IR buf ,
+of
+.I len
+bytes.
+.SH RETURN VALUE
+.B posix_openpt
+returns a file descriptor, or \-1 with
+.I errno
+set.
+.B grantpt
+and
+.B unlockpt
+return 0, or \-1.
+.B ptsname
+returns NULL if
+.I fd
+is not a master.
+.B ptsname_r
+returns 0, or an error number:
+.B ENOTTY
+(not a master) or
+.B ERANGE
+.RI ( buf
+too small).
+.SH ERRORS
+.TP
+.B EAGAIN
+All 16 pairs are in use.
+.TP
+.B ENOTTY
+.I fd
+is not a pseudo-terminal master.
+.SH EXAMPLES
+.EX
+int m = posix_openpt(O_RDWR | O_NOCTTY);
+grantpt(m);
+unlockpt(m);
+int s = open(ptsname(m), O_RDWR | O_NOCTTY);
+.EE
+.SH SEE ALSO
+.BR openpty (3),
+.BR pty (4),
+.BR tty (4)

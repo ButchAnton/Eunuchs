@@ -11,12 +11,15 @@ tty \- the controlling terminal and the terminal line discipline
 .SH DESCRIPTION
 .I /dev/tty
 is the controlling terminal of the process that opens it.
-On Eunuchs the only terminal is the console
-.RB ( console (4)),
-so it is the same device as
+It is the console
+.RB ( console (4),
 .I /dev/console
 and
-.IR /dev/tty0 .
+.IR /dev/tty0 )
+or the slave of a pseudo-terminal
+.RB ( pty (4),
+.IR /dev/ttyp N ),
+which have the same line discipline, settings and job control.
 Opening
 .I /dev/tty
 fails with
@@ -28,7 +31,7 @@ Programs that read keys while their standard input is a pipe, such as
 .BR more (1),
 open it.
 .PP
-Everything typed on the console goes through the
+Everything typed on a terminal goes through the
 .I line discipline
 before a program reads it, and everything written to it goes through
 output processing.
@@ -233,6 +236,19 @@ children inherit it through
 and
 .B setsid
 drops it.
+A new session leader takes a terminal with
+.BR TIOCSCTTY ,
+as
+.BR init (8)
+does for each login on the console and
+.BR login_tty (3)
+for a pseudo-terminal.
+When a session leader that has a controlling terminal exits, the
+terminal's foreground group is sent
+.B SIGHUP
+and
+.BR SIGCONT ,
+and the terminal no longer belongs to the session.
 A job-control shell such as
 .BR esh (1)
 puts each job in a process group of its own and makes it the foreground
@@ -326,6 +342,10 @@ The controlling terminal.
 .IR /dev/console ", " /dev/tty0
 The console.
 .TP
+.IR /dev/ttyp0 " ... " /dev/ttypf
+The pseudo-terminals in use
+.RB ( pty (4)).
+.TP
 .I /proc/tty
 The termios flags, session, foreground group, size, the line being edited,
 queued input and counters (characters in and out, signals sent, size
@@ -362,6 +382,7 @@ ioctl(1, TIOCGWINSZ, &ws);     /* ws.ws_row, ws.ws_col */
 .BR stty (1),
 .BR resize (1),
 .BR console (4),
+.BR pty (4),
 .BR termios (3),
 .BR ioctl (2),
 .BR read (2),
@@ -369,10 +390,6 @@ ioctl(1, TIOCGWINSZ, &ws);     /* ws.ws_row, ws.ws_col */
 .BR signal (7),
 .BR monitor (7)
 .SH BUGS
-There is only the console: no pseudo-terminals, so
-.BR rshd (8)
-sessions have no terminal and no job control.
-.PP
 The speed, character size, parity, the delays and
 .B CREAD
 are kept and reported but change nothing: the line is QEMU's virtual UART.
@@ -386,6 +403,6 @@ do nothing.
 .B TIOCSPGRP
 does not check that the group exists in the session,
 .B TIOCSCTTY
-takes the terminal from another session without asking, and no
-.B SIGHUP
-is sent when the session leader exits.
+takes the terminal from another session without asking, and when the
+session leader exits only the foreground group is hung up (a shell passes
+the hangup on to its other jobs).

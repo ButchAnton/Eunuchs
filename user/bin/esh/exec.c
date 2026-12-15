@@ -224,6 +224,16 @@ static void catch(int sig)
     sigaction(sig, &act, 0);
 }
 
+/* SIGHUP (the terminal hung up): as zsh does, hang up the jobs (unless
+   NO_HUP), then die of the signal. */
+static void on_hup(int sig)
+{
+    if (opts[OPT_HUP])
+        jobs_hup_all();
+    signal(sig, SIG_DFL);
+    kill(getpid(), sig);            /* delivered when the handler returns */
+}
+
 void signals_init_interactive(void)
 {
     signal(SIGQUIT, SIG_IGN);
@@ -234,6 +244,7 @@ void signals_init_interactive(void)
     catch(SIGINT);
     catch(SIGCHLD);
     catch(SIGWINCH);                /* the line editor redraws at the new size */
+    signal(SIGHUP, on_hup);
 }
 
 void child_reset_signals(void)

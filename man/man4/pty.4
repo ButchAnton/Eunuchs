@@ -1,0 +1,162 @@
+.TH PTY 4 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+pty, ptmx \- pseudo-terminals
+.SH SYNOPSIS
+.nf
+.B /dev/ptmx
+.BI /dev/ttyp N
+.fi
+.SH DESCRIPTION
+A pseudo-terminal is a pair of devices: a
+.I slave
+that programs use as a terminal, with the line discipline, job control
+and settings of
+.BR tty (4),
+and a
+.I master
+held by the program that plays the part of the terminal, such as
+.BR telnetd (8).
+What the master writes is typed on the slave, and what is written to the
+slave (after output processing, and its echo) is what the master reads.
+There are 16 pairs.
+.PP
+Opening
+.I /dev/ptmx
+gives the master of a free pair (it fails with
+.B EAGAIN
+when all are in use).
+The pair's slave then appears in
+.I /dev
+as
+.BI ttyp N\c
+, with
+.I N
+a hexadecimal digit, 0 to f;
+.B TIOCGPTN
+on the master (or
+.BR ptsname (3))
+gives
+.IR N .
+The slave is locked until
+.B TIOCSPTLCK
+with 0
+.RB ( unlockpt (3));
+opening a locked slave, or one whose master is closed, fails with
+.BR EIO .
+Opening the slave does not make it the controlling terminal: a session
+leader uses
+.BR TIOCSCTTY ,
+as
+.BR login_tty (3)
+does.
+.PP
+The pair stays in use until both sides are closed.
+When the master is closed, the slave is
+.IR "hung up" :
+its session's foreground process group is sent
+.B SIGHUP
+and
+.BR SIGCONT ,
+and its session leader
+.BR SIGHUP ;
+reads of the slave then return end of file and writes fail with
+.BR EIO .
+When every open file of the slave has been closed, reads of the master
+fail with
+.B EIO
+(once what was written has been read): this is how the program on the
+master learns that the session is over.
+.SS The master's ioctls
+.TP
+.B TIOCGPTN
+The pair's number
+.RI ( "int *" ).
+.TP
+.B TIOCSPTLCK
+Lock (non-zero) or unlock (0) the slave
+.RI ( "int *" ).
+.TP
+.BR TIOCGWINSZ ", " TIOCSWINSZ
+The slave's size; setting a new one sends
+.B SIGWINCH
+to the slave's foreground group, as a window resize does.
+.TP
+.B TCGETS
+The slave's settings
+.RB ( tcgetattr ),
+so
+.BR isatty (3)
+is true of the master too.
+.TP
+.B FIONREAD
+The bytes waiting for the master to read.
+.PP
+The slave has the ioctls of
+.BR tty (4).
+.PP
+Writes to the master wait while the slave has more than 1792 characters
+of unread input; output to the slave waits while 3 KiB is waiting for the
+master.
+.BR poll (2)
+on the master reports
+.B POLLIN
+for output (and
+.B POLLIN
+and
+.B POLLHUP
+once the slave is closed) and
+.B POLLOUT
+when a write would not wait.
+.SH FILES
+.TP
+.I /dev/ptmx
+Opens a new pair (mode 0666).
+.TP
+.IR /dev/ttyp0 " ... " /dev/ttypf
+The slaves of the pairs in use (mode 0620, owned by root).
+.TP
+.I /proc/tty
+A line for each pair in use: its session, foreground group, size,
+whether the master is open, the slave's open files and the bytes waiting
+for the master.
+.SH EXAMPLES
+Run a command on a pseudo-terminal and read what it prints:
+.PP
+.EX
+int m;
+pid_t pid = forkpty(&m, NULL, NULL, NULL);
+if (pid == 0) {
+    execl("/bin/stty", "stty", "size", (char *)0);
+    _exit(127);
+}
+char buf[256];
+ssize_t n;
+while ((n = read(m, buf, sizeof(buf))) > 0)    /* ends with EIO */
+    write(1, buf, n);
+close(m);
+waitpid(pid, NULL, 0);
+.EE
+.SH SEE ALSO
+.BR tty (4),
+.BR console (4),
+.BR posix_openpt (3),
+.BR openpty (3),
+.BR telnetd (8),
+.BR telnet (1)
+.SH BUGS
+Slaves are always owned by root with mode 0620, whoever opened the
+master;
+.BR grantpt (3)
+changes nothing.
+A user can still use a slave opened for them, and
+.I /dev/tty
+works.
+.PP
+There is no packet mode
+.RB ( TIOCPKT ),
+no
+.B TIOCSIG
+and no remote mode; the master's own settings cannot be changed.
+.PP
+Output that does not fit in the master's buffer when the line discipline
+echoes is dropped.
