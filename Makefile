@@ -535,12 +535,12 @@ record: $(KERNEL) $(FSIMG)
 replay:
 	$(rr_check)
 	@echo "replaying $(RRDIR) (keystrokes come from the recording)"
-	$(QEMU) $(call RROPTS,replay) -append "$$(cat $(RRDIR)/append)"
+	$(CONSOLE) $(QEMU) $(call RROPTS,replay) -append "$$(cat $(RRDIR)/append)"
 
 replay-debug:
 	$(rr_check)
 	@echo "replay halted at the start; run 'make replay-gdb' in another terminal"
-	$(QEMU) $(call RROPTS,replay) -append "$$(cat $(RRDIR)/append)" -s -S
+	$(CONSOLE) $(QEMU) $(call RROPTS,replay) -append "$$(cat $(RRDIR)/append)" -s -S
 
 replay-gdb:
 	$(GDB) -q -x tools/gdb/init.gdb $(RRDIR)/kernel.elf

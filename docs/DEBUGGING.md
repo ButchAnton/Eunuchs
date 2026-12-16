@@ -7,10 +7,11 @@ Quick reference for the kernel's debugging facilities. If you came here because 
 Wrappers that pipe make's output, such as **grc**'s zsh `make` function, used
 to leave QEMU with the Mac's terminal in cooked mode: typed characters arrived
 only after Return, and the Mac itself took keys like ^O (discard output, so
-the console seemed to hang). `run`, `debug`, `record` and `qemu-log` now run
+the console seemed to hang). `run`, `debug`, `record`, `replay`, `replay-debug`
+and `qemu-log` now run
 QEMU under `tools/console.py`, which puts the terminal in raw mode and writes
-the console to `/dev/tty` when stdout is piped, so `make run` and
-`command make run` behave the same.
+the console to `/dev/tty` when stdout is piped, so plain `make run` works;
+`command make run` is not needed.
 
 ## Boot options (`make run APPEND="..."`)
 
@@ -301,13 +302,13 @@ Example: the first profile of the SMP stress test showed `unmap_range` at 23% of
 QEMU can record every nondeterministic input to the machine and replay the run exactly: keystrokes, disk completion order, network packets, and timer interrupts (`-icount` ties time to instructions).
 
 ```bash
-command make record        # like make run (one CPU), recorded into build/rr/
-command make replay        # the same run again, instruction for instruction
+make record                # like make run (one CPU), recorded into build/rr/
+make replay                # the same run again, instruction for instruction
 ```
 The replay repeats the console output byte for byte, timestamps included. Your keystrokes are ignored; the recorded ones are used. So you can record a failure once and replay it as often as you like. The replay must use the recording's boot options (more logging would change the execution), but you can attach a debugger, which doesn't:
 
 ```bash
-command make replay-debug  # halted at the start
+make replay-debug          # halted at the start
 make replay-gdb            # in another terminal
 ```
 In GDB, besides `break` and `continue`, you can go **backwards**: `reverse-continue` runs back to the previous breakpoint, and `reverse-step`, `reverse-next` and `reverse-stepi` step back. Typical use: the replay reaches a corrupted value; set a watchpoint on it and `reverse-continue` to land on the write that corrupted it.

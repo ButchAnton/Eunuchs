@@ -327,7 +327,7 @@ Network (`NETOPTS`, used by `run`, `debug`, `qemu-log`):
 | `stress` | `timeout.py $((STRESS_SECS+60)) QEMU QEMUBASE DISKOPTS(build/stress.img) -append "panic=shutdown lockdep=panic utest=stress:$(STRESS_SECS) $(APPEND)"`, then `mkfs --check build/stress.img` |
 | `record` / `replay` / `replay-debug` | `RROPTS` (below) |
 
-`run`, `debug`, `qemu-log` and `record` run QEMU under `tools/console.py` (`$(CONSOLE)`): it puts the Mac's terminal in raw mode, reports window size changes, and, when stdin is a terminal but stdout is not (make wrapped by grc or a pager), writes the console to `/dev/tty` so it is neither buffered nor left in cooked mode, where the Mac would take ^O, ^C and the like itself.
+`run`, `debug`, `qemu-log`, `record`, `replay` and `replay-debug` run QEMU under `tools/console.py` (`$(CONSOLE)`): it puts the Mac's terminal in raw mode, reports window size changes, and, when stdin is a terminal but stdout is not (make wrapped by grc or a pager), writes the console to `/dev/tty` so it is neither buffered nor left in cooked mode, where the Mac would take ^O, ^C and the like itself.
 
 ### Record and replay (`RROPTS`)
 
@@ -812,8 +812,8 @@ build/tools/mkfs --check /tmp/t.img
 ```
 
    Replace the `-append` value with any stage's options (`utest`, `utest=persist-check`, `utest=stress:30`, ...). Drop `panic=shutdown` to land in the debug monitor on a panic instead of exiting. Keep `panic=shutdown` when running `ktest`: `KTEST(cmdline)` expects it.
-5. For an interactive debug session on the real image: `command make run APPEND="ktest=vm_"` or `command make debug` + `make gdb`. Note that `run` uses `build/fs.img` itself, so tests that write files change it.
-6. Failures that appear only with several CPUs: compare `make test CPUS=1`. For a deterministic reproduction on one CPU use `command make record APPEND="..."`, then `make replay`, or `make replay-debug` + `make replay-gdb` for reverse execution.
+5. For an interactive debug session on the real image: `make run APPEND="ktest=vm_"` or `make debug` + `make gdb`. Note that `run` uses `build/fs.img` itself, so tests that write files change it.
+6. Failures that appear only with several CPUs: compare `make test CPUS=1`. For a deterministic reproduction on one CPU use `make record APPEND="..."`, then `make replay`, or `make replay-debug` + `make replay-gdb` for reverse execution.
 7. Host tests: run the binary directly (`build/host/test_tcp -vv`, `build/host/test_buddy`). ASan/UBSan report on stderr.
 8. Network stages: open the stage's `.pcap` in Wireshark; `netstat -s` output is in the log.
 

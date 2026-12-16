@@ -20,7 +20,7 @@ variable gives it, for
 and the other targets that boot:
 .PP
 .EX
-command make run APPEND="log=fs:debug break"
+make run APPEND="log=fs:debug break"
 .EE
 .PP
 The boot loader passes the device tree on unchanged, so the options reach
@@ -240,12 +240,12 @@ passes the Mac's
 .BR $TERM .
 .SH EXAMPLES
 .EX
-command make run APPEND="quiet"
-command make run APPEND="smp=1 log=sched:debug"
-command make run APPEND="init=/bin/esh"
-command make run APPEND="init=/bin/init \-\- \-1 /bin/hello"
-command make run APPEND="fs.crash=after\-commit"
-command make run APPEND="help"
+make run APPEND="quiet"
+make run APPEND="smp=1 log=sched:debug"
+make run APPEND="init=/bin/esh"
+make run APPEND="init=/bin/init \-\- \-1 /bin/hello"
+make run APPEND="fs.crash=after\-commit"
+make run APPEND="help"
 .EE
 .SH SEE ALSO
 .BR eunuchs (7),
