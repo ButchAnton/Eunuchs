@@ -127,7 +127,7 @@ MULTI_LINKS = $(foreach l,$(TEXTUTILS_LINKS),/bin/$(l)=@/bin/textutils) \
               $(foreach l,$(SSH_LINKS),/bin/$(l)=@/bin/ssh)
 FS_FILES = $(foreach p,$(UPROGS),/bin/$(notdir $(p))=$(BUILD)/user/stripped/$(notdir $(p))$(if $(filter login,$(notdir $(p))),:4755)) \
            $(foreach l,$(EUTILS_LINKS),/bin/$(l)=@/bin/eutils) $(MULTI_LINKS) /bin/sh=@/bin/esh /bin/less=@/bin/more /bin/apropos=@/bin/man /bin/whatis=@/bin/man /bin/gunzip=@/bin/gzip /bin/zcat=@/bin/gzip /bin/swapoff=@/bin/swapon \
-           /bin/vi=@/bin/edit /bin/view=@/bin/edit /bin/emacs=@/bin/edit /bin/em=@/bin/edit \
+           /bin/vi=@/bin/edit /bin/view=@/bin/edit /bin/emacs=@/bin/edit /bin/em=@/bin/edit /bin/cc=@/bin/tcc \
            +/etc/motd=user/etc/motd +/etc/passwd=user/etc/passwd +/etc/group=user/etc/group \
            +/etc/hostname=user/etc/hostname +/etc/eshrc=user/etc/eshrc +/etc/terminfo=user/etc/terminfo /dev/ /proc/ /tmp/:0777 \
            +/etc/shadow=user/etc/shadow:0600 +/etc/rc=user/etc/rc +/etc/rc.conf=user/etc/rc.conf \

@@ -823,6 +823,37 @@ static void indent_line(void)
     b->cx = want + (off > 0 ? off : 0);
 }
 
+static void outdent(int n)
+{
+    /* Shift-Tab: take n indent steps (4 columns, as Tab gives) off the
+     * current line, or every line the region touches. A tab counts as a
+     * whole tab stop and is removed whole, so a Makefile's recipe tabs stay
+     * tabs. Text after the indentation is never touched. */
+    struct buffer *b = cur;
+    int y1 = b->cy, y2 = b->cy;
+    if (b->mark_set) {
+        int x1, x2;
+        region(&y1, &x1, &y2, &x2);
+        if (x2 == 0 && y2 > y1)
+            y2--;                       /* ends at a line's start: not that line */
+    }
+    int step = 4 * (n > 0 ? n : 1);
+    for (int y = y1; y <= y2; y++) {
+        int k = 0, col = 0;
+        while (k < L(y)->len && col < step && (L(y)->s[k] == ' ' || L(y)->s[k] == '\t')) {
+            col += L(y)->s[k] == '\t' ? vopt.tabstop - col % vopt.tabstop : 1;
+            k++;
+        }
+        if (!k)
+            continue;
+        free(buf_delete(b, y, 0, y, k));
+        if (y == b->cy)
+            b->cx = b->cx > k ? b->cx - k : 0;
+        if (b->mark_set && y == b->mark_y)
+            b->mark_x = b->mark_x > k ? b->mark_x - k : 0;
+    }
+}
+
 /* ---- M-x ---- */
 
 static void help(void);
@@ -958,6 +989,7 @@ static void help(void)
         "Movement:  C-f C-b C-n C-p  C-a C-e  M-f M-b  C-v M-v  M-< M->  M-g g line",
         "Editing:   C-d DEL  M-d M-DEL  C-k kill line  C-y yank  M-y cycle  C-o C-t M-u M-l M-c",
         "Region:    C-SPC mark  C-w kill  M-w copy  C-x C-x swap  C-x h all  C-x C-u/C-l case",
+        "Indent:    Tab indent  S-Tab outdent (the line, or the region's lines)",
         "Search:    C-s C-r incremental  M-% query-replace  M-x replace-regexp",
         "Files:     C-x C-f open  C-x C-s save  C-x C-w save as  C-x i insert  C-x C-c quit",
         "Buffers:   C-x b switch  C-x k kill  C-x C-b list  C-x <left>/<right>",
@@ -1450,6 +1482,9 @@ static void edit_key(int k, int n)
     }
     case '\t':
         indent_line();
+        break;
+    case K_STAB:
+        outdent(n);
         break;
     case '\r': case CTRL('J'): {
         for (int i = 0; i < n; i++) {

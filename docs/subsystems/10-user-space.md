@@ -563,7 +563,7 @@ Only processes are listed. Kernel threads are in `/proc/threads` and the monitor
 **emacs** (`emacs.c`). `emacs [+LINE] [FILE...]` (also `em` and `edit`); with no file it starts in `*scratch*`.
 
 - **Movement.** `C-f C-b C-n C-p` and arrows, `C-a C-e` and Home/End, `M-f M-b` (and Ctrl/Alt-arrows) by word, `M-a M-e` (also `M-{ M-}`) by paragraph, `C-v M-v` and PgDn/PgUp, `M-< M->`, `M-g g` (goto line), `C-l` (recenter: middle, top, bottom).
-- **Editing.** `C-d`/Delete, DEL/`C-h`, `M-d`, `M-DEL`, `C-k` (with `C-u N`, N whole lines), `C-o`, `C-t`, `M-t`, `M-u M-l M-c`, `C-q` (quoted insert), `M-\` and `M-SPC`, Tab (indent like the previous line, deeper after `{`, `:` or `(`; spaces only), RET and `C-j` (keep the indentation). Numeric arguments with `C-u` (4, 16, ..., or `C-u` and digits, `-` negating) or `M-` digits.
+- **Editing.** `C-d`/Delete, DEL/`C-h`, `M-d`, `M-DEL`, `C-k` (with `C-u N`, N whole lines), `C-o`, `C-t`, `M-t`, `M-u M-l M-c`, `C-q` (quoted insert), `M-\` and `M-SPC`, Tab (indent like the previous line, deeper after `{`, `:` or `(`; spaces only), Shift-Tab (outdent the line, or each line the region touches, by four columns or `C-u N` steps; a tab goes whole, so Makefile recipe tabs survive), RET and `C-j` (keep the indentation). Numeric arguments with `C-u` (4, 16, ..., or `C-u` and digits, `-` negating) or `M-` digits.
 - **Kill ring.** `C-k`, `C-w`, `M-d`, `M-DEL` and `M-w` save text in a 16-entry ring; consecutive kills append to one entry. `C-y` yanks the newest; `M-y` right after a yank replaces it with the next older entry.
 - **Mark and region.** `C-SPC` (or `C-@`) sets the mark, which makes the region active and highlighted; `C-g` deactivates it. `C-x C-x` exchanges point and mark, `C-x h` marks the whole buffer, `C-x C-u`/`C-x C-l` change the region's case. Region commands need an active region.
 - **Search and replace.** `C-s`/`C-r` search incrementally (ignoring case unless the string has a capital: emacs starts with `ignorecase` and `smartcase` on): each key extends the string, `C-s`/`C-r` again finds the next or previous match, and pressing it again after a failing search wraps around the buffer. `C-w` adds the next word, DEL backs up, RET or ESC stops at the match, `C-g` returns to the start, and any other key ends the search and runs. `M-%` is query-replace from point to the end: `y`/SPC replaces, `n`/DEL skips, `!` replaces the rest, `.` replaces and stops, `?` shows help, anything else quits. The whole replacement is one undo step.
@@ -933,6 +933,7 @@ Standalone (Tier 2):
 | `/bin/gunzip`, `/bin/zcat` | hard links to `/bin/gzip` |
 | `/bin/swapoff` | hard link to `/bin/swapon` |
 | `/bin/vi`, `/bin/view`, `/bin/emacs`, `/bin/em` | hard links to `/bin/edit` |
+| `/bin/cc` | hard link to `/bin/tcc` |
 | `/mnt/`, `/mnt/host/` | empty; the Mac's shared directory is mounted on `/mnt/host` under `make run` ([06](06-filesystems.md#9pfs-host-directories)) |
 | `/usr/include/` | `user/include/` and `lib/include/` (the headers tcc compiles against) |
 | `/usr/lib/crt1.o`, `crti.o`, `crtn.o`, `libc.a` | the start-up files and the libc as an archive, from `build/sysroot` |

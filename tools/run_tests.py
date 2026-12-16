@@ -1071,6 +1071,7 @@ def main():
          None),
         ("tcc -o /tmp/h /tmp/h.c && /tmp/h", "tcc says 42"),
         ("tcc -run /tmp/h.c | cat", "tcc says 42"),
+        ("cc -o /tmp/hc /tmp/h.c && /tmp/hc | tr a-z A-Z", "TCC SAYS 42"),
         ("cd /usr/src && make bin/cat && bin/cat /etc/passwd; cd /", "guest:x:1000"),
         ("vi /tmp/v.txt", None, False), (b"ihello from vi", None, False), (b"\x1b", None, False),
         (b"yyp:s/vi/ex/\r", None, False), (b":wq\r", None),
@@ -1078,6 +1079,14 @@ def main():
         ("emacs /tmp/e.txt", None, False), (b"hello from emacs", None, False),
         (b"\x18\x13", None, False), (b"\x18\x03", None),
         ("cat /tmp/e.txt", "hello from emacs"),
+        # Shift-Tab outdents one line, then each line of a region (a tab
+        # goes whole); C-u 2 takes two steps
+        ("printf '        a;\\n\\tb;\\n            c;\\n          d;\\n' > /tmp/o.c", None),
+        ("emacs /tmp/o.c", None, False), (b"\x1b[Z", None, False),
+        (b"\x0e\x00\x0e\x05\x1b[Z", None, False),
+        (b"\x07\x0e\x15\x32\x1b[Z", None, False),
+        (b"\x18\x13", None, False), (b"\x18\x03", None),
+        ("tr ' \\t' '.T' < /tmp/o.c", "....a;\r\nb;\r\n........c;\r\n..d;"),
         # the debugger, on a program compiled with tcc -g
         ("echo 'int add(int a, int b)' > /tmp/d.c; echo '{' >> /tmp/d.c", None),
         ("echo '    return a + b;' >> /tmp/d.c; echo '}' >> /tmp/d.c", None),

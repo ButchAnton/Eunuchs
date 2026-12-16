@@ -1011,6 +1011,11 @@ or
 with spaces; on a line already indented, or after its indentation, insert
 spaces to the next multiple of four.
 .TP
+.B Shift\-Tab
+Outdent the line, or every line the region touches, by four columns (a
+numeric argument gives that many steps). A tab is removed whole, so a
+Makefile's recipe tabs stay tabs; text after the indentation is not touched.
+.TP
 .BR RET ", " C\-j
 Split the line, giving the new line the old one's indentation and removing
 blanks before the break.

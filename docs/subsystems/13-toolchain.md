@@ -1,6 +1,6 @@
 # The native toolchain: tcc and make
 
-Eunuchs can compile C programs on itself. `/bin/tcc` is TinyCC, a small one-pass C compiler, assembler and linker, built for RISC-V 64 and linked against the Eunuchs libc. The disk image carries what it needs: the headers in `/usr/include`, the C library and start-up files in `/usr/lib`, and tcc's own runtime in `/usr/lib/tcc`. `/bin/make` is a small POSIX-style make written for Eunuchs, and `/usr/src` holds the sources of every program in `/bin` with a Makefile, so the system can rebuild its own user space:
+Eunuchs can compile C programs on itself. `/bin/tcc` is TinyCC (also linked as `/bin/cc`), a small one-pass C compiler, assembler and linker, built for RISC-V 64 and linked against the Eunuchs libc. The disk image carries what it needs: the headers in `/usr/include`, the C library and start-up files in `/usr/lib`, and tcc's own runtime in `/usr/lib/tcc`. `/bin/make` is a small POSIX-style make written for Eunuchs, and `/usr/src` holds the sources of every program in `/bin` with a Makefile, so the system can rebuild its own user space:
 
 ```
 root@eunuchs:/# cd /usr/src && make && make install
