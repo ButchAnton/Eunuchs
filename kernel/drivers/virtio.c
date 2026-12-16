@@ -207,11 +207,14 @@ void virtq_kick(struct virtio_dev *dev, struct virtqueue *q)
 void *virtq_get(struct virtqueue *q, u32 *len)
 {
     unsigned long flags = spin_lock_irqsave(&q->lock);
-    __sync_synchronize();
-    if (q->last_used == q->used->idx) {
+    u16 idx_now = *(volatile u16 *)&q->used->idx;
+    if (q->last_used == idx_now) {
         spin_unlock_irqrestore(&q->lock, flags);
         return NULL;
     }
+    /* The device writes the ring entry before it bumps idx; on a weakly
+       ordered machine our read of the entry must not pass our read of idx. */
+    __sync_synchronize();
     struct virtq_used_elem e = q->used->ring[q->last_used % q->num];
     q->last_used++;
     void *cookie = q->cookies[e.id];

@@ -16,6 +16,7 @@
  * Exit status 0 if every check passed.
  */
 #include <errno.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <poll.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
@@ -161,6 +163,13 @@ static void fork_cow(int i)
 
 static unsigned char net_out[16384], net_in[16384];
 
+/* Wait up to ms for fd to be readable (or a listener to have a connection). */
+static int readable(int fd, int ms)
+{
+    struct pollfd p = { fd, POLLIN, 0 };
+    return poll(&p, 1, ms) == 1;
+}
+
 static void tcp_round(int i)
 {
     int l = socket(AF_INET, SOCK_STREAM, 0);
@@ -190,10 +199,15 @@ static void tcp_round(int i)
         }
         _exit(0);
     }
-    int c = accept(l, 0, 0);
+    /* Time out rather than hang: a sender that never connects or stalls is a failure. */
+    errno = 0;
+    int c = readable(l, 10000) ? accept(l, 0, 0) : -1;
+    if (c < 0)
+        FAIL("tcp accept: %s", errno ? strerror(errno) : "no connection in 10 s");
     size_t got = 0;
     long n = 0;
-    while (c >= 0 && got < sizeof(net_in) && (n = read(c, net_in + got, sizeof(net_in) - got)) > 0)
+    while (c >= 0 && got < sizeof(net_in) && readable(c, 10000) &&
+           (n = read(c, net_in + got, sizeof(net_in) - got)) > 0)
         got += (size_t)n;
     if (got != sizeof(net_in) || memcmp(net_in, net_out, got))
         FAIL("tcp loopback: got %d of %d bytes%s", (int)got, (int)sizeof(net_in),
@@ -201,6 +215,8 @@ static void tcp_round(int i)
     if (c >= 0)
         close(c);
     close(l);
+    if (got != sizeof(net_in) && pid > 0)
+        kill(pid, SIGKILL);                 /* a stalled sender would block waitpid */
     int st = -1;
     waitpid(pid, &st, 0);
     if (st != 0)

@@ -114,7 +114,7 @@ Receive layout: `virtio_net.c: post_rx` sets `data = head + 128 - 12` and posts 
 - `rxq` is a list of netbufs, protected by the spinlock `rxq_lock` ("net-rxq") and capped at `RXQ_MAX` = 512.
 - `netd_wq` is the wait queue netd sleeps on.
 - `netif_rx` (any context, including interrupts) first applies the injected loss. If the queue is full it drops the packet (`rx_dropped`, a `net_drop` trace event). Otherwise it appends the packet and calls `wake_up(&netd_wq)`.
-- `net_kick()` is just `wake_up(&netd_wq)`. Socket calls use it after something may have armed a timer.
+- `net_kick()` sets `netd_kicked` (a release store), then calls `wake_up(&netd_wq)`. Socket calls use it after something may have armed a timer. The flag keeps a kick that arrives while netd is not on the wait queue from being lost.
 
 ### ARP table (`ether.c`)
 
@@ -167,12 +167,12 @@ The struct is private to `tcp.c`. Other code sees only `struct tcb *` and the fu
 | Ownership | `owner`, `error` | `owner` is the socket (or NULL: an orphan). `error` is a negative errno: `-ECONNREFUSED`, `-ECONNRESET`, `-ETIMEDOUT` or `-ECONNABORTED`. |
 | Send sequence | `iss`, `snd_una`, `snd_nxt`, `snd_max`, `snd_wnd`, `snd_wl1`, `snd_wl2` | `snd_max` is the highest sequence number ever sent. `snd_nxt` is where the next transmission starts, and moves back on timeouts and window reopenings. |
 | Send ring | `sndbuf`, `snd_head`, `snd_len` | `snd_len` bytes starting at sequence `snd_una`, at ring offset `snd_head` |
-| FIN bookkeeping | `fin_queued`, `fin_sent`, `fin_was_acked` | The FIN sits logically after the last data byte. |
+| FIN bookkeeping | `fin_queued`, `fin_sent`, `fin_seq_set`, `fin_seq`, `fin_was_acked`, `shutdown_pending` | The FIN sits logically after the last data byte. `fin_seq` is the sequence number it was first sent at (`fin_seq_set` once it has been sent). `shutdown_pending`: shut down in `SYN_SENT` or `SYN_RCVD`; the FIN is queued once the connection is established. |
 | Congestion | `mss`, `cwnd`, `ssthresh`, `dupacks` | `mss` is the peer's MSS, default `TCP_MSS_DEFAULT` 536, clamped to [64, `TCP_MSS_LOCAL` 1460]. |
 | Receive | `irs`, `rcv_nxt`, `rcvbuf`, `rcv_head`, `rcv_len`, `fin_rcvd`, `last_adv_wnd` | |
 | Reassembly | `ooo[OOO_RANGES]`, `nooo` | Up to 8 sorted, disjoint `[start, end)` ranges received beyond `rcv_nxt` |
 | Timers | `rexmit_at`, `tw_at`, `fw2_at` | Absolute `net_now_ms` times. 0 means not armed. |
-| RTT | `rto`, `srtt`, `rttvar`, `rtt_timing`, `rtt_seq`, `rtt_start`, `retries` | Milliseconds. `srtt == 0` means "no sample yet". |
+| RTT | `rto`, `srtt`, `rttvar`, `rtt_timing`, `rtt_seq`, `rtt_start`, `retries`, `probes` | Milliseconds. `srtt == 0` means "no sample yet". `probes` counts zero-window probes since the peer last answered. |
 | Listen | `children`, `child_node`, `parent`, `backlog`, `nchildren` | A listener's list of children that have not been accepted yet |
 | Statistics | `retransmits`, `segs_in/out`, `bytes_in/out` | Per connection. Global counters are in `tcp_stats`. |
 
@@ -242,7 +242,7 @@ Called from `kinit` after the filesystems are mounted:
 virtio irq (cpu0)                      netd thread (net_lock held)
 net_irq ─► virtq_get ─► nb_pull(12)    rxq_pop (≤64 per round)
         ─► netif_rx ──► [drop?] ─► rxq ─► stats, net_pkt_log("rx")
-        ─► post_rx (refill)                ├─ has_mac: eth_input ─► arp_input | ip_input
+        ─► refill_rx                       ├─ has_mac: eth_input ─► arp_input | ip_input
         ─► free finished tx buffers        └─ lo:      ip_input
                                            ip_input ─► icmp_input (+ raw_input copy)
                                                      ─► tcp_input
@@ -252,11 +252,10 @@ net_irq ─► virtq_get ─► nb_pull(12)    rxq_pop (≤64 per round)
 
 **`netd` loop** (`net.c: netd`):
 
-1. Take `net_lock`. Compute `timers = tcp_timers_pending() || arp_timers_pending()`. Release the lock.
-2. `prepare_to_wait(&netd_wq)` marks the thread sleeping first. Then, if `rxq` is empty, `schedule_until(timers ? now + 10 ms : 0)` (0 means no timeout). `finish_wait`.
-3. Take `net_lock`. Pop and process up to 64 packets (`budget`): count `rx_packets`/`rx_bytes`, log the packet, and dispatch to `eth_input` or `ip_input`. Then run `tcp_timer()` and `arp_timer()`. Release the lock.
+1. `prepare_to_wait(&netd_wq)` marks the thread sleeping first. Then it exchanges `netd_kicked` with false (an acquire). If there was no kick and `rxq` is empty, `schedule_until(timers ? now + 10 ms : 0)` (0 means no timeout). `finish_wait`.
+2. Take `net_lock`. Pop and process up to 64 packets (`budget`): count `rx_packets`/`rx_bytes`, log the packet, and dispatch to `eth_input` or `ip_input`. Then run `tcp_timer()` and `arp_timer()`, and compute `timers = tcp_timers_pending() || arp_timers_pending()` for the next sleep. Release the lock.
 
-Because the thread is marked sleeping before it checks `rxq`, a packet queued between the check and the sleep still wakes it. While any timer is pending, netd wakes every 10 ms, so that is the effective resolution of all TCP and ARP timers. When nothing is pending it sleeps until a packet or a `net_kick`.
+Because the thread is marked sleeping before it checks the kick flag and `rxq`, a packet or a kick that comes between the check and the sleep still wakes it, and one that came earlier is seen by the check. While any timer is pending, netd wakes every 10 ms, so that is the effective resolution of all TCP and ARP timers. When nothing is pending it sleeps until a packet or a `net_kick`.
 
 **`eth_input`**: drops frames shorter than 14 bytes (`rx_errors`) and frames not addressed to our MAC or broadcast. It strips the header, then passes ARP to `arp_input` (the buffer is then freed) and IPv4 to `ip_input`. Other EtherTypes are dropped silently.
 
@@ -359,7 +358,7 @@ netd (net_lock) ─► tcp_input/tcp_timer ─► send_segment_win ────�
 | `tcp_set_owner` | `do_accept4` | Gives the accepted child its socket |
 | `tcp_send` | `sock_send` | Copies into the send ring, then `output()` |
 | `tcp_recv` | `sock_recv` | Copies from the receive ring, may send a window update |
-| `tcp_shutdown` | `do_shutdown`, `tcp_close` | Queues the FIN (in `SYN_SENT`: once the handshake completes, `shutdown_pending`) |
+| `tcp_shutdown` | `do_shutdown`, `tcp_close` | Queues the FIN (in `SYN_SENT` or `SYN_RCVD`: once the connection is established, `shutdown_pending`) |
 | `tcp_take_error` | `do_getsockopt`, `do_connect` | The pending error, cleared |
 | `tcp_rx_avail` | `FIONREAD` | Bytes buffered for reading |
 | `tcp_close` | `sock_free` | Owner lets go (see "Ownership") |
@@ -378,7 +377,7 @@ netd (net_lock) ─► tcp_input/tcp_timer ─► send_segment_win ────�
    - `wnd = min(snd_wnd, cwnd)`;
    - `usable = snd_una + wnd - snd_nxt` (signed).
 3. If `avail > 0` and `usable > 0`: send `n = min(avail, usable, mss)` bytes. PSH is set when `n == avail`. Start RTT timing if no measurement is in progress (`rtt_seq = snd_nxt`). Advance `snd_nxt` with `set_nxt` (which also raises `snd_max`), arm the RTO, and continue.
-4. If everything is sent, a FIN is queued, and `usable >= 0`: send FIN|ACK at `snd_nxt`, advance by 1, set `fin_sent`, arm the RTO. The FIN is allowed with a usable window of exactly 0.
+4. If everything is sent, a FIN is queued, and `usable >= 0`: send FIN|ACK at `snd_nxt`, record that sequence number in `fin_seq` (`fin_seq_set`), advance by 1, set `fin_sent`, arm the RTO. The FIN is allowed with a usable window of exactly 0.
 5. If data remains and `snd_wnd == 0`, arm the RTO, which acts as the persist timer.
 
 There is no Nagle algorithm and no sender-side silly-window avoidance: any usable window, however small, is filled.
@@ -414,17 +413,19 @@ ACK helpers:
    - RST with an acceptable ACK: `abort_conn(-ECONNREFUSED)`. Any other RST is ignored.
    - No SYN: ignored.
    - SYN: record `irs`, `rcv_nxt`, `snd_wnd`, `snd_wl1/wl2`, the MSS option, `init_cwnd`. With an acceptable ACK: `snd_una = ack`, stop the timer, go to `ESTABLISHED`, send an ACK, wake the owner. Without an ACK (simultaneous open): go to `SYN_RCVD` and send SYN|ACK.
+   - Then, if the connection is now `ESTABLISHED` and `shutdown_pending` is set, clear it and call `tcp_shutdown`. In `SYN_RCVD` it stays pending.
 5. **Acceptability** for every other state. `wnd = rcv_space`.
    - A zero-length segment is acceptable if `rcv_nxt <= seq <= rcv_nxt + wnd`. The right edge is inclusive; see bug history 1.
    - A segment with length is acceptable if `wnd > 0` and its first or last sequence number falls in `[rcv_nxt, rcv_nxt + wnd)`.
-   - Special case: in `SYN_RCVD`, a retransmitted SYN (`seq == irs`) means our SYN|ACK was lost, so resend it.
+   - Special case: in `SYN_RCVD`, a SYN with `seq == irs`. If it carries an ACK of `iss+1`, it is the peer's SYN|ACK in a simultaneous open: it acknowledges our SYN, so complete the handshake (`syn_rcvd_established`, below) and send an ACK. Otherwise it is a retransmitted SYN, which means our SYN|ACK was lost, so resend it.
    - Otherwise an unacceptable segment is logged and dropped, and answered with an ACK **only if it occupies sequence space** (`seglen > 0`) and is not a RST; see bug history 3. This also re-acknowledges retransmitted FINs and old duplicate data.
 6. **RST** (acceptable anywhere in the window):
    - An embryonic child (`parent != NULL`) is simply freed.
    - Otherwise `abort_conn` with `-ECONNREFUSED` (from `SYN_RCVD`) or `-ECONNRESET`, then `maybe_free`.
 7. **SYN in a synchronized state:** `abort_conn(-ECONNRESET)` with a RST sent, then free the tcb if it is a child or an orphan.
 8. **ACK.** Segments without ACK stop here.
-   - In `SYN_RCVD`, an ACK in `(snd_una, snd_nxt]` completes the handshake: record the window, go to `ESTABLISHED`, and wake. For a child that means the listener's socket, so `accept` can proceed. Any other ACK gets a RST reply.
+   - In `SYN_RCVD`, an ACK in `(snd_una, snd_nxt]` completes the handshake (`syn_rcvd_established`): set `snd_una`, stop the timer, record the window, go to `ESTABLISHED`, and wake. For a child that means the listener's socket, so `accept` can proceed. If `shutdown_pending` is set (shut down during a simultaneous open), it is cleared and `tcp_shutdown` queues the FIN. Any other ACK gets a RST reply.
+   - On an owned tcb, any segment that gets this far resets `probes`: the peer is there. Orphans keep counting.
    - `ack > snd_max`: send an ACK and drop.
    - `ack > snd_una`: `ack_advance` (below).
    - Otherwise, if `ack == snd_una`, data is outstanding (`snd_max != snd_una`), the segment has no payload and no FIN, and **its window equals `snd_wnd`**: this is a duplicate ACK. On the third, fast retransmit:
@@ -443,7 +444,7 @@ ACK helpers:
 
 `ack_advance(t, ack)`:
 
-- `acked = ack - snd_una`. If `acked > snd_len` and a FIN is queued, the FIN is acknowledged too (`fin_was_acked`).
+- `acked = ack - snd_una`. If the FIN has been sent (`fin_seq_set`) and `ack` is past `fin_seq`, the FIN is acknowledged too (`fin_was_acked`).
 - If timing and `ack > rtt_seq`, take an RTT sample.
 - Release the acknowledged bytes from the ring and set `snd_una = ack`. If `snd_nxt` is now behind `snd_una` (the peer acknowledged data sent before a rewind), move it up.
 - Grow `cwnd`: by `min(acked, mss)` in slow start (`cwnd < ssthresh`), else by `mss*mss/cwnd`. Cap it at 128 KiB.
@@ -495,9 +496,9 @@ Every transition in the code, with where it happens:
 | `SYN_SENT` | `CLOSED` | more than 5 SYN retries (`ETIMEDOUT`) | `retransmit_timeout` |
 | `SYN_SENT` | `CLOSED` | owner closes | `tcp_close` |
 | `SYN_RCVD` | `ESTABLISHED` | ACK in `(snd_una, snd_nxt]` | `tcp_input` step 8 |
+| `SYN_RCVD` | `ESTABLISHED` | the peer's SYN+ACK with ack = iss+1 (simultaneous open) | `tcp_input` step 5 |
 | `SYN_RCVD` | `CLOSED` | RST in window (child freed; owned: `ECONNREFUSED`) | `tcp_input` step 6 |
 | `SYN_RCVD` | `CLOSED` | more than 5 SYN-ACK retries (child freed) | `retransmit_timeout` |
-| `SYN_RCVD` | `FIN_WAIT_1` | owner shuts down (simultaneous-open case only) | `tcp_shutdown` |
 | `ESTABLISHED` | `FIN_WAIT_1` | `shutdown(SHUT_WR)` or close | `tcp_shutdown` |
 | `ESTABLISHED` | `CLOSE_WAIT` | in-order FIN | `receive_data` |
 | `FIN_WAIT_1` | `FIN_WAIT_2` | our FIN acknowledged | `tcp_input` step 8 |
@@ -528,7 +529,7 @@ Every transition in the code, with where it happens:
 `retransmit_timeout(t, now)`:
 
 - **Handshake states:** after more than 5 retries, `abort_conn(-ETIMEDOUT)` and free (children directly). Otherwise double the RTO (up to 30 s), resend SYN (or SYN|ACK) and re-arm.
-- **Persist** (`snd_wnd == 0` and data queued): send 1 byte at `snd_una`, set `snd_nxt = snd_una + 1`, double the RTO, and re-arm. **No retry count**: a slow reader is not a failure.
+- **Persist** (`snd_wnd == 0` and data queued): count the probe in `probes`; after more than 10 (`MAX_RETRIES`), `abort_conn(-ETIMEDOUT, RST)` and `maybe_free`. Otherwise send 1 byte at `snd_una`, set `snd_nxt = snd_una + 1`, double the RTO, and re-arm. A slow reader is not a failure: any ACK to an owned tcb resets the count, so only a peer that answers nothing for 10 probes is given up on. An orphan gets 10 probes in all, answered or not, so it cannot live forever.
 - **Nothing outstanding** (`snd_una == snd_max`): return.
 - **Otherwise**, after more than 10 retries, `abort_conn(-ETIMEDOUT, RST)`. Otherwise:
   - `ssthresh = max(flight/2, 2*mss)`, `cwnd = mss`;
@@ -590,7 +591,7 @@ A timeout (or a reopened window) rewinds `snd_nxt` to `snd_una`, but data up to 
   | Anything else | `tcp_shutdown` (send the FIN), and arm the 30 s `FIN_WAIT_2` timer if already there |
 
   It ends with `maybe_free`, which frees the tcb if it is `CLOSED`.
-- An **orphan** (no owner) finishes on its own: it sends remaining data and the FIN, retransmits, waits in `TIME_WAIT`, and is freed by `maybe_free` when it reaches `CLOSED`, or at the `FIN_WAIT_2` timeout or the retry limit. Orphans still accept data into their receive ring in `FIN_WAIT_1`/`FIN_WAIT_2`, where nobody reads it.
+- An **orphan** (no owner) finishes on its own: it sends remaining data and the FIN, retransmits, waits in `TIME_WAIT`, and is freed by `maybe_free` when it reaches `CLOSED`, or at the `FIN_WAIT_2` timeout, the retry limit or the persist-probe limit. Orphans still accept data into their receive ring in `FIN_WAIT_1`/`FIN_WAIT_2`, where nobody reads it.
 - **Children of a listener** have no owner but have a `parent`. `wake()` on a child wakes the parent's owner, which is what lets `accept` see newly established connections. Embryonic children are freed directly by `tcb_free` on RST, an in-window SYN, or a handshake timeout. `tcb_free` unlinks them from the parent and decrements `nchildren`.
 - `tcp_port_in_use` ignores `TIME_WAIT` and `CLOSED` tcbs, so a port can be rebound while an old connection is in `TIME_WAIT`. This is the same as having `SO_REUSEADDR` always on, which is why `setsockopt(SO_REUSEADDR)` is a no-op.
 
@@ -603,6 +604,7 @@ Each of these was found with `tests/host/test_tcp.c` or the SMP stress test, fix
 3. **ACK ping-pong** (`tcp_input`, out-of-window branch). Answering every unacceptable segment with an ACK let two ends bounce bare ACKs back and forth. The reply is now sent only when the incoming segment occupies sequence space (`seglen > 0`) and is not a RST.
 4. **Duplicate-ACK window** (`send_dupack`). RFC 5681 counts an ACK as a duplicate only if the window is unchanged, and the receiver's window moves whenever the application reads. Without `same_window`, a reading receiver never triggered fast retransmit, and every loss cost a full RTO. Dup ACKs now repeat `last_adv_wnd` (or a smaller current window), and the sender checks `win == snd_wnd`.
 5. **TIME_WAIT ACK storm** (`receive_data`, final comment). When both ends closed at once, both sat in `TIME_WAIT` and answered each other's ACKs with ACKs until the timers expired. Now only data and FINs are acknowledged. A retransmitted FIN still gets its ACK through the out-of-window branch. `simultaneous_close` in the host test checks that the exchange takes at most 8 segments.
+6. **Simultaneous open** (`tcp_input`, the `SYN_RCVD` special case). The peer's SYN|ACK has `seq == irs`, so it was taken for a retransmitted SYN and answered with another SYN|ACK: the handshake never completed. Now an ACK of `iss+1` on it completes the handshake. A shutdown during the handshake used to send the FIN before our SYN was acknowledged, and the ACK of the SYN alone counted as the FIN's; the FIN now waits for `ESTABLISHED`, and only an ACK past `fin_seq` acknowledges it. `simultaneous_open_shutdown` in the host test covers both.
 
 ### Sockets
 
@@ -655,7 +657,7 @@ All socket and protocol state is read and written with `net_lock` held. Blocking
 - Allocates a 4 KiB bounce buffer (`CHUNK`) and takes `net_lock`.
 - **Stream:**
   - Fails with `ENOTCONN` without a tcb or on a listener.
-  - After `shutdown(SHUT_WR)` fails with the connection's pending error if it has one, else `EPIPE` (+`SIGPIPE`), even if the FIN could not go yet (shut down in `SYN_SENT`).
+  - After `shutdown(SHUT_WR)` fails with the connection's pending error if it has one, else `EPIPE` (+`SIGPIPE`), even if the FIN could not go yet (shut down in `SYN_SENT` or `SYN_RCVD`).
   - Loops over 4 KiB chunks: `copy_from_user` (while holding the lock), then `tcp_send`.
   - On `-EAGAIN` a blocking call waits for room and continues, so it returns only when all the data is queued, as on Linux; a signal ends the wait and returns what was queued so far (or restarts the call if nothing was). A non-blocking call returns what fit, or `EAGAIN`.
   - Any other error ends the call. `tcp_send` reports a pending connection error (`ECONNRESET`, `ETIMEDOUT`, `ECONNREFUSED`) once, clearing it (`tcp_take_error`); after that, or after a local shutdown, it gives `EPIPE`. On `-EPIPE` with nothing sent, it raises `SIGPIPE` unless `MSG_NOSIGNAL` (0x4000) is set; the connection errors raise nothing, as on Linux.
@@ -715,7 +717,7 @@ Rules:
 - **Sleeping with `net_lock`.** Only through `sock_wait`, which releases it first. However, `sock_send` calls `copy_from_user` while holding `net_lock`, so a user page fault (demand paging or copy-on-write) is handled with the network locked.
 - **SMP.** netd is not bound to a CPU. Socket calls run on any CPU. Since all protocol work is serialized by one mutex, at most one CPU does network work at a time. The cost is contention, not correctness.
 - **Unlocked reads.** `sock_poll` reads the cached `ready`. netd reads `list_empty(&rxq)` after `prepare_to_wait`. `net_print_stats` reads `rxq_len`. The monitor's `net`/`netstat` read everything without the lock on purpose (the holder may be parked) and say so when `net_lock.owner` is set. `/proc/net/*` takes the lock (`procfs.c: NET_GEN`).
-- **netd wakeups.** Received packets cannot be missed: netd checks `rxq` after `prepare_to_wait`. **Kicks can be missed:** netd evaluates `timers` and drops `net_lock` *before* `prepare_to_wait`. A `net_kick()` from a system call that arms the first timer in that window finds no waiter, and netd then sleeps without a timeout. See Limitations.
+- **netd wakeups.** Neither received packets nor kicks can be missed: netd checks `rxq` and exchanges `netd_kicked` after `prepare_to_wait`. A `net_kick()` that arms the first timer after netd computed `timers` but before it is on the wait queue leaves the flag set, so netd goes round again instead of sleeping without a timeout.
 - **`nb_live`** is a plain `u64` incremented and decremented from netd and system calls (under `net_lock`) and from the virtio interrupt handler (without it). The count can drift on SMP.
 
 ## Interfaces
@@ -822,7 +824,7 @@ TCP flags print in the order `S F R P .`.
 - **OWNER `orphan`:** the connection is closing on its own.
 - **OWNER `backlog`:** a child waiting for `accept`.
 - **SND-WND 0 with SNDQ > 0:** the peer's window is shut and we are probing (persist).
-- **Growing REXMIT and RTO:** loss or an unreachable peer. After 10 timeouts the connection resets with `ETIMEDOUT`. In the persist state it never gives up.
+- **Growing REXMIT and RTO:** loss or an unreachable peer. After 10 timeouts the connection resets with `ETIMEDOUT`. In the persist state, so does a peer that answers none of 10 probes.
 
 **Stuck processes.** A thread blocked in a socket call shows `socket` as its wait reason in `ps`. If netd or system calls hang, check the `net_lock` holder with the monitor (`net` prints it) or `eu-net` in GDB.
 
@@ -840,11 +842,13 @@ TCP flags print in the order `S F R P .`.
   - a receiver stalled for 3 s (zero window);
   - 25 randomized seeds (10% loss, 5% duplicates, jitter, some with stalls);
   - simultaneous close (at most 8 segments);
+  - simultaneous open, with a shutdown in `SYN_RCVD` whose FIN must wait for the handshake (`simultaneous_open_shutdown`);
+  - persist probing that gives up, with `ETIMEDOUT` when the peer vanishes and for an orphan whose peer never opens its window (`persist_gives_up`);
   - connection refused, reset on close with unread data, the listen backlog, and `ETIMEDOUT` on a dead link;
   - finally, a check that `nb_live == 0`.
 
   Run `build/host/test_tcp -vv LOSS SEED DUP STALL` to replay one 60 KB transfer with every state change, retransmission and out-of-window drop logged.
-- User tests (`utests`): `tcp_loopback_echo` (200 KB through a forked echo server, driven by `poll` on a non-blocking client socket), `tcp_errors` (refused, `EADDRINUSE`, `ENOTCONN`, reset → `ECONNRESET` then `EPIPE`, raw UDP → `EPROTONOSUPPORT`, `ENOTSOCK`), `nonblocking_sockets` (`EAGAIN` accept, `EINPROGRESS` connect, `SO_ERROR`), `udp_loopback` (automatic bind, truncation, reply), `socket_fixes` (a second `connect` after a non-blocking one, `FIONREAD`, `SHUT_RD` with buffered data, a reset reported once by `send` or by `SO_ERROR`, the 1472-byte UDP limit, `SHUT_WR` on UDP). The stress program makes one loopback TCP connection per iteration (`stress.c: tcp_round`).
+- User tests (`utests`): `tcp_loopback_echo` (200 KB through a forked echo server, driven by `poll` on a non-blocking client socket; it stops and reports how far it got if `poll` times out or a write fails, instead of hanging), `tcp_errors` (refused, `EADDRINUSE`, `ENOTCONN`, reset → `ECONNRESET` then `EPIPE`, raw UDP → `EPROTONOSUPPORT`, `ENOTSOCK`), `nonblocking_sockets` (`EAGAIN` accept, `EINPROGRESS` connect, `SO_ERROR`), `udp_loopback` (automatic bind, truncation, reply), `socket_fixes` (a second `connect` after a non-blocking one, `FIONREAD`, `SHUT_RD` with buffered data, a reset reported once by `send` or by `SO_ERROR`, the 1472-byte UDP limit, `SHUT_WR` on UDP). The stress program makes one loopback TCP connection per iteration (`stress.c: tcp_round`); it waits at most 10 s to accept and for each read, and kills a stalled sender so `waitpid` cannot hang.
 - `tools/run_tests.py` has two network stages:
   - `network`: ping the gateway and localhost; HTTP from the host (including a live `/proc/net/tcp` that must show `ESTABLISHED`); UDP echo; 1 MiB host → guest; `/bin/sh` guest → host, CRC-checked.
   - `network, 5% loss` (`net.drop=5`): a multi-file transfer over loopback, then 128 KiB from the host.
@@ -866,7 +870,6 @@ TCP flags print in the order `S F R P .`.
 - RSTs and SYNs are accepted anywhere in the window (no RFC 5961 challenge ACKs). ISNs come from a xorshift generator seeded from the timer (`net_random`), so they are predictable.
 - `TIME_WAIT` lasts only 2 s, and its timer is not restarted by a retransmitted FIN.
 - A segment rejected because our receive window is zero is dropped whole, including the ACK it carries. RFC 793 says ACKs and RSTs should still be processed. Recovery then relies on the peer's later pure ACKs (which are accepted at the window edge) or on retransmission.
-- Persist probes never give up. A peer that advertises a zero window and then disappears keeps an orphan alive forever, probing every 30 s.
 - Orphans in `FIN_WAIT_1`/`FIN_WAIT_2` keep accepting data nobody will read (Linux would reset).
 - `find_tcb` returns the first match in list order. A new connection with the same 4-tuple as a `TIME_WAIT` tcb (possible because `TIME_WAIT` ports can be rebound) is shadowed by the old one until it expires. Among several listeners on a port, the last one in the list wins, not the most specific.
 - Raw sockets are ICMP only, root only, and receive every ICMP packet (including our own outgoing echo requests on `lo`).
@@ -881,28 +884,25 @@ TCP flags print in the order `S F R P .`.
 
 **Known bugs and suspicious code**
 
-- **netd can miss a kick** (`net.c: netd`, `net_kick`). netd computes `timers`, releases `net_lock`, and only then calls `prepare_to_wait`. A system call that arms the first TCP timer in that window calls `net_kick` while there is no waiter, and netd then sleeps with no timeout. The retransmission does not happen until the next packet arrives or another kick. The window is small, but the effect is a stalled connection.
 - **Karn's rule is not fully applied** (`tcp.c: retransmit_timeout`). The function clears `rtt_timing` and then calls `output()`, which immediately starts timing the *retransmitted* segment at `snd_una`. The next ACK yields an ambiguous sample and replaces the backed-off RTO, contrary to the "Karn: no samples from resends" comment.
 - **`abort_conn` sends its RST at `snd_nxt`**, not `snd_max`. After a go-back-N rewind, the peer may reject a RST below its `rcv_nxt` as out of window. This is the same class of bug as the one fixed in `send_ack`.
-- **Wrong FIN acknowledgement from `SYN_RCVD`** (`ack_advance`). If the owner shuts down in `SYN_RCVD` (only possible after a simultaneous open), the FIN goes out at once and the state becomes `FIN_WAIT_1`. The ACK that completes the handshake then has `acked = 1` (the SYN), which exceeds `snd_len = 0`, so `fin_was_acked` is set even though only the SYN was acknowledged.
 - **Log levels in `tcp.c` do not match the kernel's:** 4 is `LOG_TRACE`, not debug, and 5 is never printed. If level 5 ever passed the threshold, `vklog`'s `"EWIDT"[level]` would index past the letters.
-- **The virtio receive ring shrinks permanently** when `post_rx` fails (`nb_alloc` failure in the interrupt handler). Nothing retries later, and the failure count is not visible.
+- **The virtio driver's counters are not visible**: `rx_refill_failures` and `tx_queue_full` can only be read with GDB.
 
 ## Potential improvements
 
-1. **Fix netd's lost-kick race** — Add a `netd_kicked` flag set by `net_kick` and checked (and cleared) after `prepare_to_wait`. Alternatively, compute `timers` after `prepare_to_wait` using an unlocked read. This removes a possible indefinite retransmission stall. Impact: high. Effort: small.
-2. **Apply Karn's rule after timeouts** — In `retransmit_timeout`, prevent `output()` from timing the retransmitted range: start timing only when `snd_nxt == snd_max` (new data), or keep a "no sample until `snd_max` is acknowledged" flag. Also keep the backed-off RTO until a valid sample arrives (RFC 6298 5.7). Impact: medium. Effort: small.
-3. **Send RSTs at `snd_max`** — Change `abort_conn` to use `snd_max`, as `send_ack` does, so resets after a rewind are not dropped by the peer. Add a host-test case that aborts during go-back-N. Impact: medium. Effort: small.
-4. **Make zero-window and orphan behavior bounded** — Count persist probes, or add a total orphan lifetime, so a vanished peer with a closed window cannot keep a tcb forever. Reset orphans that receive new data after close, as Linux does. Impact: medium. Effort: small.
-5. **Process ACKs on unacceptable segments when the window is zero** — Follow RFC 793/9293: when `rcv_space == 0`, still handle the ACK, window and RST fields of an otherwise valid segment. This avoids relying on retransmissions to learn ACKs while our buffer is full. Impact: medium. Effort: medium.
-6. **Align `net_log` levels with `enum log_level`** — Use `LOG_DEBUG` for state changes and `LOG_TRACE` for drop messages in the kernel, and map them in the host test. Today one message needs `net:trace` and the others can never be printed. Impact: low. Effort: small.
-7. **Stop copying user data under `net_lock`** — In `sock_send`, copy each chunk from user space before taking `net_lock` (or into a larger staging buffer). Page faults then no longer block netd and every other socket. Impact: medium. Effort: small.
-8. **Fix socket-layer API gaps** — Implement `SO_RCVTIMEO` and `MSG_WAITALL`. Remove the never-written `s->error`, or start using it. Impact: medium. Effort: medium.
-9. **Fast recovery (NewReno) and SACK-less partial-ACK handling** — After fast retransmit, inflate `cwnd` per duplicate ACK and retransmit on partial ACKs (RFC 6582) instead of waiting for an RTO when several segments are lost in one window. The randomized host test can measure the effect. Impact: medium. Effort: medium.
-10. **Delayed ACKs and Nagle** — ACK every second full segment or after about 40 ms, and coalesce small writes when data is unacknowledged. This roughly halves ACK traffic for bulk transfers and avoids tiny segments from interactive programs (`rshd`). It needs a second per-tcb timer. Impact: medium. Effort: medium.
-11. **Window scaling and configurable buffers** — Add the RFC 7323 window-scale option and let `SO_RCVBUF`/`SO_SNDBUF` size the rings. 32 KiB caps throughput at 32 KiB per RTT. Impact: medium. Effort: medium.
-12. **Generate and honor ICMP errors** — Send port-unreachable for UDP datagrams to closed ports. On host/port unreachable for a `SYN_SENT` connection, fail `connect` quickly. Impact: low. Effort: medium.
-13. **Export driver and buffer health** — Put `rx_refill_failures`, `tx_queue_full` and posted receive buffers in `/proc/net/dev` or `/proc/net/stats`. Retry `post_rx` from netd when the ring is short. Make `nb_live` atomic (or per-CPU) so the leak check is reliable on SMP. Impact: low. Effort: small.
-14. **Better demultiplexing** — Prefer a specific-address listener over a wildcard one in `find_tcb`. When a SYN matches a `TIME_WAIT` tcb with a higher sequence number, let the new connection replace it (RFC 6191-style). Consider hashing tcbs and sockets by port instead of scanning lists. Impact: low. Effort: medium.
-15. **Harden against blind attacks** — Use RFC 6528 ISNs (a keyed hash of the 4-tuple plus a clock), and RFC 5961 challenge ACKs for in-window RSTs and SYNs. This matters little for a VM on a private network, but these are standard behaviors. Impact: low. Effort: medium.
-16. **Remove dead declarations** — `sockets_print` is declared in `net.h` but never defined. `FIONREAD` is defined in `socket.c` but unused. The unreachable `SYN_RCVD` case in `receive_data`'s FIN switch, and the direct `FIN_WAIT_1` → `TIME_WAIT` path, deserve a comment or removal. Impact: low. Effort: small.
+1. **Apply Karn's rule after timeouts** — In `retransmit_timeout`, prevent `output()` from timing the retransmitted range: start timing only when `snd_nxt == snd_max` (new data), or keep a "no sample until `snd_max` is acknowledged" flag. Also keep the backed-off RTO until a valid sample arrives (RFC 6298 5.7). Impact: medium. Effort: small.
+2. **Send RSTs at `snd_max`** — Change `abort_conn` to use `snd_max`, as `send_ack` does, so resets after a rewind are not dropped by the peer. Add a host-test case that aborts during go-back-N. Impact: medium. Effort: small.
+3. **Reset orphans that receive new data** — An orphan in `FIN_WAIT_1`/`FIN_WAIT_2` that receives data nobody will read should answer with a RST, as Linux does. Impact: low. Effort: small.
+4. **Process ACKs on unacceptable segments when the window is zero** — Follow RFC 793/9293: when `rcv_space == 0`, still handle the ACK, window and RST fields of an otherwise valid segment. This avoids relying on retransmissions to learn ACKs while our buffer is full. Impact: medium. Effort: medium.
+5. **Align `net_log` levels with `enum log_level`** — Use `LOG_DEBUG` for state changes and `LOG_TRACE` for drop messages in the kernel, and map them in the host test. Today one message needs `net:trace` and the others can never be printed. Impact: low. Effort: small.
+6. **Stop copying user data under `net_lock`** — In `sock_send`, copy each chunk from user space before taking `net_lock` (or into a larger staging buffer). Page faults then no longer block netd and every other socket. Impact: medium. Effort: small.
+7. **Fix socket-layer API gaps** — Implement `SO_RCVTIMEO` and `MSG_WAITALL`. Remove the never-written `s->error`, or start using it. Impact: medium. Effort: medium.
+8. **Fast recovery (NewReno) and SACK-less partial-ACK handling** — After fast retransmit, inflate `cwnd` per duplicate ACK and retransmit on partial ACKs (RFC 6582) instead of waiting for an RTO when several segments are lost in one window. The randomized host test can measure the effect. Impact: medium. Effort: medium.
+9. **Delayed ACKs and Nagle** — ACK every second full segment or after about 40 ms, and coalesce small writes when data is unacknowledged. This roughly halves ACK traffic for bulk transfers and avoids tiny segments from interactive programs (`rshd`). It needs a second per-tcb timer. Impact: medium. Effort: medium.
+10. **Window scaling and configurable buffers** — Add the RFC 7323 window-scale option and let `SO_RCVBUF`/`SO_SNDBUF` size the rings. 32 KiB caps throughput at 32 KiB per RTT. Impact: medium. Effort: medium.
+11. **Generate and honor ICMP errors** — Send port-unreachable for UDP datagrams to closed ports. On host/port unreachable for a `SYN_SENT` connection, fail `connect` quickly. Impact: low. Effort: medium.
+12. **Export driver and buffer health** — Put `rx_refill_failures`, `tx_queue_full` and posted receive buffers (`rx_posted`) in `/proc/net/dev` or `/proc/net/stats`. Make `nb_live` atomic (or per-CPU) so the leak check is reliable on SMP. Impact: low. Effort: small.
+13. **Better demultiplexing** — Prefer a specific-address listener over a wildcard one in `find_tcb`. When a SYN matches a `TIME_WAIT` tcb with a higher sequence number, let the new connection replace it (RFC 6191-style). Consider hashing tcbs and sockets by port instead of scanning lists. Impact: low. Effort: medium.
+14. **Harden against blind attacks** — Use RFC 6528 ISNs (a keyed hash of the 4-tuple plus a clock), and RFC 5961 challenge ACKs for in-window RSTs and SYNs. This matters little for a VM on a private network, but these are standard behaviors. Impact: low. Effort: medium.
+15. **Remove dead declarations** — `sockets_print` is declared in `net.h` but never defined. `FIONREAD` is defined in `socket.c` but unused. The unreachable `SYN_RCVD` case in `receive_data`'s FIN switch, and the direct `FIN_WAIT_1` → `TIME_WAIT` path, deserve a comment or removal. Impact: low. Effort: small.

@@ -107,6 +107,7 @@ file block bn            where
 |---|---|
 | `disk`, `blockno` | which volume (`blk_rw` numbering) and which 4 KiB block in it is cached here |
 | `valid` | `data` holds the block's contents |
+| `error` | the last read failed: `data` is zeros and must not be logged |
 | `refcnt` | holders (protected by `bc_lock`) |
 | `pins` | held by the log until installed; a pinned buffer is never recycled |
 | `lock` | a sleeping mutex; `bread` returns the buffer locked |
@@ -121,6 +122,9 @@ file block bn            where
 | Field | Meaning |
 |---|---|
 | `lock` | spinlock over the fields below |
+| `sb` | the filesystem, for `fs_error` reports |
+| `opmax` | blocks reserved per operation (below) |
+| `warned` | an operation has already been reported for logging more than `opmax` |
 | `wq` | `"log-space"` wait queue for `log_begin` |
 | `disk` | the disk of the filesystem this log belongs to (`sb->disk`) |
 | `start` | header block number (`esb->logstart`) |
@@ -132,7 +136,7 @@ file block bn            where
 | `crash_at` | armed crash point (`fs.crash=` or `efs_arm_crash`) |
 | `commits, logged, absorbed, recovered, max_n, commit_ticks` | statistics for `log_print` |
 
-`MAXOPBLOCKS` = 16 is the space reserved for each operation. `file.c` sizes `WRITE_CHUNK` (4 blocks = 16 KiB per transaction) to fit inside it. Each thread carries `fs_op_depth` (`kernel/include/sched.h`) so operations can nest.
+`opmax` is the space reserved for each operation: `MAXOPBLOCKS` (16) plus one per block of the free-block bitmap, since freeing a large file can touch every bitmap block, capped at the log size (64, with a warning at mount). A filesystem of up to 128 MiB has one bitmap block, so `opmax` is 17. `file.c` sizes `WRITE_CHUNK` (4 blocks = 16 KiB per transaction) to fit inside `MAXOPBLOCKS`. Each thread carries `fs_op_depth` (`kernel/include/sched.h`) so operations can nest, and `fs_op_blocks`, the blocks its current outermost operation has added to the log.
 
 ### VFS objects (`fs.h`)
 
@@ -150,7 +154,7 @@ file block bn            where
   - `cops`: device or synthetic-file hooks.
   - `mounted`: the filesystem mounted on this directory.
   - `u.efs`: a full copy of the `efs_dinode`, including `addrs`.
-- **`struct efs_info`** (`efs.c`): a copy of the superblock, the log pointer, `bhint` (the next place to look for a free block), and the in-memory counters `nfree_blocks` and `nfree_inodes`. It also has an `alloc_lock`, which is initialized but never taken (see Limitations).
+- **`struct efs_info`** (`efs.c`): a copy of the superblock, the log pointer, `bhint` (the next place to look for a free block), and the in-memory counters `nfree_blocks` and `nfree_inodes`. `alloc_lock`, a spinlock, guards `bhint` and the two counters; the bitmap and inode blocks themselves are guarded by their buffer locks.
 - **`struct fs_ops`**: `read_inode`, `write_inode`, `alloc_inode`, `free_inode`, `read`, `write`, `truncate`, `lookup`, `link`, `unlink`, `readdir`, `begin_op`, `end_op`, `stat_fs`, `sync` (make every completed operation durable; efs only), `statfs` (block and inode counts for `statfs(2)`; efs only) and `unmount` (free the filesystem's state once the VFS has synced and dropped its inodes and pages; efs and 9pfs), plus four optional hooks for filesystems that work by name rather than by allocating inodes and editing directories (9pfs): `create` (make a file or directory and return it locked), `remove`, `rename`, and `refresh` (re-read attributes that may have changed elsewhere). When present, the VFS calls them instead of its generic code (see Opening and creating, Namespace operations). Any of them may be `NULL`. devfs and procfs provide only `read_inode`, `lookup` and `readdir`. Because they have no `alloc_inode`, `link`, `unlink` or `write_inode`, the VFS returns `EPERM` for creates, removals, chmod and chown on them.
 - **`struct chr_ops`**: `open`, `read`, `write`, `close`, `ioctl` and `poll`. They are used for devices, procfs files, pipes and sockets. When `f->cops->read` or `write` is set, `file_read`/`file_write` call it instead of `fs_ops`.
 
@@ -250,7 +254,7 @@ The `/` mount sets the global `root_inode`. The `mounts` list changes under the 
 1. Under `bc_lock` (a spinlock, IRQs off), it scans the LRU list for a buffer with this `disk` and `blockno` that is `valid` or referenced. It bumps `refcnt`, drops the spinlock, and sleeps on the buffer's mutex. This waits out another thread that is still reading the block in.
 2. Otherwise it walks the LRU from the tail (least recently used) and takes the first buffer with `refcnt == 0 && pins == 0`. It sets `disk`, `blockno`, `valid = false` and `refcnt = 1`, then locks the buffer.
 3. If no such buffer exists, it prints every held buffer with the code that took it (`dump_held`) and panics with "bcache: no free buffers (a missing brelse?)". This is deliberate: it turns a hang into a diagnosis.
-4. Back in `bread`, if the buffer is not valid, `blk_rw` reads 8 sectors and the buffer is marked valid. On an I/O error it prints `bread: I/O error on diskD block N` and **still marks the buffer valid**.
+4. Back in `bread`, if the buffer is not valid, `blk_rw` reads 8 sectors and the buffer is marked valid (and `error` cleared). On an I/O error it prints `bread: I/O error on diskD block N`, zeroes the data, sets `error` and leaves the buffer **invalid**, so the next `bread` tries the disk again. Callers check `b->error`: `log_write` refuses such a buffer, `efs_read`, `efs_write` and `read_inode` return `-EIO`, `balloc`, `bfree` and `efs_alloc_inode` skip it, and `free_ind` leaves the blocks an unreadable indirect block points to allocated (with an `fs_error`).
 
 The other calls:
 
@@ -267,18 +271,18 @@ Every efs modification happens between `fs_begin_op(sb)` and `fs_end_op(sb)`, wh
 **`log_begin`** (`kernel/fs/log.c`):
 
 - If `current->fs_op_depth` was already nonzero, the call is nested and returns at once. The outer operation's reservation covers it.
-- Otherwise it loops until `!committing && !syncing && n + (outstanding+1) × 16 ≤ 64`, then increments `outstanding`. While a `sync` is waiting (`syncing > 0`), no new top-level operation starts, so the running ones drain and the commit happens; nested operations never get here, so they are not held.
+- Otherwise it clears `fs_op_blocks` and loops until `!committing && !syncing && n + (outstanding+1) × opmax ≤ 64`, then increments `outstanding`. While a `sync` is waiting (`syncing > 0`), no new top-level operation starts, so the running ones drain and the commit happens; nested operations never get here, so they are not held.
 - While waiting it sleeps on `log->wq` with `wait_what = "log space"` (not interruptible).
-- So at most 4 operations run at once, fewer when blocks are already pending.
+- So with `opmax` = 17 at most 3 operations run at once, fewer when blocks are already pending.
 
 **`log_write(b)`**:
 
 - It panics if called outside a transaction ("log_write of block N outside a transaction (missing fs_begin_op?)").
+- If the buffer has `error` set (zeros from a failed read), it reports `not logging block N: it could not be read` through `fs_error` and does nothing else, so the zeros are never written home.
 - If `b->blockno` is already in `blocks[]`, the write is **absorbed**: nothing changes except the `absorbed` counter.
-- Otherwise it appends the block number and pins the buffer, so the modified data cannot be evicted before it is installed.
-- If the transaction already holds 64 blocks it panics with "transaction too big".
-
-Note that `MAXOPBLOCKS` is a reservation only. Nothing checks that one operation stays within 16 blocks; only the hard 64-block limit panics.
+- Otherwise it appends the block number, counts it in `current->fs_op_blocks`, and pins the buffer, so the modified data cannot be evicted before it is installed.
+- The first time any operation adds its `opmax + 1`th block, `fs_error` reports "an operation logged more than the N blocks it reserved" (with a backtrace, so the operation can be found). The operation carries on.
+- If the transaction already holds 64 blocks it panics with "transaction too big: N blocks (an operation exceeded its M?)", where M is `opmax`. This is the last resort; the `opmax` report should have come first.
 
 **`log_end`**:
 
@@ -294,20 +298,30 @@ Note that `MAXOPBLOCKS` is a reservation only. Nothing checks that one operation
 
 ```
 1. for i in 0..n-1: copy cached home block blocks[i] -> log data block start+1+i; bwrite it
+   blk_flush
    crash_point("after-log")
-2. write_head(n)          header: magic, n, seq, blocks[0..n-1]      <- COMMIT POINT
-   crash_point("after-commit")
-3. install(n, blocks):    for each i: copy log block i -> home block; bwrite; bunpin
-                          crash_point("mid-install") after block n/2
-4. n = 0; write_head(0)   log empty
-   statistics; trace(log_commit, seq, blocks, us); seq++
+2. if nothing failed:
+       write_head(n); blk_flush   header: magic, n, seq, blocks[0..n-1]   <- COMMIT POINT
+3. if a log write, the header or a flush failed:
+       fs_error("commit S: writing the log failed; installing N blocks without it")
+       install_cached: bwrite each cached home block; bunpin     (not atomic)
+       blk_flush; write_head(0)
+   else:
+       crash_point("after-commit")
+       install(n, blocks):  for each i: copy log block i -> home block; bwrite; bunpin
+                            crash_point("mid-install") after block n/2
+       if an install write failed: fs_error; keep the header (the next mount replays it)
+       else: blk_flush; write_head(0)                              log empty
+4. n = 0; statistics; trace(log_commit, seq, blocks, us); seq++
 ```
 
-The header is one block, and the transaction counts as committed exactly when the header write with `n > 0` reaches the disk. If the power fails before that point, the log data blocks are garbage and are ignored. If it fails after, the transaction is replayed.
+The header is one block, and the transaction counts as committed exactly when the header write with `n > 0` reaches the disk. If the power fails before that point, the log data blocks are garbage and are ignored. If it fails after, the transaction is replayed. `blk_flush` (a virtio-blk `FLUSH` request, [07](07-devices-and-tty.md)) makes the log blocks durable before the header is written, the header before the blocks go home, and the home blocks before the header is cleared. On a disk without a write cache it does nothing.
+
+Every `bwrite` result is checked. If the log blocks or the header cannot be written, the transaction cannot be committed safely, so its blocks are written home straight from the cache instead: not atomic, but the changes are not lost. If a home block cannot be written, the header stays, so the next mount replays the transaction.
 
 Every block is written twice, once to the log and once home. **Data blocks are journaled as well as metadata**: `efs_write` calls `log_write` on file data blocks.
 
-A crash point is armed by the `fs.crash=after-log|after-commit|mid-install` boot option (read in `log_create`), or at run time by `efs_arm_crash` through the `SYS_debug` call `DBG_FSCRASH` (`dbg fscrash POINT` in `eutils`). When armed, `crash_point` logs `fs.crash=<point>: simulating a power failure during commit N` and calls `platform_exit(3)`, which stops QEMU with exit status 3. Crash points apply only to the first efs log created (`the_log`, the root filesystem): `log_create` reads `fs.crash=` only for that one, and `efs_arm_crash` arms only it, so `/home` never simulates a power failure.
+A crash point is armed by the `fs.crash=after-log|after-commit|mid-install` boot option (read in `log_create`), or at run time by `efs_arm_crash` through the `SYS_debug` call `DBG_FSCRASH` (root only; `dbg fscrash POINT` in `eutils`). When armed, `crash_point` logs `fs.crash=<point>: simulating a power failure during commit N` and calls `platform_exit(3)`, which stops QEMU with exit status 3. Crash points apply only to the first efs log created (`the_log`, the root filesystem): `log_create` reads `fs.crash=` only for that one, and `efs_arm_crash` arms only it, so `/home` never simulates a power failure.
 
 ### Recovery
 
@@ -315,7 +329,7 @@ A crash point is armed by the `fs.crash=after-log|after-commit|mid-install` boot
 
 - Bad magic: "log header has bad magic ...; not replaying".
 - `n > 64`: "log header claims N blocks; not replaying".
-- `n > 0`: it prints "recovering: replaying committed transaction SEQ (N blocks)", calls `install(..., recovering=true)` (no unpinning, because nothing was pinned), and then writes an empty header.
+- `n > 0`: it prints "recovering: replaying committed transaction SEQ (N blocks)" and calls `install(..., recovering=true)` (no unpinning, because nothing was pinned). If every block was written and `blk_flush` succeeds, it writes an empty header; otherwise it prints "recovery: some blocks could not be written home" and keeps the header for the next mount.
 
 After that, `seq = lh.seq + 1`. Replay is idempotent: if the machine dies during replay, the header still says `n > 0` and the next mount replays again. `install` also checks the `mid-install` crash point during recovery, so booting with `fs.crash=mid-install` while a committed transaction is pending stops the machine in the middle of the replay.
 
@@ -323,16 +337,16 @@ After that, `seq = lh.seq + 1`. Replay is idempotent: if the machine dies during
 
 **`balloc`** (`efs.c`):
 
-1. Starting at `bhint`, it scans the data area circularly, reading the bitmap block that covers each candidate (`bmapstart + bno/32768`).
+1. Starting at `bhint` (read under `alloc_lock`), it scans the data area circularly, reading the bitmap block that covers each candidate (`bmapstart + bno/32768`). At a bitmap block that could not be read it gives up, as if the disk were full.
 2. At the first clear bit it sets the bit and logs the bitmap block.
-3. It advances `bhint`, decrements `nfree_blocks`, and zeroes the new block through the log (`bzero_block`, so a new block never exposes old contents).
+3. Under `alloc_lock` it advances `bhint` and decrements `nfree_blocks`. It then zeroes the new block through the log (`bzero_block`, so a new block never exposes old contents).
 4. It returns the block number. On a full disk it returns 0 and warns "efs: out of disk blocks".
 
 So each newly allocated block costs two log entries: the bitmap block (often absorbed) and the zeroed block. A data write that follows absorbs the second.
 
-**`bfree`** checks that the block is inside the data area (otherwise `fs_error`), reports a double free with `fs_error`, clears the bit, logs the bitmap block, and increments `nfree_blocks`.
+**`bfree`** checks that the block is inside the data area (otherwise `fs_error`), reports a double free with `fs_error`, clears the bit, logs the bitmap block, and increments `nfree_blocks` under `alloc_lock`. If the bitmap block could not be read it does nothing, and the block stays allocated.
 
-**`efs_alloc_inode`** scans inodes 1..`ninodes`-1 for `type == EFS_T_FREE`. It clears the dinode, sets the type and the times, logs the block, decrements `nfree_inodes`, and returns `iget(sb, ino)`. On failure it warns "efs: out of inodes". The VFS then sets `nlink`, `mode` and owner, and writes the inode (`vfs.c: create_in`).
+**`efs_alloc_inode`** scans inodes 1..`ninodes`-1 for `type == EFS_T_FREE`, skipping inode blocks that could not be read. It clears the dinode, sets the type and the times, logs the block, decrements `nfree_inodes` under `alloc_lock`, and returns `iget(sb, ino)`. On failure it warns "efs: out of inodes". The VFS then sets `nlink`, `mode` and owner, and writes the inode (`vfs.c: create_in`).
 
 ### Reading and writing file data
 
@@ -341,15 +355,15 @@ So each newly allocated block costs two log entries: the bitmap block (often abs
 - It clips the read at `size`.
 - Then, block by block, it calls `bmap(..., alloc=false)` and copies from the buffer, or from zeros for a hole.
 - It is now called with a kernel destination: the page cache fills pages through it (`pc_get`), so its user-copy path is unused for efs files.
-- A fault returns the bytes copied so far, or `-EFAULT`.
+- A fault returns the bytes copied so far, or `-EFAULT`; a block that could not be read, the bytes so far or `-EIO`.
 
 **`efs_write`**:
 
 - It returns `-EFBIG` past `EFS_MAXFILE`.
 - For each block it calls `bmap(..., alloc=true)`, which allocates the data block and any missing indirect blocks; `ind_get` logs the updated indirect block. It then copies the data in and logs the block.
-- It stops early on a full disk or a fault.
+- It stops early on a full disk, a fault, or a block that could not be read.
 - It updates `size` and `mtime` and writes the inode.
-- It returns the bytes written, or `-ENOSPC`/`-EFAULT` if nothing was written.
+- It returns the bytes written, or `-EIO`/`-ENOSPC`/`-EFAULT` if nothing was written.
 
 **`file_write`** (`file.c`) splits a request into 16 KiB chunks. Each chunk is first copied from the user into a kernel bounce buffer, with no lock held (the user's buffer may be a file mapping or swapped out, and bringing it in takes `mm->lock` and possibly filesystem locks); then `pc_update` copies the bytes written into any cached pages of the file, so `read`, `write` and `mmap` agree. Each chunk is its own transaction: `fs_begin_op`, then `ilock`, then the write, then `iunlock`, then `fs_end_op`. With `O_APPEND`, `f->off` is reset to `ip->size` under the inode lock for every chunk.
 
@@ -367,7 +381,7 @@ A large `write()` is therefore **not atomic** across chunks: a crash can leave a
 
 - `keep` = ⌈size / 4096⌉ blocks are kept. It frees the direct blocks from `keep` on.
 - It calls `free_ind` on the single-indirect block (depth 1) and the double-indirect block (depth 2), with `from` relative to each region.
-- `free_ind` frees the data blocks at or after `from` and zeroes their slots, logging the indirect block. A block it fully empties (`from == 0`) is freed too.
+- `free_ind` frees the data blocks at or after `from` and zeroes their slots, logging the indirect block. A block it fully empties (`from == 0`) is freed too, without being changed or logged (`balloc` zeroes a block when it hands it out again). So freeing a large file logs only the bitmap blocks, the inode's block and at most two partly freed indirect blocks.
 - It sets `size` and `mtime` and writes the inode.
 
 First, the block where the data now ends (the smaller of the old and new sizes) is zeroed past that point and logged, so that a file cut short and grown again reads zeros, not the old bytes. Growing (`size` above the old size) frees nothing and leaves a hole, which reads as zeros.
@@ -379,7 +393,8 @@ It runs from `open(O_TRUNC)` (`vfs_open`), from `efs_free_inode`, and from `trun
 1. `iput` drops `icache_lock`.
 2. It calls `fs_begin_op` (nested if the caller is already in a transaction).
 3. It locks the inode and calls `free_inode`. For efs, `efs_free_inode` truncates to 0, sets `type = I_FREE` and `nlink = 0`, writes the inode, and increments `nfree_inodes`.
-4. It calls `fs_end_op`.
+4. It sets `valid = false` before unlocking. The inode number is free on disk now, so `efs_alloc_inode` may hand it out again, and its `iget` can find this cached copy before the last reference is dropped; `ilock` then reads the new dinode instead of trusting the stale `I_FREE` copy.
+5. It calls `fs_end_op`.
 
 This gives Unix semantics for unlinking an open file: the data lives until the last `close`.
 
@@ -739,7 +754,7 @@ ns_lock  ->  fs_begin_op (log space)  ->  inode lock(s) (dir, then entry)  ->  b
 **Allocation:**
 - Bitmap test-and-set is atomic because it happens under the bitmap buffer's mutex.
 - Inode allocation is atomic under the inode-block buffer's mutex, and creators also hold `ns_lock`.
-- `bhint`, `nfree_blocks` and `nfree_inodes` are updated without any lock (`alloc_lock` exists but is unused).
+- `bhint`, `nfree_blocks` and `nfree_inodes` are read and updated under the `alloc_lock` spinlock.
 
 **Interrupt context.** None of this code runs in interrupt context. The block driver's completion interrupt only wakes the waiting thread. The spinlocks use `irqsave` and are held only briefly.
 
@@ -865,21 +880,25 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 
 | Message | Meaning |
 |---|---|
-| `efs filesystem error on /: ...` with a backtrace (`fs_error`) | an on-disk inconsistency found at run time; `sb->errors` is incremented. The variants are: freeing a block outside the data area, a double free, a block pointer outside the data area, an inode number out of range, "inode N is free but referenced (a stale directory entry?)", and a directory short read. `make test` fails if this appears. |
+| `efs filesystem error on /: ...` with a backtrace (`fs_error`) | an on-disk inconsistency or I/O error found at run time; `sb->errors` is incremented. The variants are: freeing a block outside the data area, a double free, a block pointer outside the data area, an inode number out of range, "inode N is free but referenced (a stale directory entry?)", a directory short read, "not logging block N: it could not be read", "inode N: indirect block N unreadable; its blocks stay allocated", "an operation logged more than the N blocks it reserved", and the commit failures below. `make test` fails if this appears. |
+| `commit S: writing the log failed; installing N blocks without it` | a log or header write (or flush) failed; the blocks were written home without the log (not atomic) |
+| `commit S: some blocks could not be written home; the log keeps them for the next mount` | an install write failed; the next mount replays the transaction |
+| `efs: N bitmap blocks; deleting a file spread over all of them may not fit the 64-block log` | at mount, on a filesystem larger than about 6 GiB: `opmax` is capped at 64 |
 | `buffer cache exhausted ...` then panic `bcache: no free buffers (a missing brelse?)` | all 128 buffers are referenced or pinned; the held list says who took them |
 | panic `bwrite/brelse of block N by a thread that does not hold the buffer` | a buffer used without `bread`, or released twice |
 | panic `log_write of block N outside a transaction (missing fs_begin_op?)` | a modification without `fs_begin_op` |
-| panic `transaction too big: N blocks` | one transaction modified more than 64 distinct blocks |
+| panic `transaction too big: N blocks (an operation exceeded its M?)` | one transaction modified more than 64 distinct blocks; an operation went past its `opmax` reservation |
 | panic `log_end without log_begin` | unbalanced `fs_end_op` |
 | panic `ilock of NULL/unreferenced inode`, `iput of inode N with refcnt R (double iput?)` | reference-count bugs |
 | panic `file_close of 'path' with refcnt R (double close?)` | file reference bug |
-| `bread: I/O error on diskD block N` | a disk read failed; the buffer is cached anyway (see Limitations) |
+| `bread: I/O error on diskD block N` | a disk read failed; the buffer reads as zeros, is not cached, and is never logged; the caller usually fails with `EIO` |
 | `mounted efs (disk0p4) on /home` | the boot found a volume named `home` and mounted it (likewise `/`, `/boot`, `/boot.old`) |
 | `/home (disk0p4) not mounted: E` | a volume is named `home` but `efs_mount` failed; `/home` is the root filesystem's directory |
 | `blk: disk0p1: 16 MiB "boot"`, `disk1: … (whole disk)` | the volumes found at boot |
 | `disk0: the primary GPT is damaged; using the backup` / `GPT … table: bad entries` | a damaged partition table |
 | `efs: out of disk blocks` / `efs: out of inodes` | `ENOSPC` follows |
 | `recovering: replaying committed transaction S (N blocks)` | a crash happened after a commit point; normal after crash tests |
+| `recovery: some blocks could not be written home` | the replay failed part-way; the header is kept, so the next mount tries again |
 | `log header has bad magic ...; not replaying` / `log header claims N blocks; not replaying` | a damaged log header; mounting continues without replay |
 | `fs.crash=P: simulating a power failure during commit S` | an armed crash point fired (QEMU exit status 3) |
 | `efs: not an efs filesystem` / `unsupported block size / version`, then panic `cannot mount the root filesystem` | wrong or damaged image |
@@ -894,17 +913,8 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 - Full data journaling: every modified block, file data included, reaches the disk twice (into the log, then home). On allocation, the zeroing and the data write absorb into one log entry, so a new block is not written a third time.
 - Commits are synchronous and happen only when no operation is outstanding. A steady stream of overlapping operations delays the commit, and under concurrency `write()` can return before its data is durable; `sync`/`fsync` close that gap: they hold new operations back until the running ones finish and the commit happens. `fsync` waits for the whole filesystem's next commit, not just the file's.
 - A `write()` larger than 16 KiB is split into several transactions and is not atomic as a whole.
-- There are no disk cache flushes (`virtio_blk.c` sends only `T_IN`/`T_OUT`). Crash consistency relies on each `blk_rw` write being durable when it completes, which holds for QEMU's emulation but not for a disk with a volatile write cache.
-- I/O errors are not propagated:
-  - `bread` marks a buffer valid even after a read error, so the garbage stays cached.
-  - `commit`, `install` and `write_head` ignore `bwrite` results, so a failed log write can be followed by a successful commit-point write.
-- `MAXOPBLOCKS` (16) is a reservation, not a limit.
-  - `free_ind` logs every indirect block it empties, even though those blocks are about to be freed.
-  - Deleting or truncating a file with N inner double-indirect blocks logs at least N+4 blocks. On images much larger than the default 64 MiB, freeing a file of a few hundred MiB in one transaction can exceed 64 blocks and panic with "transaction too big".
-  - A large rename-over (unlink of a big target plus link, unlink and `..` updates) can also exceed its 16-block reservation.
-
-**Locking:**
-- `bhint`, `nfree_blocks` and `nfree_inodes` are updated without a lock; `efs_info.alloc_lock` is never used. The counters can drift under concurrent allocation. The ktest `fs_no_errors_recorded` compares the block counter with the bitmap, but only once.
+- I/O errors are handled, not recovered from: a block that cannot be read is skipped or fails the call with `EIO` (an unreadable bitmap or indirect block leaks the blocks it covers until fsck), and a commit whose log cannot be written goes home without the log, so a crash in the middle of that install can leave the transaction half applied. The filesystem is never made read-only.
+- `opmax` is a reservation, not a limit: an operation that logs more is reported once (`fs_error`) and carries on, and only the 64-block log size panics. On a filesystem larger than about 6 GiB (more than 48 bitmap blocks) `opmax` is capped at 64, so one operation holds the whole log, and deleting a file spread over every bitmap block may not fit.
 
 **Inode cache:**
 - Unreferenced inodes are freed immediately, so every lookup re-reads dinodes.
@@ -958,55 +968,35 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 
 **Mount-time validation:** `efs_mount` checks only magic, block size and version. A damaged superblock with bad region boundaries is trusted. This now matters more, since `disk.img` persists across kernel changes.
 
-**Bugs found while reading:**
-- There is a window between `free_inode` and the final `--refcnt` in `iput`. A concurrent `efs_alloc_inode` can claim the just-freed inode number and `iget` the stale in-memory inode, which is still `valid` with `type == I_FREE`. `create_in` would then write the inode back as free.
-- `DBG_FSCRASH` has no privilege check, so any user can stop the machine at the next commit.
-
 ## Potential improvements
 
-1. **Propagate I/O errors through bcache and the log**:
-   - Leave a buffer invalid when `bread`'s `blk_rw` fails, and return an error to the caller.
-   - Check `bwrite` results in `commit`, `install` and `write_head`, and do not write the commit point if any log block write failed. Mark the filesystem read-only or panic on a failed install.
-
-   Today a failed read is cached as valid data, and a failed log write can still be "committed". Impact: high. Effort: medium.
+1. **Read-only on I/O errors**: after a failed commit or install, mark the filesystem read-only (new operations fail with `EROFS`) instead of carrying on, so a failing disk is not written further. Impact: medium. Effort: small.
 2. **Restore a single lock order for transactions**: done; `vfs_open` (`O_TRUNC`), `chmod_inode`, `do_fchownat` and `do_utimensat` now call `fs_begin_op` before `ilock` (see Concurrency).
-3. **Close the inode free/reuse race**:
-   - In `iput`, invalidate the inode (`valid = false`) and unlink it from `icache` *before* releasing the on-disk inode, or hold off the bitmap/inode-table update until `refcnt` reaches 0.
-   - Alternatively, have `efs_alloc_inode` refuse an inode number that is still in the cache.
-
-   This prevents a new file from being written back as `EFS_T_FREE`. Impact: high. Effort: small.
-4. **Fix the use after free in `vfs_read_all`**: done; it reads `ip->type` before `iunlockput`.
-5. **Use `alloc_lock` (or atomics) for `bhint` and the free counters**: the lock is already declared in `struct efs_info`. Unsynchronized `nfree_blocks--`/`++` can drift under SMP, and `mounts` and the ktest rely on the counter. Impact: medium. Effort: small.
-6. **Bound transaction size in truncate and unlink**:
-   - Stop logging indirect blocks that `free_ind` is about to free.
-   - Free large files in several transactions: truncate in steps, or keep an orphan list as ext3 does.
-   - Add a debug check in `log_write` that panics when one operation exceeds `MAXOPBLOCKS`, so oversize operations are caught on small images too.
-
-   Today, deleting a big file on a large image can panic with "transaction too big". Impact: medium. Effort: medium.
-7. **Faster, finer `fsync` and `sync`**: record the transaction `seq` each operation joined so `fsync` waits only for its file's transaction; add `VIRTIO_BLK_T_FLUSH` around the commit point if the device offers it; `Tfsync` for 9pfs. Impact: medium. Effort: medium.
-8. **Ordered-mode journaling for file data**: write data blocks to their home locations before the commit instead of logging them. Only metadata (bitmap, inodes, indirect blocks, directories) would go through the log. This halves write traffic for bulk writes, lets one transaction carry much more file data than 16 KiB, and stops large writes from consuming log space. Impact: high. Effort: large.
-9. **Keep unreferenced inodes cached and hash lookups**:
+3. **Fix the use after free in `vfs_read_all`**: done; it reads `ip->type` before `iunlockput`.
+4. **Free large files in several transactions**: truncate in steps, or keep an orphan list as ext3 does, so deleting a huge file on a very large filesystem cannot outgrow the log. Impact: low. Effort: medium.
+5. **Finer `fsync`**: record the transaction `seq` each operation joined so `fsync` waits only for its file's transaction; `Tfsync` for 9pfs. Impact: medium. Effort: medium.
+6. **Ordered-mode journaling for file data**: write data blocks to their home locations before the commit instead of logging them. Only metadata (bitmap, inodes, indirect blocks, directories) would go through the log. This halves write traffic for bulk writes, lets one transaction carry much more file data than 16 KiB, and stops large writes from consuming log space. Impact: high. Effort: large.
+7. **Keep unreferenced inodes cached and hash lookups**:
    - Retain inodes with `refcnt == 0` on an LRU instead of `kfree`ing them in `iput`.
    - Hash `icache` and `bget` by (sb, ino) and blockno instead of scanning lists under a spinlock with IRQs off.
 
    Path lookups currently re-read every dinode. Impact: medium. Effort: medium.
-10. **Validate the superblock and log geometry at mount**:
+8. **Validate the superblock and log geometry at mount**:
     - In `efs_mount`, check `nlog == EFS_LOGSIZE + 1`, that `ninodes` fits in `bmapstart - inodestart` blocks, that the bitmap covers `size`, region ordering, and `size ≤ blk_capacity()/8`.
     - Add the same checks to fsck, and let fsck optionally replay (or at least validate) a committed log.
 
     Impact: medium. Effort: small.
-11. **Pipe semantics**:
+9. **Pipe semantics**:
     - Honor `O_NONBLOCK`, both from `pipe2` flags and from `F_SETFL`, returning `-EAGAIN`: done.
     - Return 0 immediately for zero-length reads.
     - Make blocking writes of ≤ `PIPE_SIZE` bytes atomic by waiting until the whole write fits (non-blocking ones are).
 
     Programs like shells and `select` loops depend on these. Impact: medium. Effort: small.
-12. **Fix the `getdents64` name truncation**: done; `struct dirent.d_name` is 60 bytes.
-13. **Harden `vfs_getcwd`**: done; it climbs to the root however deep and does not touch `de` unless an entry was found.
-14. **Restrict the crash-injection hook**: require `euid == 0` for `DBG_FSCRASH` in `kernel/proc/syscall.c`, so unprivileged users (e.g. `guest`) cannot stop the machine. Impact: low. Effort: small.
-15. **9pfs follow-ups**: reclaim nodes and clunk their fids when their inodes are freed; a short-lived attribute and dentry cache to cut the round trips; map host uids to guest uids (or present the share as owned by one guest user); symbolic links (`Treadlink`, `Tsymlink`); `Tfsync` for `fsync`; names longer than 59 bytes. Impact: medium. Effort: medium.
-16. **A mount table instead of fixed names**: read `/etc/fstab` (label → path) from the root filesystem in `vfs_init`, or add a `mount` system call taking a disk number or label; and give every disk a `/dev/diskN` node. Impact: medium. Effort: medium.
-17. **Better observability for the log**:
+10. **Fix the `getdents64` name truncation**: done; `struct dirent.d_name` is 60 bytes.
+11. **Harden `vfs_getcwd`**: done; it climbs to the root however deep and does not touch `de` unless an entry was found.
+12. **9pfs follow-ups**: reclaim nodes and clunk their fids when their inodes are freed; a short-lived attribute and dentry cache to cut the round trips; map host uids to guest uids (or present the share as owned by one guest user); symbolic links (`Treadlink`, `Tsymlink`); `Tfsync` for `fsync`; names longer than 59 bytes. Impact: medium. Effort: medium.
+13. **A mount table instead of fixed names**: read `/etc/fstab` (label → path) from the root filesystem in `vfs_init`, or add a `mount` system call taking a disk number or label; and give every disk a `/dev/diskN` node. Impact: medium. Effort: medium.
+14. **Better observability for the log**:
     - Expose the per-transaction block high-water mark per operation type, and the time threads spend in `"log space"`.
     - Add a trace event for `log_begin` waits.
     - Have `eu-files` in `tools/gdb/eunuchs.py` handle `f->ip == NULL` (pipes and sockets) instead of dereferencing it.

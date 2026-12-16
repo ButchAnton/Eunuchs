@@ -91,9 +91,17 @@ struct buf *bread(u32 disk, u32 blockno)
 {
     struct buf *b = bget(disk, blockno, (uintptr_t)__builtin_return_address(0));
     if (!b->valid) {
-        if (blk_rw(disk, (u64)blockno * EFS_SECTORS_PER_BLOCK, b->data, EFS_BSIZE, false))
+        /* A failed read is not cached: the buffer stays invalid (the next
+           bread tries again), reads as zeros, and is flagged so that the
+           log refuses to write it back and callers can fail with EIO. */
+        if (blk_rw(disk, (u64)blockno * EFS_SECTORS_PER_BLOCK, b->data, EFS_BSIZE, false)) {
             pr_err("bread: I/O error on %s block %u\n", blk_name((int)disk), blockno);
-        b->valid = true;
+            memset(b->data, 0, EFS_BSIZE);
+            b->error = true;
+        } else {
+            b->valid = true;
+            b->error = false;
+        }
     }
     return b;
 }

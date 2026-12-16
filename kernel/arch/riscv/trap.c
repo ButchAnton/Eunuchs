@@ -18,6 +18,7 @@
 
 extern void kernel_trap_entry(void);
 extern const struct extable_entry __ex_table_start[], __ex_table_end[];
+extern const char __uaccess_start[], __uaccess_end[];
 
 const char *const reg_names[32] = {
     "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
@@ -126,6 +127,10 @@ static __noreturn void stack_overflow(struct trap_frame *tf)
         platform_exit(4);
     }
     c->in_overflow = true;
+    /* Cleared so that the report's own traps (safe_read faults while
+       printing the backtrace) are handled normally; a second overflow
+       sets it again and, with in_overflow, halts. */
+    c->overflow_sp = 0;
     tf->regs[2] = sp;                   /* the real interrupted sp */
     struct thread *t = c->cur_thread;
     panic_print("KERNEL STACK OVERFLOW: sp=%#lx in thread %d (%s), stack %p-%p\n",
@@ -306,12 +311,14 @@ void trap_handler(struct trap_frame *tf)
     if (is_memory_fault(code)) {
         /*
          * A user access by copy_{from,to}_user may need demand paging or
-         * COW: resolve it and retry. Only the registered uaccess
-         * instructions qualify; any other kernel touch of user memory falls
+         * COW: resolve it and retry. Only the uaccess.S instructions in the
+         * exception table qualify (safe_read runs without SUM: its faults are
+         * final); any other kernel touch of user memory falls
          * through to a panic with an explanation.
          */
         struct proc *p = current_proc();
-        if (p && p->mm && tf->stval < USER_TOP && extable_lookup(tf->sepc) &&
+        bool uaccess = tf->sepc >= (uintptr_t)__uaccess_start && tf->sepc < (uintptr_t)__uaccess_end;
+        if (p && p->mm && tf->stval < USER_TOP && uaccess && extable_lookup(tf->sepc) &&
             (code == EXC_LOAD_PAGE_FAULT || code == EXC_STORE_PAGE_FAULT)) {
             /* resolving it may sleep (the mm lock, reclaim, reading swap or
                a file): with interrupts on, if the faulting code had them */

@@ -81,8 +81,10 @@ struct tcb {
     u8 *sndbuf;
     u32 snd_head, snd_len;      /* ring: snd_len bytes from snd_una at snd_head */
     bool fin_queued;            /* owner is done sending: FIN after the data */
-    bool shutdown_pending;      /* shut down while in SYN_SENT: FIN once synchronized */
+    bool shutdown_pending;      /* shut down in SYN_SENT/SYN_RCVD: FIN once established */
     bool fin_sent;              /* snd_nxt is past the FIN */
+    bool fin_seq_set;           /* the FIN has been sent at fin_seq (at least once) */
+    u32 fin_seq;
     bool fin_was_acked;
     u16 mss;                    /* peer's maximum segment size */
     u32 cwnd, ssthresh;
@@ -104,6 +106,7 @@ struct tcb {
     u32 rtt_seq;
     u64 rtt_start;
     int retries;
+    int probes;                 /* zero-window probes since the peer last answered */
 
     /* listeners: children not yet accepted; children: their listener */
     struct list_head children;
@@ -369,6 +372,8 @@ static void output(struct tcb *t)
         if (!avail && t->fin_queued && usable >= 0) {
             if (send_segment(t, t->snd_nxt, TCP_FIN | TCP_ACK, 0))
                 return;
+            t->fin_seq = t->snd_nxt;
+            t->fin_seq_set = true;
             set_nxt(t, t->snd_nxt + 1);
             t->fin_sent = true;
             arm_rexmit(t);
@@ -487,7 +492,6 @@ int tcp_recv(struct tcb *t, void *buf, u32 n, bool peek)
 void tcp_shutdown(struct tcb *t)
 {
     switch (t->state) {
-    case TCP_SYN_RCVD:
     case TCP_ESTABLISHED:
         t->fin_queued = true;
         set_state(t, TCP_FIN_WAIT_1);
@@ -499,7 +503,11 @@ void tcp_shutdown(struct tcb *t)
         output(t);
         break;
     case TCP_SYN_SENT:
-        t->shutdown_pending = true;     /* nothing to send a FIN on yet */
+    case TCP_SYN_RCVD:
+        /* No FIN before our SYN is acknowledged (RFC 9293 allows either
+           way): the send path counts sequence numbers from snd_una as data
+           and the FIN, so it must already be past the SYN. */
+        t->shutdown_pending = true;
         break;
     default:
         break;
@@ -563,6 +571,15 @@ u32 tcp_poll(struct tcb *t)
 
 enum tcp_state tcp_get_state(const struct tcb *t) { return t->state; }
 int tcp_get_error(const struct tcb *t) { return t->error; }
+
+int tcp_count(void)
+{
+    int n = 0;
+    struct tcb *t;
+    list_for_each_entry(t, &tcbs, node)
+        n++;
+    return n;
+}
 u32 tcp_rx_avail(const struct tcb *t) { return t->state == TCP_LISTEN ? 0 : t->rcv_len; }
 
 void tcp_get_addrs(const struct tcb *t, u32 *laddr, u16 *lport, u32 *raddr, u16 *rport)
@@ -632,7 +649,7 @@ static void ack_advance(struct tcb *t, u32 ack)
 {
     u32 acked = ack - t->snd_una;
     u32 data = min32(acked, t->snd_len);
-    if (acked > t->snd_len && t->fin_queued)
+    if (t->fin_seq_set && SEQ_GT(ack, t->fin_seq))
         t->fin_was_acked = true;                /* the ACK covers our FIN too */
     if (t->rtt_timing && SEQ_GT(ack, t->rtt_seq)) {
         u64 now = net_now_ms();
@@ -750,8 +767,10 @@ static void syn_sent_input(struct tcb *t, const struct tcp_hdr *h)
         set_state(t, TCP_SYN_RCVD);             /* simultaneous open */
         send_segment(t, t->iss, TCP_SYN | TCP_ACK, 0);
     }
-    if (t->shutdown_pending)
+    if (t->shutdown_pending && t->state == TCP_ESTABLISHED) {
+        t->shutdown_pending = false;
         tcp_shutdown(t);
+    }
 }
 
 /*
@@ -880,6 +899,23 @@ static void receive_data(struct tcb *t, const struct tcp_hdr *h, const u8 *paylo
         send_ack(t);
 }
 
+/* SYN_RCVD -> ESTABLISHED: our SYN is acknowledged. */
+static void syn_rcvd_established(struct tcb *t, u32 seq, u32 ack, u32 win)
+{
+    t->snd_una = ack;
+    t->rexmit_at = 0;
+    t->retries = 0;
+    t->snd_wnd = win;
+    t->snd_wl1 = seq;
+    t->snd_wl2 = ack;
+    set_state(t, TCP_ESTABLISHED);
+    wake(t);                                    /* accept() can take it now */
+    if (t->shutdown_pending) {                  /* shut down during a simultaneous open */
+        t->shutdown_pending = false;
+        tcp_shutdown(t);
+    }
+}
+
 void tcp_input(struct netbuf *nb)
 {
     tcp_stats.segs_in++;
@@ -938,7 +974,14 @@ void tcp_input(struct netbuf *nb)
                      (SEQ_GEQ(seq + seglen - 1, t->rcv_nxt) &&
                       SEQ_LT(seq + seglen - 1, t->rcv_nxt + wnd)));
     if (!ok && t->state == TCP_SYN_RCVD && (flags & TCP_SYN) && seq == t->irs) {
-        send_segment(t, t->iss, TCP_SYN | TCP_ACK, 0);      /* our SYN-ACK was lost */
+        if ((flags & TCP_ACK) && ack == t->iss + 1) {
+            /* Simultaneous open: the peer's SYN-ACK acknowledges our SYN.
+               Its SYN is old news, but its ACK completes the handshake. */
+            syn_rcvd_established(t, seq, ack, ntoh16(h->win));
+            send_ack(t);
+        } else {
+            send_segment(t, t->iss, TCP_SYN | TCP_ACK, 0);  /* our SYN-ACK was lost */
+        }
         goto out;
     }
     if (!ok) {
@@ -978,14 +1021,7 @@ void tcp_input(struct netbuf *nb)
         goto out;
     if (t->state == TCP_SYN_RCVD) {
         if (SEQ_GT(ack, t->snd_una) && SEQ_LEQ(ack, t->snd_nxt)) {
-            t->snd_una = ack;
-            t->rexmit_at = 0;
-            t->retries = 0;
-            t->snd_wnd = ntoh16(h->win);
-            t->snd_wl1 = seq;
-            t->snd_wl2 = ack;
-            set_state(t, TCP_ESTABLISHED);
-            wake(t);                            /* accept() can take it now */
+            syn_rcvd_established(t, seq, ack, ntoh16(h->win));
         } else {
             send_rst_reply(dst, dport, src, sport, h, seglen);
             goto out;
@@ -997,6 +1033,8 @@ void tcp_input(struct netbuf *nb)
         goto out;
     }
     u32 win = ntoh16(h->win);
+    if (t->owner)
+        t->probes = 0;                          /* the peer is there (orphans keep counting) */
     if (SEQ_GT(ack, t->snd_una)) {
         ack_advance(t, ack);
     } else if (ack == t->snd_una && t->snd_max != t->snd_una && !len &&
@@ -1085,8 +1123,17 @@ static void retransmit_timeout(struct tcb *t, u64 now)
     if (t->snd_wnd == 0 && t->snd_len) {
         /*
          * Persist: the peer's window is shut. Send one byte to elicit an ACK
-         * (with the window); a slow reader is not a failure, so no retry count.
+         * (with the window). A slow reader is not a failure: any ACK resets
+         * the count. But a peer that answers nothing for MAX_RETRIES probes
+         * is gone, and an orphan (closed by its owner) gets MAX_RETRIES
+         * probes in all, answered or not, so it cannot live forever.
          */
+        if (++t->probes > MAX_RETRIES) {
+            tcp_stats.timeouts++;
+            abort_conn(t, -ETIMEDOUT, true);
+            maybe_free(t);
+            return;
+        }
         send_segment(t, t->snd_una, TCP_ACK, 1);
         set_nxt(t, t->snd_una + 1);
         t->fin_sent = false;

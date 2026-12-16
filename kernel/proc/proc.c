@@ -101,18 +101,23 @@ static struct exec_image *image_load(const char *path, int *err, u16 *mode, u16 
     struct inode *ip = namei(path, err);
     if (!ip)
         return NULL;
+    /*
+     * Check, take the setuid identity and read the bytes all from this one
+     * locked inode: looking the path up again would let a rename in between
+     * run other contents with this file's identity.
+     */
     ilock(ip);
     int perm = ip->type != I_FILE ? -EACCES : vfs_permission(ip, X_OK);
     *mode = ip->mode;
     *uid = ip->uid;
     *gid = ip->gid;
+    size_t size;
+    void *data = perm ? NULL : vfs_read_inode(ip, &size, err);
     iunlockput(ip);
     if (perm) {
         *err = perm;
         return NULL;
     }
-    size_t size;
-    void *data = vfs_read_all(path, &size, err);
     if (!data)
         return NULL;
     struct exec_image *img = kzalloc(sizeof(*img));
@@ -565,7 +570,12 @@ struct proc *proc_spawn(const char *path, char *const argv[])
     struct thread *t = p ? kthread_create_suspended(p->name, user_entry, sa) : NULL;
     if (!t) {
         kfree(sa);
-        kfree(p);
+        if (p) {                        /* proc_alloc listed it: unlist before freeing */
+            unsigned long flags = spin_lock_irqsave(&proc_lock);
+            proc_unlink(p);
+            spin_unlock_irqrestore(&proc_lock, flags);
+            kfree(p);
+        }
         return NULL;
     }
     if (p->pid == 1) {

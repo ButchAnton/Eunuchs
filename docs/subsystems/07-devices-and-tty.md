@@ -39,7 +39,7 @@ This document covers the hardware-facing half of Eunuchs: the PLIC interrupt rou
 | `lib/include/uapi/termios.h` | 201 | `struct termios` (Linux layout), every Linux flag, speed and `c_cc` index, ioctl numbers, `struct winsize` |
 | `kernel/include/virtio.h` | 94 | Virtqueue/ring structures, `struct virtio_dev`, transport and block API |
 | `kernel/drivers/virtio.c` | 254 | virtio-mmio transport, feature negotiation, `virtq_*`, `dma_addr`, `/proc/virtio` |
-| `kernel/drivers/virtio_blk.c` | — | virtio-blk: `blk_init`, `blk_disk_rw`, completion IRQ, statistics; the GPT scan and volumes (`blk_scan_volumes`, `blk_rw`, `blk_name`, `blk_label`) |
+| `kernel/drivers/virtio_blk.c` | — | virtio-blk: `blk_init`, `blk_disk_rw`, `blk_flush`, completion IRQ, statistics; the GPT scan and volumes (`blk_scan_volumes`, `blk_rw`, `blk_name`, `blk_label`) |
 | `kernel/include/gpt_format.h` | — | The GPT layout and CRC32, shared with the boot loader and the host tools |
 | `kernel/drivers/virtio_9p.c` | 124 | virtio-9p: `p9_init`, mount tags, `p9_transact`, completion IRQ, `/proc/9p` |
 | `kernel/drivers/virtio_net.c` | 123 | virtio-net as `eth0`: RX buffer posting, TX, IRQ |
@@ -163,7 +163,7 @@ Invariants:
 
 | Field | Meaning |
 |---|---|
-| `hdr.type` | `VIRTIO_BLK_T_IN` (0, read) or `VIRTIO_BLK_T_OUT` (1, write) |
+| `hdr.type` | `VIRTIO_BLK_T_IN` (0, read), `VIRTIO_BLK_T_OUT` (1, write) or `VIRTIO_BLK_T_FLUSH` (4) |
 | `hdr.reserved`, `hdr.sector` | Request header the device reads (16 bytes); sector is in 512-byte units |
 | `status` | One byte the device writes; initialized to `0xff`, `VIRTIO_BLK_S_OK` = 0 |
 | `done` | Set by the IRQ handler; the submitter sleeps until it is true |
@@ -177,13 +177,15 @@ desc[h+.] -> buf         len bytes   device writes for a read, reads for a write
 desc[h+.] -> &r->status  1 byte      device writes
 ```
 
+A flush has no data segment: it is a two-descriptor chain, header and status.
+
 With the 64-descriptor queue that `blk_init` asks for, at most 21 requests can be in flight.
 
-Driver state is one `struct disk` per disk in `disks[MAX_DISKS]` (`MAX_DISKS` = 4, `kernel/include/virtio.h`), `ndisks` of them in use. Each has its own `dev`, `vq`, `readonly` (from `VIRTIO_BLK_F_RO`, bit 5), `capacity` (sectors, from config offset 0 as two 32-bit reads), wait queue `done_wq` (`"blk-io"`), and counters `n_reads`, `n_writes`, `sectors_read`, `sectors_written`, `n_errors`, `busy_ticks`, `max_latency`, `total_latency`. A disk is named by its index ("disk0", "disk1", ...): the order in which `blk_init` found it.
+Driver state is one `struct disk` per disk in `disks[MAX_DISKS]` (`MAX_DISKS` = 4, `kernel/include/virtio.h`), `ndisks` of them in use. Each has its own `dev`, `vq`, `readonly` (from `VIRTIO_BLK_F_RO`, bit 5), `flush` (from `VIRTIO_BLK_F_FLUSH`, bit 9: the device has a write cache to flush), `capacity` (sectors, from config offset 0 as two 32-bit reads), wait queue `done_wq` (`"blk-io"`), and counters `n_reads`, `n_writes`, `n_flushes`, `sectors_read`, `sectors_written`, `n_errors`, `busy_ticks`, `max_latency`, `total_latency`. A disk is named by its index ("disk0", "disk1", ...): the order in which `blk_init` found it.
 
 ### Network driver state
 
-`kernel/drivers/virtio_net.c` has two queues: `rxq` (queue 0, `RX_BUFFERS` = 64 descriptors) and `txq` (queue 1, 64 descriptors), plus the `struct netif eth0` it registers (`name "eth0"`, `has_mac`, `up`, `mtu = ETH_MTU` = 1500) and two counters, `rx_refill_failures` and `tx_queue_full`.
+`kernel/drivers/virtio_net.c` has two queues: `rxq` (queue 0, `RX_BUFFERS` = 64 descriptors) and `txq` (queue 1, 64 descriptors), plus the `struct netif eth0` it registers (`name "eth0"`, `has_mac`, `up`, `mtu = ETH_MTU` = 1500), `rx_posted` (receive buffers the device holds, updated atomically) and two counters, `rx_refill_failures` and `tx_queue_full`.
 
 Each packet carries a 12-byte virtio-net header (`VNET_HDR_LEN`: `struct virtio_net_hdr` including `num_buffers`, which is always present with `VIRTIO_F_VERSION_1`). Netbufs (`kernel/include/net.h`) are `NB_SIZE` = 2048 bytes with `NB_HEADROOM` = 128. A receive buffer is laid out so that, after the header is stripped, the Ethernet frame starts exactly at `head + NB_HEADROOM`, the same place `nb_alloc` puts data:
 
@@ -406,12 +408,12 @@ The driver then calls `virtq_init` for each queue, `irq_register`, and finally `
 3. `free_head` ← the old `next` of the last chain descriptor; `nfree -= n`; `cookies[head] = cookie`.
 4. Write `head` into `avail->ring[avail->idx % num]`, then a full fence (`__sync_synchronize`), then `avail->idx++`, so the device never sees the new index before the ring entry and descriptors.
 
-`virtq_kick` issues a fence and writes the queue index to QueueNotify. It is separate from `virtq_add` so several chains can be added per notification (`net_irq` does this for RX refills). The driver never checks `used->flags` (notification suppression) and does not negotiate `EVENT_IDX`; it always kicks.
+`virtq_kick` issues a fence and writes the queue index to QueueNotify. It is separate from `virtq_add` so several chains can be added per notification (`refill_rx` does this for RX refills). The driver never checks `used->flags` (notification suppression) and does not negotiate `EVENT_IDX`; it always kicks.
 
 `virtq_get(q, &len)` (under `q->lock`):
 
-1. Fence; if `last_used == used->idx`, return NULL.
-2. Read `used->ring[last_used % num]` (`id` = head, `len` = bytes the device wrote), `last_used++`.
+1. Read `used->idx` (a volatile load); if it equals `last_used`, return NULL.
+2. Fence (`__sync_synchronize`), so the read of the ring entry cannot pass the read of the index: the device writes the entry before it bumps the index. Then read `used->ring[last_used % num]` (`id` = head, `len` = bytes the device wrote), `last_used++`.
 3. Take and clear `cookies[id]`.
 4. Walk the chain by `VIRTQ_DESC_F_NEXT` to count its descriptors, link the tail to the old `free_head`, make `id` the new `free_head`, `nfree += count`.
 5. Unlock, `wake_up(&q->free_wq)`, return the cookie.
@@ -420,7 +422,7 @@ The driver then calls `virtq_init` for each queue, `irq_register`, and finally `
 
 ### Block I/O request lifecycle
 
-`blk_init` loops until `MAX_DISKS` disks are found or `virtio_find_from(slot, VIRTIO_DEV_BLOCK, VIRTIO_BLK_F_RO)` fails. For each device: read `capacity` from config bytes 0–7, `virtq_init(…, 0, 64)` (on failure, log it and skip the device), initialize its `done_wq`, register `blk_irq` with the `struct disk` as its argument, `DRIVER_OK`, log `"disk%d: %lu MiB (%lu sectors)%s, queue of %u descriptors"`. It returns the number of disks; with none it logs `no virtio block device`.
+`blk_init` loops until `MAX_DISKS` disks are found or `virtio_find_from(slot, VIRTIO_DEV_BLOCK, VIRTIO_BLK_F_RO | VIRTIO_BLK_F_FLUSH)` fails. For each device: read `capacity` from config bytes 0–7, `virtq_init(…, 0, 64)` (on failure, log it and skip the device), initialize its `done_wq`, register `blk_irq` with the `struct disk` as its argument, `DRIVER_OK`, log `"disk%d: %lu MiB (%lu sectors)%s, queue of %u descriptors"`. It returns the number of disks; with none it logs `no virtio block device`.
 
 Disk numbers follow the order of the virtio-mmio slots in the device tree, which need not match the order of the `-drive` options on the QEMU command line. That is one reason the filesystem finds its volumes by GPT partition name or efs label rather than by number ([06](06-filesystems.md#boot-and-mounting)).
 
@@ -455,7 +457,9 @@ Notes:
 - Every completion wakes all threads waiting on that disk's `done_wq`; each rechecks its own `r->done`. Disks are independent: each has its own queue and IRQ.
 - Many threads can have requests in flight at once (up to the 21 that fit in the queue); the device may complete them in any order, and `cookies[]` maps each completion back to its `blk_req`.
 - `buf` is passed as one descriptor of `len` bytes, so the buffer must be physically contiguous. Callers use direct-map memory: the buffer cache's 4 KiB blocks and `/dev/disk0`'s page.
-- No flush command is issued and `VIRTIO_BLK_F_FLUSH` is not negotiated. The filesystem's crash consistency (efs log) relies on writes being durable when they complete.
+- `blk_disk_rw` and `blk_flush` share one submission routine (`submit`).
+
+**Flush.** `blk_flush(vol)` sends a `VIRTIO_BLK_T_FLUSH` request to the volume's disk and waits for it like a read or write, so that every write completed before it reaches stable storage (for QEMU, the host's page cache goes to the image file). It returns 0 or `-EIO` (logging `disk%d flush error`), and does nothing when the device did not offer `VIRTIO_BLK_F_FLUSH` or the disk is read-only. The efs log calls it at its commit points ([06](06-filesystems.md#commit-install-and-crash-points)).
 
 ### 9P transport (`virtio_9p.c`)
 
@@ -483,22 +487,23 @@ It logs each volume (`disk0p1: 16 MiB "boot"`, or `(whole disk)`). `blk_rw(vol, 
 1. `virtio_find(VIRTIO_DEV_NET, VIRTIO_NET_F_MAC)`; queue 0 (RX, 64) and queue 1 (TX, 64).
 2. MAC from config bytes 0–5 if `VIRTIO_NET_F_MAC` was negotiated, else `02:00:00:00:00:01`.
 3. Default address 10.0.2.15/24, gateway 10.0.2.2 (QEMU user networking); `net.c: parse_ip_option` may override with `ip=`.
-4. `eth0.xmit = net_xmit`; post 64 receive buffers (`post_rx`); register `net_irq`; `DRIVER_OK`; kick RX; `netif_register(&eth0)`.
+4. `eth0.xmit = net_xmit`; post 64 receive buffers (`post_rx`, which counts each in `rx_posted`); register `net_irq`; `DRIVER_OK`; kick RX; `netif_register(&eth0)`.
 
 **Receive** (`net_irq`, interrupt context on cpu0):
 
 1. `virtio_ack_irq`.
-2. For each completed RX chain: `nb->len = len` (bytes written, including the 12-byte header), `nb_pull(nb, 12)`, `netif_rx(&eth0, nb)`. `netif_rx` (network stack) applies injected loss and queues the buffer for the `netd` thread; protocol processing never happens in the interrupt handler.
-3. Post one fresh buffer per received one (`post_rx`: `nb_alloc` + `virtq_add`), then kick RX once.
+2. For each completed RX chain: decrement `rx_posted`, `nb->len = len` (bytes written, including the 12-byte header), `nb_pull(nb, 12)`, `netif_rx(&eth0, nb)`. `netif_rx` (network stack) applies injected loss and queues the buffer for the `netd` thread; protocol processing never happens in the interrupt handler.
+3. `refill_rx`: post fresh buffers (`post_rx`: `nb_alloc` + `virtq_add`) until `rx_posted` is back at `RX_BUFFERS` or a post fails, then kick RX once if anything was posted.
 4. Reap the TX queue: free every completed transmit netbuf.
 
-If `nb_alloc` or `virtq_add` fails in `post_rx`, `rx_refill_failures++` and that slot is not refilled later: the ring permanently has one fewer posted buffer.
+If `nb_alloc` fails, `rx_refill_failures++`; if `virtq_add` finds the ring full, someone else has topped it up. Either way the deficit stays in `rx_posted`, and the next `refill_rx`, from the next receive interrupt or the next transmit, tries again, so the ring recovers when memory does.
 
 **Transmit** (`net_xmit`, called by the stack in the sending thread, any CPU):
 
-1. `nb_push(nb, 12)` and zero the header (no checksum offload, no GSO).
-2. `virtq_add(&txq, one descriptor, cookie = nb)`. If the ring is full, reap completed TX buffers in the caller and retry once; if still full, `tx_queue_full++`, free the netbuf and return -1 (the packet is dropped; TCP retransmits).
-3. Kick TX. The netbuf is freed later, by `net_irq` or by a later `net_xmit` that finds the ring full.
+1. `refill_rx` (as above), so a ring that ran dry, with no receive interrupt to refill it, is refilled by the next packet sent (TCP retransmissions keep sending).
+2. `nb_push(nb, 12)` and zero the header (no checksum offload, no GSO).
+3. `virtq_add(&txq, one descriptor, cookie = nb)`. If the ring is full, reap completed TX buffers in the caller and retry once; if still full, `tx_queue_full++`, free the netbuf and return -1 (the packet is dropped; TCP retransmits).
+4. Kick TX. The netbuf is freed later, by `net_irq` or by a later `net_xmit` that finds the ring full.
 
 One interrupt line serves both queues; the handler always checks both.
 
@@ -574,7 +579,7 @@ Lock order observed in this code: `tty` → `log_lock` (echo and erase output ha
 
 ### Interrupt context rules
 
-- All device handlers (`uart_irq`, `blk_irq`, `net_irq`) run on cpu0 with interrupts disabled, one at a time. They must not sleep. They do allocate memory (`nb_alloc` in `post_rx`) and send signals (`tty_input`); the slab and `proc_lock` are interrupt-safe.
+- All device handlers (`uart_irq`, `blk_irq`, `net_irq`) run on cpu0 with interrupts disabled, one at a time. They must not sleep. They do allocate memory (`nb_alloc` in `post_rx`, through `refill_rx`) and send signals (`tty_input`); the slab and `proc_lock` are interrupt-safe.
 - Because every lock that an IRQ handler takes is taken with `spin_lock_irqsave` elsewhere, a thread on cpu0 holding such a lock cannot be interrupted by a handler that wants it. A thread on another CPU may hold it; the handler then spins briefly.
 - `blk_irq` writes `r->done` and the latency counters without a lock. The submitting thread reads `r->done` through `wait_event`, which rechecks after every wakeup; `wake_up` provides the needed ordering.
 
@@ -582,7 +587,7 @@ Lock order observed in this code: `tty` → `log_lock` (echo and erase output ha
 
 - Threads on any CPU can call `blk_rw` and `net_xmit` concurrently; the virtqueue lock serializes ring updates against each other and against the handler on cpu0.
 - `net_xmit` and `net_irq` both reap the TX queue; the lock makes that safe.
-- Several counters are updated without locks or atomics from multiple CPUs: `n_reads`, `n_writes`, `sectors_*`, `n_errors`, `busy_ticks` in `blk_rw`; `tty->sigs`, `tty->out`; `rx_refill_failures`, `tx_queue_full`. They are statistics only and can lose increments.
+- Several counters are updated without locks or atomics from multiple CPUs: `n_reads`, `n_writes`, `n_flushes`, `sectors_*`, `n_errors`, `busy_ticks` in `blk_rw` and `blk_flush`; `tty->sigs`, `tty->out`; `rx_refill_failures`, `tx_queue_full`. They are statistics only and can lose increments.
 - Some TTY state is read without the lock: `readable()` in `wait_event_interruptible` and `tty_poll` (rechecked under the lock in `tty_read`), `tty->pgrp` and `tty->sid` in `job_control`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCSCTTY`, `FIONREAD`, and `TCGETS`. A concurrent `TCSETS` can make `TCGETS` return a torn struct.
 - `ioremap` updates its region table without a lock. It is called at boot, by `virtio_print` (monitor or `/proc/virtio`), and once lazily by `rtc_time_ns`, which may run concurrently on several CPUs the first time.
 - `irq_register` does a read-modify-write of the PLIC enable register without a lock; all registrations happen during single-threaded init.
@@ -604,6 +609,7 @@ Lock order observed in this code: `tty` → `log_lock` (echo and erase output ha
 | `int blk_init(void)` (returns the number of disks), `int blk_disk_count(void)`, `u64 blk_disk_capacity(int disk)`, `int blk_disk_rw(int disk, u64 sector, void *buf, u32 len, bool write)` | `drivers/virtio_blk.c` | `kinit`, devfs |
 | `void blk_scan_volumes(void)` (sleeps), `int blk_count(void)` (volumes), `u64 blk_capacity(int vol)` (sectors; 0 for a bad number), `const char *blk_name(int vol)`, `const char *blk_label(int vol)` | `drivers/virtio_blk.c` | `vfs_init`, devfs, bcache messages |
 | `int blk_rw(int vol, u64 sector, void *buf, u32 len, bool write)` | `drivers/virtio_blk.c` | `fs/bcache.c`, devfs |
+| `int blk_flush(int vol)` | `drivers/virtio_blk.c` | `fs/log.c` (commit and recovery) |
 | `int p9_init(void)`, `int p9_count(void)`, `const char *p9_tag(int i)`, `long p9_transact(int i, const void *tx, u32 txlen, void *rx, u32 rxcap)`, `p9_print` | `drivers/virtio_9p.c` | `kinit`, `vfs_init`, `fs/ninep.c`, procfs, monitor |
 | `int virtio_find_from(int from, u32 id, u64 want, struct virtio_dev *dev)` | `drivers/virtio.c` | `blk_init` (`virtio_find` is the `from = 0` form) |
 | `int virtio_net_init(void)` | `drivers/virtio_net.c` | `net/net.c: net_init` |
@@ -627,7 +633,7 @@ No device-specific system calls. Devices are reached through `open`/`read`/`writ
 | File | Generator | Contents |
 |---|---|---|
 | `/proc/interrupts` | `irq_print` | per-CPU timer/IPI/external counts; per-PLIC-source count, time (µs), handler symbol; spurious claims |
-| `/proc/blk` | `blk_print` | one block per disk (`diskN: virtio-blk ...`), with its volumes (`volume N: disk0p3 root sectors A-B (M MiB)`): capacity, queue size and free descriptors, IRQ, reads/writes (count and KiB), errors, average and max latency, in-flight count |
+| `/proc/blk` | `blk_print` | one block per disk (`diskN: virtio-blk ...`), with its volumes (`volume N: disk0p3 root sectors A-B (M MiB)`): capacity, queue size and free descriptors, IRQ, reads/writes (count and KiB), flushes (`(no write cache)` if the device has none), errors, average and max latency, in-flight count |
 | `/proc/9p` | `p9_print` | per 9P device: tag, requests, bytes out and in |
 | `/proc/virtio` | `virtio_print` | every virtio slot: base, IRQ, device type, version, status register |
 | `/proc/tty` | `tty_print` | session, foreground group, size, termios flags, line being edited, queued entries and complete lines, in/out/dropped/signals; a line per pty in use |
@@ -681,6 +687,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 | panic `blk_disk_rw: buffer %p crosses a page outside the direct map` | A kernel-stack buffer was used for disk I/O and crosses a page |
 | panic `dma_addr: %p is not mapped` | A DMA buffer address is not mapped in the kernel page table |
 | `diskD read/write error at sector N (status S)` | Device returned a non-OK status (`IOERR` 1, `UNSUPP` 2), or `0xff` meaning it never wrote it |
+| `diskD flush error (status S)` | A `FLUSH` request failed; the efs commit treats it as a failed write |
 | `virtqueue %u: completion for descriptor %u with no request` | Ring corruption or a double completion |
 | `irq_register(%u, %s) failed` | No PLIC, IRQ out of range (≥ 64) or already taken |
 | `spurious PLIC claims: N` (non-zero) | A source fired with no handler registered |
@@ -707,14 +714,12 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 
 - Queues are capped at 128 descriptors (one page). No indirect descriptors, no `EVENT_IDX`, no notification or interrupt suppression: every submission kicks the device and every completion interrupts.
 - `virtio_find` does not wait for the reset to read back 0, and config-space reads do not use the config generation counter (`capacity` is read as two 32-bit halves).
-- `virtq_get` has no barrier between reading `used->idx` and reading the ring entry (the fence comes before the index read). On a weakly ordered implementation the entry could be read stale. QEMU TCG does not expose this.
 - `virtq_init` does not check `kzalloc` for `cookies`, and leaks the ring page on later failure paths.
 - Configuration-change interrupts are acknowledged and ignored.
 
 **Block**
 
 - Requests are a single data segment; there is no scatter-gather and no check of the device's `seg_max`/`size_max`.
-- No `FLUSH` command; durability depends on the device completing writes durably.
 - All waiters share `done_wq`, so each completion wakes every waiting thread.
 - Disk waits are uninterruptible; a hung device hangs the calling threads in D state.
 - Error handling is reporting only: no retries, and `/dev/disk0` is read-only.
@@ -722,7 +727,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 **Network**
 
 - No offloads (checksum, GSO), no `MRG_RXBUF`, no multiqueue, no link status.
-- An RX refill failure permanently shrinks the RX ring; nothing retries. `rx_refill_failures` and `tx_queue_full` are not reported anywhere.
+- `rx_refill_failures`, `tx_queue_full` and `rx_posted` are not reported anywhere.
 - TX completions are reaped only from the interrupt handler or when the ring is full.
 
 **TTY**
@@ -742,15 +747,14 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 
 ## Potential improvements
 
-1. **Retry RX refills and expose driver counters** — When `post_rx` fails, remember the deficit and refill from the next interrupt or from `netd`; print `rx_refill_failures`, `tx_queue_full`, posted RX buffers and TX in-flight in `/proc/net` or the `net` command. Today a burst of allocation failures silently and permanently starves receive. Impact: medium. Effort: small.
-2. **Add a read barrier in `virtq_get` and use the config generation counter** — Fence after reading `used->idx` and before reading the element; read 64-bit config fields under ConfigGeneration (0x0fc); wait for Status to read 0 after reset. Cheap spec compliance that matters on real hardware or other hypervisors. Impact: medium. Effort: small.
+1. **Expose driver counters** — Print `rx_refill_failures`, `tx_queue_full`, posted RX buffers (`rx_posted`) and TX in-flight in `/proc/net` or the `net` command, so a receive ring starved by allocation failures can be seen. Impact: low. Effort: small.
+2. **Use the config generation counter** — Read 64-bit config fields under ConfigGeneration (0x0fc), and wait for Status to read 0 after reset. Cheap spec compliance that matters on real hardware or other hypervisors. Impact: low. Effort: small.
 3. **Per-request completion for block I/O** — Give each `blk_req` its own wait entry (or wake only the owner thread) instead of waking every waiter on `done_wq`. Reduces wakeups and context switches under concurrent I/O. Impact: medium. Effort: small.
-4. **Negotiate `VIRTIO_BLK_F_FLUSH` and issue flushes at log commit** — The efs log's crash guarantees assume durable completed writes; a flush after the commit block makes that explicit and holds with write-back caches. Impact: medium. Effort: small.
-5. **Validate `TIOCSPGRP`/`TIOCSCTTY`, send `SIGHUP`** — Check the target group belongs to the session; refuse to steal a terminal owned by another session; hang up background jobs too when the leader exits. Impact: medium. Effort: small.
-6. **Buffered, interrupt-driven UART output for the TTY** — Queue user output and drain it on the THR-empty interrupt, keeping polled output for printk and panics. Removes long interrupts-off windows during large writes. Impact: medium. Effort: medium.
-7. **Unit tests for the line discipline** — `KTEST`s that feed `tty_input` character sequences (erase, kill, word erase, `^D` placement, mode switches, queue overflow) and check `tty_read` results. The line accounting bug fixed earlier (H5 in IMPROVEMENTS.md) is the kind of thing they would catch. Impact: medium. Effort: small.
-8. **Notification suppression and TX batching** — Negotiate `VIRTIO_F_EVENT_IDX` or honor `used->flags`, and avoid a kick per packet; reap TX completions without an interrupt per frame. Fewer VM exits under load. Impact: low. Effort: medium.
-9. **Scatter-gather and indirect descriptors for block requests** — Allow multi-segment buffers (respecting `seg_max`/`size_max`) so larger I/O and non-contiguous buffers (kernel stacks, user pages) work without the page-crossing panic. Impact: low. Effort: medium.
-10. **`/dev` nodes for every disk** — Generate whole-disk `diskN` entries from `blk_disk_count()` instead of the two fixed enum values, so disks 2 and 3 (which the driver already supports) can be read; partitions already get nodes. Impact: low. Effort: small.
-11. **A small driver registry** — A table of `{ virtio device id or DT compatible, init function }` walked at boot, plus a common place to register `/proc` and monitor printers, instead of hard-coded calls in `kinit`/`net_init`. Makes adding drivers a one-file change. Impact: low. Effort: medium.
-12. **Thread-safe `ioremap` and eager RTC mapping** — Take `kpt_lock` around the region table in `ioremap` and map the RTC at boot, so no MMIO mapping happens lazily on a hot path. Impact: low. Effort: small.
+4. **Validate `TIOCSPGRP`/`TIOCSCTTY`, send `SIGHUP`** — Check the target group belongs to the session; refuse to steal a terminal owned by another session; hang up background jobs too when the leader exits. Impact: medium. Effort: small.
+5. **Buffered, interrupt-driven UART output for the TTY** — Queue user output and drain it on the THR-empty interrupt, keeping polled output for printk and panics. Removes long interrupts-off windows during large writes. Impact: medium. Effort: medium.
+6. **Unit tests for the line discipline** — `KTEST`s that feed `tty_input` character sequences (erase, kill, word erase, `^D` placement, mode switches, queue overflow) and check `tty_read` results. The line accounting bug fixed earlier (H5 in IMPROVEMENTS.md) is the kind of thing they would catch. Impact: medium. Effort: small.
+7. **Notification suppression and TX batching** — Negotiate `VIRTIO_F_EVENT_IDX` or honor `used->flags`, and avoid a kick per packet; reap TX completions without an interrupt per frame. Fewer VM exits under load. Impact: low. Effort: medium.
+8. **Scatter-gather and indirect descriptors for block requests** — Allow multi-segment buffers (respecting `seg_max`/`size_max`) so larger I/O and non-contiguous buffers (kernel stacks, user pages) work without the page-crossing panic. Impact: low. Effort: medium.
+9. **`/dev` nodes for every disk** — Generate whole-disk `diskN` entries from `blk_disk_count()` instead of the two fixed enum values, so disks 2 and 3 (which the driver already supports) can be read; partitions already get nodes. Impact: low. Effort: small.
+10. **A small driver registry** — A table of `{ virtio device id or DT compatible, init function }` walked at boot, plus a common place to register `/proc` and monitor printers, instead of hard-coded calls in `kinit`/`net_init`. Makes adding drivers a one-file change. Impact: low. Effort: medium.
+11. **Thread-safe `ioremap` and eager RTC mapping** — Take `kpt_lock` around the region table in `ioremap` and map the RTC at boot, so no MMIO mapping happens lazily on a hot path. Impact: low. Effort: small.

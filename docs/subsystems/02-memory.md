@@ -83,7 +83,7 @@ There is one `struct page` per physical frame of RAM. They are stored in the `me
 | Field | Meaning |
 |---|---|
 | `list` | Link in a buddy free list (free block heads) or in a slab cache's `partial`/`full`/`empty` list |
-| `flags` | `PG_FREE`, `PG_RESERVED`, `PG_SLAB`, `PG_LARGE`, `PG_PGTABLE`, `PG_TAIL` (see below). `0` means "allocated head, or interior of a free block" |
+| `flags` | `PG_FREE`, `PG_BUDDY`, `PG_RESERVED`, `PG_SLAB`, `PG_LARGE`, `PG_PGTABLE`, `PG_TAIL` (see below). `0` means "allocated head" |
 | `order` | Block order (meaningful on heads only) |
 | `refcount` | Set to 1 by `alloc_pages_site`, 0 on free. `page_get`/`page_put` adjust it atomically. User pages shared by COW fork have refcount > 1 |
 | `head` | For `PG_TAIL` pages: the head page of the block. `compound_head()` follows it |
@@ -96,6 +96,7 @@ Page flags:
 | Flag | Set by | Meaning |
 |---|---|---|
 | `PG_FREE` | `buddy.c: add_free_block` | Head of a block on a free list |
+| `PG_BUDDY` | `buddy_free`, `free_block`, `add_free_block`, `buddy_release_range`; cleared by `buddy_alloc` | Any page of a free block, head included |
 | `PG_RESERVED` | `buddy_init` (all pages), cleared by `buddy_release_range` | Firmware, kernel image, DTB, DT reserved-memory, `mem_map`. Never allocatable |
 | `PG_SLAB` | `slab.c: slab_page_set` | Head of a slab |
 | `PG_LARGE` | `slab.c: kmalloc_site` | Head of a >2 KiB kmalloc |
@@ -112,7 +113,7 @@ User-memory flags change under several locks, so they are set and cleared atomic
 Invariants:
 
 - On an allocated block, the head has `flags & PG_TAIL == 0`, and every other page has `PG_TAIL` with `head` pointing to the head.
-- On a free block, only the head carries `PG_FREE` and a valid `order`. Interior pages of a free block have `flags == 0`. This is why `page <pa>` prints "allocated" for a page in the middle of a free block, and why a double free is not always detected (see Limitations).
+- On a free block, every page carries `PG_BUDDY`, and only the head also carries `PG_FREE` and a valid `order`. When a block merges into its lower buddy, its old head loses `PG_FREE` but keeps `PG_BUDDY`, so a second free of it is still caught. `page <pa>` prints "in-free-block" for an interior page of a free block.
 - `refcount` is only meaningful on heads.
 
 ### The buddy zone (`kernel/mm/buddy.h`)
@@ -305,7 +306,7 @@ The wrappers are:
 
 **`free_pages_site(pg, order, site)`** validates before touching anything. Each failure goes to `mm_corruption` and the free is aborted:
 
-- `PG_FREE` → "double free of page …", with the previous free and alloc sites.
+- `PG_FREE` or `PG_BUDDY` → "double free of page …", with the previous free and alloc sites. For a page that is no longer a free block's head (it merged into a larger block), the message adds "now inside a larger free block".
 - `PG_RESERVED` or `PG_TAIL` → "free_pages of pa … which is reserved memory / not the head of its block".
 - `refcount > 1` → "… still has N references".
 - `pg->order != order` → "free_pages order mismatch".
@@ -555,7 +556,7 @@ kswapd (a kernel thread, visible in `ps`) wakes when an allocation sees free mem
 
 1. Page fault with `stval >= KERNEL_BASE`: `vm_kernel_fault_fixup` (lazy kernel-root sync).
 2. For memory faults (load/store page, access and misaligned faults):
-   - If a process with an mm is current, `stval < USER_TOP`, the faulting `sepc` has an `__ex_table` entry, and the fault is a load or store *page* fault, call `uvm_fault` and retry on success. This gives `copy_*_user` transparent demand paging and COW.
+   - If a process with an mm is current, `stval < USER_TOP`, the faulting `sepc` lies inside `uaccess.S` (between `__uaccess_start` and `__uaccess_end`) and has an `__ex_table` entry, and the fault is a load or store *page* fault, call `uvm_fault` and retry on success. This gives `copy_*_user` transparent demand paging and COW. `safe_*` (in `safe.S`) run without `SUM`, so their faults on user addresses are final and go to the fixup below.
    - Otherwise, if `sepc` has an extable entry, jump to its fixup. `__copy_user` then returns the number of bytes not copied, `__strncpy_user` returns -1, and `safe_*` returns -1.
 3. Otherwise the fault is not handled and `panic_trap` runs. It prints `vm_fault_hint` (NULL, near-NULL, poison patterns, non-canonical, user address from kernel, stack guard, write to text/rodata/ksyms, firmware memory, unmapped physical/MMIO) and the page-table walk.
 
@@ -717,7 +718,7 @@ Use the `*_site` variants in wrapper functions and pass `__builtin_return_addres
 | Message | Meaning |
 |---|---|
 | `*** MEMORY CORRUPTION: page use-after-free: block pa … modified after free; bytes +a..+b …; last freed at S` | Someone wrote to a page after `free_pages`/`page_free`. Found at the next allocation of that block, or by `heapcheck` |
-| `… double free of page pa …; previously freed at A, allocated at B` | `free_pages` on a block head that is still `PG_FREE` |
+| `… double free of page pa …[, now inside a larger free block]; previously freed at A, allocated at B` | `free_pages` on a page that is still free (`PG_FREE` or `PG_BUDDY`) |
 | `free_pages of pa … which is reserved memory` / `not the head of its block` / `still has N references` / `order mismatch` | Wrong argument to `free_pages`/`page_free` |
 | `page_put: refcount of pa … went negative` | Unbalanced `page_put` |
 | `out of memory for user pages: N pages free, nothing left to reclaim` | Memory and swap are full; the faulting process gets SIGBUS (`oom` in `/proc/vmstat` counts these) |
@@ -750,8 +751,6 @@ Kernel faults land in `panic_trap` with a `vm_fault_hint` diagnosis, such as "po
 **Physical memory:**
 
 - **One zone, one global lock.** There are no per-CPU page lists. Every page allocation and free on every CPU takes `zone_lock`.
-- **Double-free detection misses coalesced blocks.** When a freed block merges with a lower buddy, the freed head's `PG_FREE` is not set and its flags are left at 0 (`buddy.c: free_block`). A second `page_free` of that page then passes every check in `free_pages_site` and in `buddy_free`. `free_block` inserts it as a new free block *inside* the already-free larger block, which leads to overlapping allocations later. The kernel test `pmm_detects_double_free` does not specifically exercise the merged-upper-buddy case.
-- **Interior pages of free blocks look allocated** (`flags == 0`), which can mislead `page` output.
 - **Boot poisoning** `memset`s all free RAM (about 120 MiB on the default machine), and `heapcheck` scans it all with `zone_lock` held and interrupts off.
 - **`pmm_init` trusts reserved regions to lie inside RAM.** A reserved region starting above `ram_end` would make the gap poisoning `memset` run past the end of RAM.
 
@@ -786,7 +785,7 @@ Kernel faults land in `panic_trap` with a `vm_fault_hint` diagnosis, such as "po
 **Uaccess and extable:**
 
 - **Byte-by-byte copies.** `__copy_user` and `__strncpy_user` move one byte at a time.
-- **The uaccess retry in `trap_handler` applies to every `__ex_table` entry**, including `safe_read_*`/`safe_write_*`. Those run without `SUM`, so a `safe_*` access to a valid user address while a process is current faults, `uvm_fault` returns 0 (the page is mapped or gets mapped), and the instruction is retried forever. For example, monitor `mem 0x10000` after a user breakpoint hangs. See the bug list in the report.
+- **`safe_*` cannot read user memory.** They run without `SUM`, so monitor `mem` of a user address fails even when the page is mapped.
 - **Interrupt handlers can run with `SUM` set.** `SUM` is not cleared on kernel trap entry, so a handler that interrupts a `copy_*_user` runs with user access enabled.
 - **`extable_lookup` is a linear scan.** This is fine at today's table size: 11 entries (8 in `safe.S`, 3 in `uaccess.S`).
 
@@ -799,22 +798,20 @@ Kernel faults land in `panic_trap` with a `vm_fault_hint` diagnosis, such as "po
 
 ## Potential improvements
 
-1. **Make double free of coalesced pages detectable** — Mark every page of a free block, for example with a `PG_FREE` "body" bit set in `free_block`/`add_free_block` and cleared on split and alloc. Alternatively, have `buddy_free` check whether any enclosing block at a higher order is free. Today a second `page_free` of an upper buddy corrupts the free lists silently. Add a host test in `tests/host/test_buddy.c` for this case. Impact: high. Effort: small.
-2. **Restrict the uaccess demand-paging retry to uaccess code** — In `trap.c: trap_handler`, only call `uvm_fault` when `sepc` lies inside `__copy_user`/`__strncpy_user`, for example with a separate `__uaccess_table` or a flag in `struct extable_entry`. This fixes the infinite fault loop for `safe_read_*` on user addresses (monitor `mem`, `hexdump_safe`, backtraces through corrupt frame pointers). Impact: medium. Effort: small.
-3. **Initialize `*pg_out` in `slab.c: find_slot`** — When `va_to_page` fails, `kfree` and `ksize` go on to read an uninitialized `pg`. This only happens when `mm_panic_on_corruption` is false (tests, `heapcheck`), but it is undefined behaviour. Impact: low. Effort: small.
-4. **Emit the declared MM trace events** — `page_alloc`, `page_free`, `kmalloc` and `kfree` exist in `trace_events.h` (group `mm`) but no code calls `trace()` for them. Emitting them from `alloc_pages_site`, `free_pages_site`, `kmalloc_site` and `kfree` would make allocation churn visible in Perfetto. Impact: medium. Effort: small.
-5. **Clear `SUM` on kernel trap entry** — Clear `SSTATUS_SUM` in `trapentry.S` after saving `sstatus`. It is restored from the frame on return, so interrupt handlers and the fault path never run with user access enabled. Impact: medium. Effort: small.
-6. **Word-at-a-time user copies** — Copy 8 bytes at a time in `uaccess.S` when source and destination are aligned, falling back to bytes at the edges and keeping exact "bytes not copied" on faults. Every `read`/`write` system call goes through this loop. Impact: medium. Effort: medium.
-7. **Allocate slab pages outside the cache lock** — In `take_slot`, drop `c->lock` before `new_slab`, format the slab, then re-take the lock and insert it. This removes a nested `zone_lock` acquisition and up to 32 KiB of `memset` with interrupts off from the critical section. Impact: medium. Effort: small.
-8. **Per-CPU page and object caches** — Add a small per-CPU free list of order-0 pages and per-CPU magazines for the busiest kmalloc classes, to cut contention on `zone_lock` and `c->lock` with several CPUs. Keep the FIFO-delay property optional for debugging. Impact: medium. Effort: large.
-9. **Handle spurious faults on new kernel mappings** — Extend `vm_kernel_fault_fixup` so that if `vm_translate(kernel_pagetable, va)` succeeds with compatible permissions, it runs a local `sfence.vma` and retries. This makes kernel stack and `ioremap` mappings safe on harts that cache invalid PTEs. Impact: medium. Effort: small.
-10. **Make `ioremap` robust to overlap** — Check for containment or overlap against existing regions, map only the missing pages, and take `kpt_lock` (or a dedicated lock) around the `ioremaps[]` update. Impact: low. Effort: small.
-11. **Boot option to slim slab debugging** — For example `noslabdebug`, which drops the metadata and redzones and uses a compact slot layout. This would allow measuring and running without the 48 bytes per object of overhead, as `nopoison` already does for pages. Impact: low. Effort: medium.
-12. **Host tests for slab and uvm logic** — Only `buddy.c` is host-tested. Factoring the pure parts of `slab.c` (slot geometry, free-list handling, redzone checks) and of `uvm.c` (VMA list operations, `next_present`) so they can run under ASan would catch bugs like items 1 and 3 earlier. Impact: medium. Effort: medium.
-13. **Atomic statistics** — Use `__atomic_add_fetch` (or the relevant lock) for `tlb_shootdowns`, `large_allocs`, `large_frees` and `large_active_bytes`, so that `/proc/slabinfo` and `cpus` show exact numbers under SMP. Impact: low. Effort: small.
-14. **Failure-atomic, targeted `mprotect`** — Allocate the split VMAs before changing anything, so `vma_protect` either fully succeeds or leaves the address space untouched; and send the remote `fence.i` only to harts that have run this `mm` since its last `fence.i` (a per-mm CPU mask), instead of every hart through SBI. Impact: low. Effort: small.
-15. **Swap readahead and clustering** — Read neighbouring slots on a swap-in, and write runs of cold pages to adjacent slots, so paging does large sequential I/O instead of one page at a time. Impact: medium. Effort: medium.
-16. **Shared anonymous memory** — `MAP_SHARED|MAP_ANONYMOUS` backed by an anonymous object in the page cache (owner: the object), so `fork`ed processes can share writable memory. Impact: medium. Effort: medium.
-17. **exec through the page cache** — Map program text and data from the file (private mappings) instead of reading the whole file into `kmalloc` memory; text pages are then shared by every process running the program and the 4 MiB program limit goes. Impact: high. Effort: medium.
-18. **Truncation that reaches mappings** — Unmap (or SIGBUS) the pages of a file beyond its new end in every mapping, as Linux does, instead of leaving them with the old data. Impact: low. Effort: medium.
-19. **Ranged and ASID-targeted shootdowns** — Let `tlb_shootdown` flush one ASID or one range, and only on CPUs that have run the mm. Impact: low. Effort: small.
+1. **Initialize `*pg_out` in `slab.c: find_slot`** — When `va_to_page` fails, `kfree` and `ksize` go on to read an uninitialized `pg`. This only happens when `mm_panic_on_corruption` is false (tests, `heapcheck`), but it is undefined behaviour. Impact: low. Effort: small.
+2. **Emit the declared MM trace events** — `page_alloc`, `page_free`, `kmalloc` and `kfree` exist in `trace_events.h` (group `mm`) but no code calls `trace()` for them. Emitting them from `alloc_pages_site`, `free_pages_site`, `kmalloc_site` and `kfree` would make allocation churn visible in Perfetto. Impact: medium. Effort: small.
+3. **Clear `SUM` on kernel trap entry** — Clear `SSTATUS_SUM` in `trapentry.S` after saving `sstatus`. It is restored from the frame on return, so interrupt handlers and the fault path never run with user access enabled. Impact: medium. Effort: small.
+4. **Word-at-a-time user copies** — Copy 8 bytes at a time in `uaccess.S` when source and destination are aligned, falling back to bytes at the edges and keeping exact "bytes not copied" on faults. Every `read`/`write` system call goes through this loop. Impact: medium. Effort: medium.
+5. **Allocate slab pages outside the cache lock** — In `take_slot`, drop `c->lock` before `new_slab`, format the slab, then re-take the lock and insert it. This removes a nested `zone_lock` acquisition and up to 32 KiB of `memset` with interrupts off from the critical section. Impact: medium. Effort: small.
+6. **Per-CPU page and object caches** — Add a small per-CPU free list of order-0 pages and per-CPU magazines for the busiest kmalloc classes, to cut contention on `zone_lock` and `c->lock` with several CPUs. Keep the FIFO-delay property optional for debugging. Impact: medium. Effort: large.
+7. **Handle spurious faults on new kernel mappings** — Extend `vm_kernel_fault_fixup` so that if `vm_translate(kernel_pagetable, va)` succeeds with compatible permissions, it runs a local `sfence.vma` and retries. This makes kernel stack and `ioremap` mappings safe on harts that cache invalid PTEs. Impact: medium. Effort: small.
+8. **Make `ioremap` robust to overlap** — Check for containment or overlap against existing regions, map only the missing pages, and take `kpt_lock` (or a dedicated lock) around the `ioremaps[]` update. Impact: low. Effort: small.
+9. **Boot option to slim slab debugging** — For example `noslabdebug`, which drops the metadata and redzones and uses a compact slot layout. This would allow measuring and running without the 48 bytes per object of overhead, as `nopoison` already does for pages. Impact: low. Effort: medium.
+10. **Host tests for slab and uvm logic** — Only `buddy.c` is host-tested. Factoring the pure parts of `slab.c` (slot geometry, free-list handling, redzone checks) and of `uvm.c` (VMA list operations, `next_present`) so they can run under ASan would catch bugs like item 1 earlier. Impact: medium. Effort: medium.
+11. **Atomic statistics** — Use `__atomic_add_fetch` (or the relevant lock) for `tlb_shootdowns`, `large_allocs`, `large_frees` and `large_active_bytes`, so that `/proc/slabinfo` and `cpus` show exact numbers under SMP. Impact: low. Effort: small.
+12. **Failure-atomic, targeted `mprotect`** — Allocate the split VMAs before changing anything, so `vma_protect` either fully succeeds or leaves the address space untouched; and send the remote `fence.i` only to harts that have run this `mm` since its last `fence.i` (a per-mm CPU mask), instead of every hart through SBI. Impact: low. Effort: small.
+13. **Swap readahead and clustering** — Read neighbouring slots on a swap-in, and write runs of cold pages to adjacent slots, so paging does large sequential I/O instead of one page at a time. Impact: medium. Effort: medium.
+14. **Shared anonymous memory** — `MAP_SHARED|MAP_ANONYMOUS` backed by an anonymous object in the page cache (owner: the object), so `fork`ed processes can share writable memory. Impact: medium. Effort: medium.
+15. **exec through the page cache** — Map program text and data from the file (private mappings) instead of reading the whole file into `kmalloc` memory; text pages are then shared by every process running the program and the 4 MiB program limit goes. Impact: high. Effort: medium.
+16. **Truncation that reaches mappings** — Unmap (or SIGBUS) the pages of a file beyond its new end in every mapping, as Linux does, instead of leaving them with the old data. Impact: low. Effort: medium.
+17. **Ranged and ASID-targeted shootdowns** — Let `tlb_shootdown` flush one ASID or one range, and only on CPUs that have run the mm. Impact: low. Effort: small.

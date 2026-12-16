@@ -129,7 +129,7 @@ The single global `platform` is the kernel's description of the machine. It is f
 
 ### FDT parser state (`fdt.c`)
 
-- `struct fdt_header`: the 10 big-endian header words. Only `magic`, `totalsize`, `off_dt_struct`, `off_dt_strings`, `off_mem_rsvmap` and `size_dt_struct` are used. `version` is not checked.
+- `struct fdt_header`: the 10 big-endian header words. Only `magic`, `totalsize`, `version`, `off_dt_struct`, `size_dt_struct`, `off_dt_strings`, `size_dt_strings` and `off_mem_rsvmap` are used.
 - `struct node_state`: per open node: `name`, the `#address-cells`/`#size-cells` it declares for its children (defaults 2 and 1), pointers to its `reg` and `compatible` values, `device_type`, and the first `interrupts` cell. The parser keeps a stack of these (`struct parse_ctx`, `MAX_DEPTH` = 16, a function-local `static`).
 - Invariant: a node's `reg` is decoded with its **parent's** cell counts (`reg_first`). This is why a node is classified only at its end token (`finish_node`), when both its own properties and its parent's are known.
 
@@ -268,21 +268,21 @@ The order matters; each step relies on the ones before it.
 
 `fdt_parse(dtb)`:
 
-1. Reject `dtb == 0` or a bad magic (`0xd00dfeed`) by returning -1.
+1. Reject `dtb == 0` or a bad header by returning -1. `fdt_header_ok` requires the magic (`0xd00dfeed`), `version` ≥ 17, `totalsize` between the header size and 1 MiB (`MAX_DTB`), and the structure block, the strings block and the start of the `/memreserve/` block inside `totalsize`.
 2. Record `platform.dtb` and `platform.dtb_size = totalsize`.
-3. Walk the `/memreserve/` block: 16-byte big-endian `(address, size)` pairs until a zero pair, each passed to `add_reserved`.
+3. Walk the `/memreserve/` block: 16-byte big-endian `(address, size)` pairs until a zero pair or the end of the blob, each passed to `add_reserved`.
 4. `fdt_walk(dtb, parse_visit, &ctx)`.
 
-`fdt_walk` is a generic token walker over the structure block, `[off_dt_struct, off_dt_struct + size_dt_struct)`:
+`fdt_walk` is a generic token walker over the structure block, `[off_dt_struct, off_dt_struct + size_dt_struct)`. It checks the header the same way, and checks everything it reads against the block as it goes, so a corrupt or truncated blob makes it fail instead of reading past the end:
 
-- `FDT_BEGIN_NODE`: the name follows inline (padded to 4 bytes). Depth is incremented; at `MAX_DEPTH` (16) the walk fails. Calls `visit(depth, name, NULL, ...)`.
-- `FDT_PROP`: `len`, `nameoff`, then the value padded to 4. Calls `visit(depth, node, strings + nameoff, val, len)`.
+- `FDT_BEGIN_NODE`: the name follows inline (padded to 4 bytes). The walk fails if the name has no NUL, or its padding runs past the block (`strnlen`). Depth is incremented; at `MAX_DEPTH` (16) the walk fails. Calls `visit(depth, name, NULL, ...)`.
+- `FDT_PROP`: `len`, `nameoff`, then the value padded to 4. The walk fails if the value runs past the block, or `nameoff` is outside the strings block or names a string with no NUL inside it. Calls `visit(depth, node, strings + nameoff, val, len)`.
 - `FDT_END_NODE`: calls `visit(-depth - 1, ...)` and decrements depth.
 - `FDT_NOP` is skipped; `FDT_END` ends the walk; any other token fails.
 
-`parse_visit` maintains the `node_state` stack. On node begin it resets the state and applies the spec defaults (`#address-cells` 2, `#size-cells` 1). For each property it records `#address-cells`, `#size-cells`, `reg`, `compatible`, `device_type` and the first `interrupts` cell. Three properties write straight into `platform`: `timebase-frequency` from any node, `bootargs` but only in a node named `chosen`, and `model` but only at depth 0. On node end (depth > 0) it calls `finish_node(node, parent)`, which:
+`parse_visit` maintains the `node_state` stack. On node begin it resets the state and applies the spec defaults (`#address-cells` 2, `#size-cells` 1). For each property it records `#address-cells`, `#size-cells`, `reg`, `compatible`, `device_type` and the first `interrupts` cell. Three properties write straight into `platform`: `timebase-frequency` from any node (one or two cells), `bootargs` but only in a node named `chosen`, and `model` but only at depth 0. Cell properties shorter than 4 bytes are ignored, and so are string properties (`compatible`, `device_type`, `bootargs`, `model`) whose value does not end in a NUL (`is_str`). On node end (depth > 0) it calls `finish_node(node, parent)`, which:
 
-1. Decodes the node's first `reg` entry with the parent's cell sizes (`reg_first`).
+1. Decodes the node's first `reg` entry with the parent's cell sizes (`reg_first`). Cell counts above 2 (which would not fit a `u64`) or a `reg` shorter than one entry mean no `reg`.
 2. If the parent is named exactly `reserved-memory`, adds a reserved region and stops.
 3. A memory node (by `device_type` or by the `memory@` name prefix) sets `mem_base`/`mem_size` if not yet set.
 4. A cpu node appends its `reg` to `hartids` (if there is room) and always increments `ncpus`.
@@ -498,7 +498,7 @@ See the table under "Command line". The ones handled in this subsystem are `help
 
 | Message | Meaning |
 |---|---|
-| `KERNEL PANIC ...: cannot parse device tree at 0x...` | Bad DTB pointer or magic, nesting deeper than 16, or an unknown structure token. |
+| `KERNEL PANIC ...: cannot parse device tree at 0x...` | Bad DTB pointer or header, nesting deeper than 16, an unknown structure token, or a name, value or string offset outside its block. |
 | `unknown boot option 'x' ignored` | Typo, or an option missing from `cmdline.c: options[]`. |
 | `boot option K: 'v' is not one of ...` | A value outside `choices`. |
 | `log=: bad entry '...'` / `log=: unknown subsystem '...'` | Malformed `log=` item (each needs `subsys:level`). |
@@ -516,7 +516,6 @@ See the table under "Command line". The ones handled in this subsystem are `help
 
 ## Limitations and known issues
 
-- **The FDT parser trusts the blob.** `fdt_walk` bounds the walk by `size_dt_struct` but does not check that names, property values, string offsets (`nameoff`) or the structure block lie within `totalsize`. The `/memreserve/` loop in `fdt_parse` has no bound at all. `version` is not checked. A corrupt DTB can make the kernel read wild memory (through the 64 GiB RWX early map) before the console works.
 - **Simplified DT semantics.**
   - Only the first `reg` entry of each node is used, so multiple memory banks or multi-range devices are ignored, and only the first memory node counts.
   - `status = "disabled"` is ignored, so a disabled cpu node would still be counted and started.
@@ -547,19 +546,18 @@ See the table under "Command line". The ones handled in this subsystem are `help
 
 ## Potential improvements
 
-1. **Bounds-check the device-tree parser** — Validate `totalsize`, `version`, and that the structure block, the strings block, every name, `nameoff` and property value, and the `/memreserve/` table lie inside the blob; cap the reserve loop. This turns a corrupt or truncated DTB into a clean `cannot parse device tree` instead of wild reads. Impact: medium. Effort: small.
-2. **Honor `status`, all `reg` entries and all memory nodes** — Skip `status = "disabled"` nodes (important for cpu nodes, which `smp_init` would try to start), and record every memory bank, so `pmm_init` can use discontiguous RAM. Impact: medium. Effort: medium.
-3. **Warn when fixed tables overflow** — `add_reserved`, `hartids`, `virtio`, the 32-word command line, `bootargs` truncation and the 128-byte `log=` copy all drop data silently. A `pr_warn` at each spot costs little, and a dropped reserved region can mean memory corruption. Impact: medium. Effort: small.
-4. **Size `platform.hartids` by `MAX_CPUS`** — Replace the literal 8 in `platform.h` with `MAX_CPUS` (or a shared constant) so raising `MAX_CPUS` cannot silently limit `smp_init`. Impact: low. Effort: small.
-5. **Validate numeric boot options** — Extend `options[]` with a "number" kind (and a range) checked in `cmdline_check`, and warn on duplicate keys. `smp=x`, `watchdog=10s` and similar typos currently become 0. Impact: low. Effort: small.
-6. **Stop holding `log_lock` across polled UART output** — Write the line to the ring under the lock, then emit the console output under a separate console lock (or from a per-line sequence number), so other CPUs logging are not blocked for the whole UART write with interrupts off. Impact: medium. Effort: medium.
-7. **Structured log records with sequence numbers** — Store level, subsystem, CPU and a sequence number per record, and make `/dev/kmsg` a streaming reader that can block for new messages and filter by level or subsystem. This also lets readers detect overwritten data instead of printing a damaged line. Impact: medium. Effort: medium.
-8. **Consistent reads of the ring** — Have `dmesg_print` and `log_ring_copy` read `log_head` before and after copying and drop bytes that were overwritten meanwhile (or take `log_lock` for the copy into a buffer). Impact: low. Effort: small.
-9. **Record symbol sizes in `.ksyms`** — Emit `nm -S` sizes in `gen_ksyms.py` and have `ksym_lookup` return NULL (or `name+off?`) past the end of a function. Optionally include data symbols, so `sym` and fault reports can name globals. Impact: medium. Effort: small.
-10. **Faster, unambiguous `ksym_find`** — Add a name-sorted index (generated by `gen_ksyms.py`) for binary search, and report when a name is ambiguous (duplicate statics) instead of returning the first. Impact: low. Effort: small.
-11. **Robust machine exit** — Probe SRST once at boot; in `sbi_shutdown`/`sbi_reboot`, print a message and fall back to the legacy shutdown extension when SRST is missing, instead of an endless `wfi`. Impact: low. Effort: small.
-12. **Use SBI DBCN for the pre-UART console** — When `sbi_probe` finds the Debug Console extension, use it instead of the legacy putchar/getchar, which SBI v2 deprecates. Impact: low. Effort: small.
-13. **Harden secondary bring-up** — Free the stacks if `start_cpu` fails. Add a per-CPU "start abandoned" flag that `secondary_main` checks before incrementing `ncpus_online`, so a hart that starts after the 2 s timeout parks instead of joining silently. Impact: low. Effort: small.
-14. **One timebase helper** — Replace the four copies of `platform.timebase ? platform.timebase : 10000000` (`printk.c`, `console.c`, `smp.c`, `sched.c`) and the unguarded use in `timer_init` with one function, and panic early with a clear message if the DTB lacks `timebase-frequency`. Impact: low. Effort: small.
-15. **Fix stale comments, docs and dead code** — Update `console.c: console_getc`, the `uart16550.c` header, the `ksyms.c` header, the monitor header and `DEBUGGING.md` ("at the end of boot"). Remove or use `uart_disable_rx_irq` (for example, while the monitor polls the UART). Replace the `__DATE__`/`__TIME__` banner with a build id, so identical sources give identical images. Impact: low. Effort: small.
-16. **A smarter boot loader** — Read the memory size from the device tree instead of assuming RAM at `0x82000000`; offer a choice of kernel (a timeout and a key, or a `/boot/default` file) and a kernel command line; support legacy virtio; honour the device tree's `status` and `#address-cells`. Impact: low. Effort: small.
+1. **Honor `status`, all `reg` entries and all memory nodes** — Skip `status = "disabled"` nodes (important for cpu nodes, which `smp_init` would try to start), and record every memory bank, so `pmm_init` can use discontiguous RAM. Impact: medium. Effort: medium.
+2. **Warn when fixed tables overflow** — `add_reserved`, `hartids`, `virtio`, the 32-word command line, `bootargs` truncation and the 128-byte `log=` copy all drop data silently. A `pr_warn` at each spot costs little, and a dropped reserved region can mean memory corruption. Impact: medium. Effort: small.
+3. **Size `platform.hartids` by `MAX_CPUS`** — Replace the literal 8 in `platform.h` with `MAX_CPUS` (or a shared constant) so raising `MAX_CPUS` cannot silently limit `smp_init`. Impact: low. Effort: small.
+4. **Validate numeric boot options** — Extend `options[]` with a "number" kind (and a range) checked in `cmdline_check`, and warn on duplicate keys. `smp=x`, `watchdog=10s` and similar typos currently become 0. Impact: low. Effort: small.
+5. **Stop holding `log_lock` across polled UART output** — Write the line to the ring under the lock, then emit the console output under a separate console lock (or from a per-line sequence number), so other CPUs logging are not blocked for the whole UART write with interrupts off. Impact: medium. Effort: medium.
+6. **Structured log records with sequence numbers** — Store level, subsystem, CPU and a sequence number per record, and make `/dev/kmsg` a streaming reader that can block for new messages and filter by level or subsystem. This also lets readers detect overwritten data instead of printing a damaged line. Impact: medium. Effort: medium.
+7. **Consistent reads of the ring** — Have `dmesg_print` and `log_ring_copy` read `log_head` before and after copying and drop bytes that were overwritten meanwhile (or take `log_lock` for the copy into a buffer). Impact: low. Effort: small.
+8. **Record symbol sizes in `.ksyms`** — Emit `nm -S` sizes in `gen_ksyms.py` and have `ksym_lookup` return NULL (or `name+off?`) past the end of a function. Optionally include data symbols, so `sym` and fault reports can name globals. Impact: medium. Effort: small.
+9. **Faster, unambiguous `ksym_find`** — Add a name-sorted index (generated by `gen_ksyms.py`) for binary search, and report when a name is ambiguous (duplicate statics) instead of returning the first. Impact: low. Effort: small.
+10. **Robust machine exit** — Probe SRST once at boot; in `sbi_shutdown`/`sbi_reboot`, print a message and fall back to the legacy shutdown extension when SRST is missing, instead of an endless `wfi`. Impact: low. Effort: small.
+11. **Use SBI DBCN for the pre-UART console** — When `sbi_probe` finds the Debug Console extension, use it instead of the legacy putchar/getchar, which SBI v2 deprecates. Impact: low. Effort: small.
+12. **Harden secondary bring-up** — Free the stacks if `start_cpu` fails. Add a per-CPU "start abandoned" flag that `secondary_main` checks before incrementing `ncpus_online`, so a hart that starts after the 2 s timeout parks instead of joining silently. Impact: low. Effort: small.
+13. **One timebase helper** — Replace the four copies of `platform.timebase ? platform.timebase : 10000000` (`printk.c`, `console.c`, `smp.c`, `sched.c`) and the unguarded use in `timer_init` with one function, and panic early with a clear message if the DTB lacks `timebase-frequency`. Impact: low. Effort: small.
+14. **Fix stale comments, docs and dead code** — Update `console.c: console_getc`, the `uart16550.c` header, the `ksyms.c` header, the monitor header and `DEBUGGING.md` ("at the end of boot"). Remove or use `uart_disable_rx_irq` (for example, while the monitor polls the UART). Replace the `__DATE__`/`__TIME__` banner with a build id, so identical sources give identical images. Impact: low. Effort: small.
+15. **A smarter boot loader** — Read the memory size from the device tree instead of assuming RAM at `0x82000000`; offer a choice of kernel (a timeout and a key, or a `/boot/default` file) and a kernel command line; support legacy virtio; honour the device tree's `status` and `#address-cells`. Impact: low. Effort: small.

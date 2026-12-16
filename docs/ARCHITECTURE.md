@@ -160,7 +160,7 @@ The **VFS** (`fs/vfs.c`) has an in-memory inode cache (each inode with a mutex),
 
 - 4 KiB blocks, and one inode per 32 KiB of disk (at least 1024; 2048 in the 64 MiB image). Each file has 12 direct blocks plus a single- and a double-indirect block.
 - Directories are files of fixed-size entries.
-- Every change happens inside a transaction (`log.c`, re-entrant per thread). The transaction is written to the log, committed, then installed. Recovery at mount replays committed transactions and drops incomplete ones, so a power failure at any point leaves the filesystem consistent (the `fs.crash=` boot option simulates one).
+- Every change happens inside a transaction (`log.c`, re-entrant per thread). The transaction is written to the log, committed, then installed, with a flush of the disk's write cache between the steps. Recovery at mount replays committed transactions and drops incomplete ones, so a power failure at any point leaves the filesystem consistent (the `fs.crash=` boot option simulates one).
 - **Buffer cache** (`bcache.c`): 128 buffers, each with its own mutex.
 - **eudisk, mkfs/fsck** (`tools/eudisk/`, `tools/mkfs/`, on the host efs library `tools/efs/`): eudisk makes the GPT disk images (`boot`, `boot.old`, `root`, `home` partitions), installs files and kernels into them without losing the user's changes, and reads, writes and checks them from the Mac; a SwiftUI app (`tools/eudisk-gui`, `make gui`) puts a window on it. mkfs makes bare efs images and checks any image.
 - **Volumes:** the kernel reads each disk's GPT; filesystems live on volumes (partitions, or whole disks without a table), the buffer cache is keyed by (volume, block), and each mounted efs has its own log.

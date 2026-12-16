@@ -160,6 +160,25 @@ static void test_errors(void)
     CHECK(buddy_free(&z, pg, 2) == -1, "double free accepted");
     CHECK(buddy_free(&z, &pages[HOLE_LO], 0) == -1, "reserved free accepted");
     CHECK(buddy_alloc(&z, MAX_ORDER + 1) == NULL, "oversized order");
+
+    /* A block merged into its lower buddy is no longer a free block's head,
+       but freeing it again must still fail. */
+    setup(&z);
+    struct page *lo = buddy_alloc(&z, 1), *hi = lo ? lo + 1 : NULL;
+    if (lo) {                                       /* as if two order-0 allocations */
+        lo->order = 0;
+        hi->flags = 0;
+        hi->order = 0;
+        hi->head = NULL;
+    }
+    CHECK(lo && hi, "two buddy pages");
+    if (lo && hi) {
+        CHECK(buddy_free(&z, hi, 0) == 0, "free the upper buddy");
+        CHECK(buddy_free(&z, lo, 0) == 0, "free the lower buddy (they merge)");
+        CHECK(!(hi->flags & PG_FREE) && (hi->flags & PG_BUDDY), "merged page flags %#x", hi->flags);
+        CHECK(buddy_free(&z, hi, 0) == -1, "double free of a merged page accepted");
+        CHECK(buddy_free(&z, lo, 1) == -1, "double free of the merged block accepted");
+    }
 }
 
 int main(void)

@@ -59,6 +59,7 @@ enum page_flags {
     PG_DIRTY    = 1 << 8,   /* newer than its copy in the file or the swap slot */
     PG_REFERENCED = 1 << 9, /* used since reclaim last looked (second chance) */
     PG_USER     = 1 << 10,  /* user memory: anonymous or cache (statistics, `page`) */
+    PG_BUDDY    = 1 << 11,  /* any page of a free block (PG_FREE marks only its head) */
 };
 
 

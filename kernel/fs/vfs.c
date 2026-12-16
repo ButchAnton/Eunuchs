@@ -125,6 +125,10 @@ void iput(struct inode *ip)
         mutex_lock(&ip->lock);
         pc_drop_inode(ip->sb, ip->ino);         /* its cached pages, dirty or not */
         ip->sb->ops->free_inode(ip);
+        /* The inode is free on disk now, so efs_alloc_inode may hand the
+           number out again, and iget would find this cached copy (still
+           I_FREE) before our reference is dropped: make it read afresh. */
+        ip->valid = false;
         mutex_unlock(&ip->lock);
         fs_end_op(ip->sb);
         flags = spin_lock_irqsave(&icache_lock);
@@ -1379,32 +1383,37 @@ int vfs_getcwd(struct inode *cwd, char *buf, size_t size)
     return 0;
 }
 
-void *vfs_read_all(const char *path, size_t *size, int *err)
+/* All of a regular file, ip locked by the caller (and still locked after). */
+void *vfs_read_inode(struct inode *ip, size_t *size, int *err)
 {
-    struct inode *ip = namei(path, err);
-    if (!ip)
-        return NULL;
-    ilock(ip);
     if (ip->type != I_FILE) {
-        *err = ip->type == I_DIR ? -EISDIR : -EACCES;     /* before iunlockput frees it */
-        iunlockput(ip);
+        *err = ip->type == I_DIR ? -EISDIR : -EACCES;
         return NULL;
     }
     if (ip->size > (16UL << 20)) {
-        iunlockput(ip);
         *err = -EFBIG;
         return NULL;
     }
     size_t n = ip->size;
     void *data = kmalloc(n ? n : 1);
     long r = data ? ip->sb->ops->read(ip, data, 0, n, false) : -ENOMEM;
-    iunlockput(ip);
     if (r != (long)n) {
         kfree(data);
         *err = r < 0 ? (int)r : -EIO;
         return NULL;
     }
     *size = n;
+    return data;
+}
+
+void *vfs_read_all(const char *path, size_t *size, int *err)
+{
+    struct inode *ip = namei(path, err);
+    if (!ip)
+        return NULL;
+    ilock(ip);
+    void *data = vfs_read_inode(ip, size, err);
+    iunlockput(ip);
     return data;
 }
 

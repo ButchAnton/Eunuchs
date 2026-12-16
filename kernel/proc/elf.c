@@ -44,6 +44,20 @@ struct elf64_sym {
     u64 value, size;
 };
 
+/*
+ * The file is untrusted: every offset and size is checked without
+ * overflowing (off + len could wrap), and tables must be 8-byte aligned.
+ */
+static bool in_file(u64 off, u64 len, size_t size)
+{
+    return off <= size && len <= size - off;
+}
+
+static bool table_ok(u64 off, u64 n, u64 entsize, size_t size)
+{
+    return !(off & 7) && (n == 0 || n <= size / entsize) && in_file(off, n * entsize, size);
+}
+
 #define FAIL(...) do { ksnprintf(err, errlen, __VA_ARGS__); return -ENOEXEC; } while (0)
 
 int elf_load(struct mm *mm, const u8 *img, size_t size, uintptr_t *entry, uintptr_t *end,
@@ -60,16 +74,19 @@ int elf_load(struct mm *mm, const u8 *img, size_t size, uintptr_t *entry, uintpt
         FAIL("wrong machine type %u (want RISC-V)", eh->machine);
     if (eh->type != ET_EXEC)
         FAIL("not a static executable (type %u)", eh->type);
-    if (eh->phoff + (u64)eh->phnum * sizeof(struct elf64_phdr) > size)
+    if (eh->phnum && eh->phentsize != sizeof(struct elf64_phdr))
+        FAIL("program header size %u (want %zu)", eh->phentsize, sizeof(struct elf64_phdr));
+    if (!table_ok(eh->phoff, eh->phnum, sizeof(struct elf64_phdr), size))
         FAIL("program headers outside the file");
 
     for (int i = 0; i < eh->phnum; i++) {
         const struct elf64_phdr *ph = (const void *)(img + eh->phoff + i * sizeof(*ph));
         if (ph->type != PT_LOAD || ph->memsz == 0)
             continue;
-        if (ph->filesz > ph->memsz || ph->offset + ph->filesz > size)
+        if (ph->filesz > ph->memsz || !in_file(ph->offset, ph->filesz, size))
             FAIL("segment %d: file data out of range", i);
-        if (ph->vaddr < USER_MIN_ADDR || ph->vaddr + ph->memsz > USER_STACK_TOP - USER_STACK_SIZE)
+        const u64 limit = USER_STACK_TOP - USER_STACK_SIZE;
+        if (ph->vaddr < USER_MIN_ADDR || ph->memsz > limit || ph->vaddr > limit - ph->memsz)
             FAIL("segment %d at %#lx-%#lx outside user program space", i,
                  (unsigned long)ph->vaddr, (unsigned long)(ph->vaddr + ph->memsz));
         if ((ph->flags & PF_W) && (ph->flags & PF_X))
@@ -115,24 +132,33 @@ const char *elf_symbolize(const void *image, size_t size, uintptr_t addr, uintpt
     const char *best = NULL;
     u64 best_val = 0;
 
-    if (!img || size < sizeof(*eh) || eh->shoff + (u64)eh->shnum * sizeof(struct elf64_shdr) > size)
+    if (!img || size < sizeof(*eh) || (eh->shnum && eh->shentsize != sizeof(struct elf64_shdr)) ||
+        !table_ok(eh->shoff, eh->shnum, sizeof(struct elf64_shdr), size))
         return NULL;
     const struct elf64_shdr *sh = (const void *)(img + eh->shoff);
     for (int i = 0; i < eh->shnum; i++) {
         if (sh[i].type != SHT_SYMTAB || sh[i].link >= eh->shnum)
             continue;
         const struct elf64_shdr *strtab = &sh[sh[i].link];
+        u64 nsyms = sh[i].size / sizeof(struct elf64_sym);
+        if (!table_ok(sh[i].offset, nsyms, sizeof(struct elf64_sym), size) ||
+            !in_file(strtab->offset, strtab->size, size))
+            continue;
+        const char *strs = (const char *)img + strtab->offset;
         const struct elf64_sym *syms = (const void *)(img + sh[i].offset);
-        for (u64 j = 0; j < sh[i].size / sizeof(*syms); j++) {
+        for (u64 j = 0; j < nsyms; j++) {
             const struct elf64_sym *s = &syms[j];
             /* Functions, plus untyped globals (assembly labels). */
             bool func = (s->info & 0xf) == STT_FUNC || ((s->info & 0xf) == 0 && (s->info >> 4) == 1);
             if (!func || !s->value || s->value > addr)
                 continue;
-            if (s->size && addr >= s->value + s->size)
+            if (s->size && addr - s->value >= s->size)
+                continue;
+            /* the name must end inside the string table */
+            if (s->name >= strtab->size || strnlen(strs + s->name, strtab->size - s->name) == strtab->size - s->name)
                 continue;
             if (!best || s->value > best_val) {
-                best = (const char *)img + strtab->offset + s->name;
+                best = strs + s->name;
                 best_val = s->value;
             }
         }

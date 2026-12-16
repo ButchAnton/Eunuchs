@@ -406,70 +406,86 @@ static size_t put_escaped(char *out, size_t size, const char *s, size_t n, bool 
     return MIN(len, size);
 }
 
+/*
+ * Append to the strace line. ksnprintf returns the untruncated length, so
+ * len is clamped to size each time and nothing is written once it is full:
+ * otherwise size - len wraps and the next write runs past struct proc.
+ */
+#define ADD(fn, ...) do {                                           \
+        if (len < size) {                                           \
+            len += fn(buf + len, size - len, __VA_ARGS__);          \
+            if (len > size)                                         \
+                len = size;                                         \
+        }                                                           \
+    } while (0)
+
 static void strace_enter(struct proc *p, long nr, const u64 *a)
 {
     char *buf = p->strace_buf;
     size_t size = sizeof(p->strace_buf), len;
     const char *fmt = table[nr].fmt;
 
-    len = ksnprintf(buf, size, "%s(", table[nr].name);
+    len = 0;
+    ADD(ksnprintf, "%s(", table[nr].name);
     for (int i = 0; fmt[i] && len < size; i++) {
         if (i)
-            len += ksnprintf(buf + len, size - len, ", ");
+            ADD(ksnprintf, ", ");
         char tmp[48];
         switch (fmt[i]) {
-        case 'd': len += ksnprintf(buf + len, size - len, "%ld", (long)a[i]); break;
-        case 'u': len += ksnprintf(buf + len, size - len, "%lu", (unsigned long)a[i]); break;
-        case 'x': len += ksnprintf(buf + len, size - len, "%#lx", (unsigned long)a[i]); break;
-        case 'p': len += ksnprintf(buf + len, size - len, "%#lx", (unsigned long)a[i]); break;
-        case 'k': len += ksnprintf(buf + len, size - len, "%s", signal_name((int)a[i])); break;
-        case 'o': len += ksnprintf(buf + len, size - len, "0%lo", (unsigned long)a[i]); break;
+        case 'd': ADD(ksnprintf, "%ld", (long)a[i]); break;
+        case 'u': ADD(ksnprintf, "%lu", (unsigned long)a[i]); break;
+        case 'x': ADD(ksnprintf, "%#lx", (unsigned long)a[i]); break;
+        case 'p': ADD(ksnprintf, "%#lx", (unsigned long)a[i]); break;
+        case 'k': ADD(ksnprintf, "%s", signal_name((int)a[i])); break;
+        case 'o': ADD(ksnprintf, "0%lo", (unsigned long)a[i]); break;
         case 's': {
             long r = strncpy_from_user(tmp, a[i], 40);
             if (r < 0 && r != -ENAMETOOLONG)
-                len += ksnprintf(buf + len, size - len, "%#lx", (unsigned long)a[i]);
+                ADD(ksnprintf, "%#lx", (unsigned long)a[i]);
             else
-                len += put_escaped(buf + len, size - len, tmp, strlen(tmp), r < 0);
+                ADD(put_escaped, tmp, strlen(tmp), r < 0);
             break;
         }
         case 'b': {
             size_t n = MIN((size_t)a[i + 1], (size_t)32);
             if (copy_from_user(tmp, a[i], n))
-                len += ksnprintf(buf + len, size - len, "%#lx", (unsigned long)a[i]);
+                ADD(ksnprintf, "%#lx", (unsigned long)a[i]);
             else
-                len += put_escaped(buf + len, size - len, tmp, n, a[i + 1] > n);
+                ADD(put_escaped, tmp, n, a[i + 1] > n);
             break;
         }
         case 'n': {
             u8 sa[8];
             if (!a[i] || copy_from_user(sa, a[i], sizeof(sa)))
-                len += ksnprintf(buf + len, size - len, "%#lx", (unsigned long)a[i]);
+                ADD(ksnprintf, "%#lx", (unsigned long)a[i]);
             else
-                len += ksnprintf(buf + len, size - len, "{%u.%u.%u.%u:%u}", sa[4], sa[5], sa[6],
+                ADD(ksnprintf, "{%u.%u.%u.%u:%u}", sa[4], sa[5], sa[6],
                                  sa[7], sa[2] << 8 | sa[3]);
             break;
         }
         case 'a': {
-            len += ksnprintf(buf + len, size - len, "[");
+            ADD(ksnprintf, "[");
             for (int j = 0; j < 6 && len < size; j++) {
                 u64 ptr;
                 if (copy_from_user(&ptr, a[i] + j * 8, 8) || !ptr)
                     break;
                 long r = strncpy_from_user(tmp, ptr, 24);
                 if (j)
-                    len += ksnprintf(buf + len, size - len, ", ");
-                len += put_escaped(buf + len, size - len, tmp, r < 0 ? 0 : strlen(tmp), r < 0);
+                    ADD(ksnprintf, ", ");
+                ADD(put_escaped, tmp, r < 0 ? 0 : strlen(tmp), r < 0);
             }
-            len += ksnprintf(buf + len, size - len, "]");
+            ADD(ksnprintf, "]");
             break;
         }
         }
     }
-    if (len < size)
-        ksnprintf(buf + len, size - len, ")");
+    ADD(ksnprintf, ")");
+    buf[MIN(len, size - 1)] = '\0';     /* a truncated put_escaped may not end in NUL */
     if (nr == SYS_exit)
         klog(LOG_INFO, SUBSYS_SYSCALL, "[%d %s] %s = ?\n", p->pid, p->name, buf);
 }
+
+#undef ADD
 
 static void strace_exit(struct proc *p, long nr, long ret)
 {
@@ -509,7 +525,10 @@ void syscall_dispatch(struct trap_frame *tf)
             strace_exit(p, nr, ret);
     }
     trace(syscall_exit, nr, ret, 0);
-    if (ret == -ERESTARTSYS) {          /* see signal.c: restart or EINTR */
+    /* rt_sigreturn returns the interrupted context's own a0, which may be
+       anything, -ERESTARTSYS included: never treat that as a restart, or
+       the restored context would be rewound and its a0 replaced. */
+    if (ret == -ERESTARTSYS && nr != SYS_rt_sigreturn) {    /* see signal.c: restart or EINTR */
         p->syscall_restart = true;
         p->restart_a0 = args[0];
     }

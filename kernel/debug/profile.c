@@ -163,6 +163,17 @@ int profile_start(u32 hz)
         }
         return 0;
     }
+    /*
+     * The monitor may stop the world while a parked CPU holds an allocator
+     * lock, so nothing here allocates then: the buffers must already exist.
+     */
+    for (int i = 0; i < ncpus_online; i++) {
+        if (!prof[i].buf && smp_world_stopped()) {
+            pr_err("profile: start it outside the monitor first (profile start, or the "
+                   "debug syscall); then it can be restarted here\n");
+            return -1;
+        }
+    }
     for (int i = 0; i < ncpus_online; i++) {
         if (!prof[i].buf) {
             prof[i].buf = kmalloc(PROF_BUF);
@@ -201,9 +212,12 @@ void profile_stop(void)
 void profile_clear(void)
 {
     profile_stop();
+    bool keep = smp_world_stopped();    /* no kfree in the monitor: see profile_start */
     for (int i = 0; i < MAX_CPUS; i++) {
-        kfree(prof[i].buf);
-        prof[i].buf = NULL;
+        if (!keep) {
+            kfree(prof[i].buf);
+            prof[i].buf = NULL;
+        }
         prof[i].used = 0;
         prof[i].samples = prof[i].dropped = 0;
     }
@@ -249,6 +263,7 @@ void profile_report(print_fn print)
 
     /* kernel functions (self = leaf, total = anywhere on the stack), processes */
     static struct tally funcs[256], comms[64];
+    static char comm_names[ARRAY_SIZE(comms)][17];  /* no kmalloc: the monitor calls this */
     int nf = 0, nc = 0;
     for (int c = 0; c < ncpus_online; c++) {
         struct prof_cpu *pc = &prof[c];
@@ -272,12 +287,10 @@ void profile_report(print_fn print)
                 if (!strncmp(comms[i].name, r.comm, 16))
                     cname = comms[i].name;
             if (!cname && nc < (int)ARRAY_SIZE(comms)) {
-                char *copy = kmalloc(17);
-                if (copy) {
-                    memcpy(copy, r.comm, 16);
-                    copy[16] = '\0';
-                    cname = copy;
-                }
+                char *copy = comm_names[nc];
+                memcpy(copy, r.comm, 16);
+                copy[16] = '\0';
+                cname = copy;
             }
             if (cname)
                 add(comms, &nc, ARRAY_SIZE(comms), cname, r.flags & PROF_USER);
@@ -333,8 +346,6 @@ void profile_report(print_fn print)
               (unsigned long)(funcs[k].total * 100 / (busy ? busy : 1)),
               (unsigned long)(funcs[k].total * 1000 / (busy ? busy : 1) % 10));
     }
-    for (int i = 0; i < nc; i++)
-        kfree((void *)comms[i].name);
     print("  (user functions and flamegraphs: profile dump, then make flamegraph)\n");
 }
 

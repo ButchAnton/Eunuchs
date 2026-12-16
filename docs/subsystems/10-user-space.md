@@ -829,7 +829,7 @@ Standalone programs (each `user/bin/NAME.c` → `/bin/NAME`):
 | `env` | `env [-i] [-u NAME]... [NAME=VALUE...] [CMD ARGS...]` | Prints the environment, or runs a command with changes. `-i` (or `-`) starts from an empty environment. Exit 127 if the command is not found, 126 if it cannot be run, 125 for an unknown option. |
 | `id` | `id [-u \| -g \| -G] [-n] [-r] [USER]` | GNU format: `uid=N(name) gid=N(name)`, then `euid=`/`egid=` only when they differ, then `groups=`. Names from `getpwuid`/`getgrgid`. The kernel has no supplementary groups: the groups are the effective gid followed by the `/etc/group` entries that list the effective user. |
 | `crc32` | `crc32 [FILE...]` | zlib CRC-32 and length (stdin without arguments). |
-| `profile` | `profile start [HZ] \| stop \| clear \| report \| dump [HOSTPATH] \| run CMD...` | Kernel sampling profiler through `dbg_profile`; `report` prints `/proc/profile`; `dump` needs semihosting (default `build/profile.bin`). `run` exits with the command's status; a command that cannot be run is reported through a close-on-exec pipe (127 or 126, no report). Usage goes to stderr. |
+| `profile` | `profile start [HZ] \| stop \| clear \| report \| dump [HOSTPATH] \| run CMD...` | Kernel sampling profiler through `dbg_profile` (root only, except `report`); `report` prints `/proc/profile`; `dump` needs semihosting (default `build/profile.bin`). `run` exits with the command's status; a command that cannot be run is reported through a close-on-exec pipe (127 or 126, no report). Usage goes to stderr. |
 | `true`, `false` | | Exit 0 and 1. |
 | `yes` | `yes [STRING...]` | The arguments joined by spaces, several lines per `write`, until a write fails (exit 1: with `SIGPIPE` ignored, `EPIPE` ends it). |
 | `kill` | `kill [-SIG\|-N\|-s SIG] [--] PID...`, `kill -l [SIG...]` | Negative pid = process group. Names (any case, with or without `SIG`) come from the `SIGNALS` X-macro in `uapi/signal.h`, so every signal the kernel has is known. `-l N` prints a name (an exit status 128+N too), `-l NAME` a number. Job specs need the shell's `kill`. |
@@ -837,7 +837,7 @@ Standalone programs (each `user/bin/NAME.c` → `/bin/NAME`):
 | `dmesg` | `dmesg` | Copies `/dev/kmsg`. |
 | `sleep` | `sleep SECS[.FRACTION]` | Millisecond resolution (three fraction digits). |
 | `strace` | `strace CMD [ARGS...]` | `dbg_strace(1)` then `execvp`; the trace goes to the kernel log/console. |
-| `dbg` | `dbg break \| mark TEXT \| vm \| files \| ps \| fscrash POINT` | Front end for `SYS_debug`. |
+| `dbg` | `dbg break \| mark TEXT \| vm \| files \| ps \| fscrash POINT` | Front end for `SYS_debug`. `break` and `fscrash` are for root. |
 | `uname` | `uname` | Prints `Eunuchs 0.1 riscv64`. |
 | `clear` | `clear` | ANSI home + clear screen. |
 | `reboot`, `poweroff`, `halt` | `reboot [-f]`, `poweroff [-f]`, `halt [-f]` | Root only. Like `shutdown -r now` and `shutdown -p now` (`halt` powers off), without the warning: sync, signal init (SIGUSR1 or SIGUSR2), and wait for init's signals to end it. init terminates every process and calls `reboot(RB_AUTOBOOT)` (restart through the boot loader) or `reboot(RB_POWER_OFF)`. `-f` calls `reboot(2)` at once, without init: the kernel syncs every filesystem first, so every write that has returned survives, but no process is told. To install a kernel: `kinstall -r NEW`. |
@@ -996,6 +996,8 @@ The other multi-call binaries work the same way: a `foo_main(argc, argv)` in `te
   - `dbg_ps()`, `dbg_files()`, `dbg_vm()`: dump the process table, this process's descriptors, or its memory map to the console;
   - `dbg_fscrash(point)`: crash-consistency testing;
   - `dbg_profile(op, arg)`: the profiler (`profile run CMD` is the easy way to use it).
+
+  `dbg_break`, `dbg_fscrash` and `dbg_profile` reach beyond the calling process and fail with `EPERM` unless the caller is root.
 - **procfs.** `/proc/<pid>/status` (credentials, pgid/sid, stopped, signal masks and dispositions), `maps`, `fds`, `stack` (kernel stack), `ustack` (symbolized user backtrace of a live process), `cmdline`; `/proc/self`.
 - **Monitor** (`Ctrl-]`): `procs`, `ubt <pid>` (user backtrace from the saved trap frame), `vm <pid> [va]`, `files <pid>`, `strace <pid>`, `kill <pid>`, `tty` (foreground group, termios, queued input). `dbg_break()` stops in the monitor; `c` continues. An `ebreak` is a SIGTRAP (fatal unless traced or handled).
 - **`db`**: a source-level debugger for user programs, built on `ptrace` ([14](14-debugger.md)).

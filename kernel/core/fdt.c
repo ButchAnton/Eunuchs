@@ -17,6 +17,7 @@
 #define FDT_END        9
 
 #define MAX_DEPTH 16
+#define MAX_DTB   (1u << 20)        /* QEMU's are a few KiB */
 
 struct fdt_header {
     u32 magic;
@@ -48,6 +49,32 @@ static u64 read_cells(const u8 *p, u32 cells)
     return v;
 }
 
+/*
+ * The blob is checked as it is read (the DTB comes from QEMU, so this is
+ * hardening): the blocks must lie inside totalsize, every token, name and
+ * value inside the structure block, and every string end in a NUL.
+ */
+static bool block_ok(u32 off, u32 len, u32 total)
+{
+    return off <= total && len <= total - off;
+}
+
+static bool fdt_header_ok(const struct fdt_header *h)
+{
+    u32 total = be32(&h->totalsize);
+    return be32(&h->magic) == FDT_MAGIC && be32(&h->version) >= 17 &&
+           total >= sizeof(*h) && total <= MAX_DTB &&
+           block_ok(be32(&h->off_dt_struct), be32(&h->size_dt_struct), total) &&
+           block_ok(be32(&h->off_dt_strings), be32(&h->size_dt_strings), total) &&
+           block_ok(be32(&h->off_mem_rsvmap), 0, total);
+}
+
+/* A property value holding one or more NUL-terminated strings. */
+static bool is_str(const u8 *val, u32 len)
+{
+    return len && val[len - 1] == '\0';
+}
+
 /* Properties of the node currently open at each depth. */
 struct node_state {
     const char *name;
@@ -73,22 +100,29 @@ static int fdt_walk(uintptr_t dtb_pa, fdt_visit_fn visit, void *ctx)
 {
     uintptr_t dtb = (uintptr_t)__va(dtb_pa);
     const struct fdt_header *h = (const void *)dtb;
-    if (be32(&h->magic) != FDT_MAGIC)
+    if (!fdt_header_ok(h))
         return -1;
 
     const u8 *p = (const u8 *)dtb + be32(&h->off_dt_struct);
     const u8 *end = p + be32(&h->size_dt_struct);
     const char *strings = (const char *)dtb + be32(&h->off_dt_strings);
+    u32 strings_size = be32(&h->size_dt_strings);
     const char *names[MAX_DEPTH];
     int depth = -1;
 
-    while (p < end) {
+    while (end - p >= 4) {
         u32 tok = be32(p);
         p += 4;
         switch (tok) {
         case FDT_BEGIN_NODE: {
             const char *name = (const char *)p;
-            p += ALIGN_UP(strlen(name) + 1, 4);
+            size_t room = (size_t)(end - p), nlen = strnlen(name, room);
+            if (nlen == room)
+                return -1;                  /* no NUL inside the block */
+            size_t adv = ALIGN_UP(nlen + 1, 4);
+            if (adv > (size_t)(end - p))
+                return -1;
+            p += adv;
             if (++depth >= MAX_DEPTH)
                 return -1;
             names[depth] = name;
@@ -102,9 +136,14 @@ static int fdt_walk(uintptr_t dtb_pa, fdt_visit_fn visit, void *ctx)
             depth--;
             break;
         case FDT_PROP: {
+            if (end - p < 8)
+                return -1;
             u32 len = be32(p);
             u32 nameoff = be32(p + 4);
             p += 8;
+            if ((u64)ALIGN_UP((u64)len, 4) > (u64)(end - p) || nameoff >= strings_size ||
+                strnlen(strings + nameoff, strings_size - nameoff) == strings_size - nameoff)
+                return -1;
             if (depth >= 0)
                 visit(depth, names[depth], strings + nameoff, p, len, ctx);
             p += ALIGN_UP(len, 4);
@@ -137,7 +176,7 @@ static bool reg_first(const struct node_state *n, const struct node_state *paren
                       u64 *base, u64 *size)
 {
     u32 ac = parent->addr_cells, sc = parent->size_cells;
-    if (!n->reg || n->reg_len < 4 * (ac + sc))
+    if (ac > 2 || sc > 2 || !n->reg || n->reg_len < 4 * (ac + sc))   /* cells fit a u64 */
         return false;
     *base = read_cells(n->reg, ac);
     *size = read_cells(n->reg + 4 * ac, sc);
@@ -227,16 +266,16 @@ static void parse_visit(int depth, const char *node, const char *prop,
         return;
     }
 
-    if (!strcmp(prop, "#address-cells")) n->addr_cells = be32(val);
-    else if (!strcmp(prop, "#size-cells")) n->size_cells = be32(val);
+    if (!strcmp(prop, "#address-cells") && len >= 4) n->addr_cells = be32(val);
+    else if (!strcmp(prop, "#size-cells") && len >= 4) n->size_cells = be32(val);
     else if (!strcmp(prop, "reg")) { n->reg = val; n->reg_len = len; }
-    else if (!strcmp(prop, "compatible")) { n->compat = val; n->compat_len = len; }
-    else if (!strcmp(prop, "device_type")) n->device_type = (const char *)val;
+    else if (!strcmp(prop, "compatible") && is_str(val, len)) { n->compat = val; n->compat_len = len; }
+    else if (!strcmp(prop, "device_type") && is_str(val, len)) n->device_type = (const char *)val;
     else if (!strcmp(prop, "interrupts") && len >= 4) { n->irq = be32(val); n->has_irq = true; }
-    else if (!strcmp(prop, "timebase-frequency") && len >= 4) platform.timebase = read_cells(val, len / 4);
-    else if (!strcmp(prop, "bootargs") && !strcmp(node, "chosen"))
+    else if (!strcmp(prop, "timebase-frequency") && len >= 4) platform.timebase = read_cells(val, len >= 8 ? 2 : 1);
+    else if (!strcmp(prop, "bootargs") && !strcmp(node, "chosen") && is_str(val, len))
         strlcpy(platform.bootargs, (const char *)val, sizeof(platform.bootargs));
-    else if (!strcmp(prop, "model") && depth == 0)
+    else if (!strcmp(prop, "model") && depth == 0 && is_str(val, len))
         strlcpy(platform.model, (const char *)val, sizeof(platform.model));
 }
 
@@ -246,14 +285,15 @@ int fdt_parse(uintptr_t dtb)
     static struct parse_ctx ctx;
     const struct fdt_header *h = __va(dtb);
 
-    if (!dtb || be32(&h->magic) != FDT_MAGIC)
+    if (!dtb || !fdt_header_ok(h))
         return -1;
     platform.dtb = dtb;
     platform.dtb_size = be32(&h->totalsize);
 
     /* /memreserve/ block: (address, size) u64 pairs ending with a zero pair. */
     const u8 *rsv = (const u8 *)h + be32(&h->off_mem_rsvmap);
-    for (;; rsv += 16) {
+    const u8 *rsv_end = (const u8 *)h + platform.dtb_size;
+    for (; rsv_end - rsv >= 16; rsv += 16) {
         u64 base = read_cells(rsv, 2), size = read_cells(rsv + 8, 2);
         if (!base && !size)
             break;

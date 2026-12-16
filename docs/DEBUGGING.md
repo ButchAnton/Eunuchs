@@ -269,7 +269,7 @@ Events (context switches, wakeups, thread create/exit, interrupts, mutex content
 
 A sampling profiler covers every CPU. While it runs, each CPU's timer fires at the profiling rate (500 Hz by default, up to 5000; the scheduler still ticks at 100 Hz). Every interrupt records the CPU, the thread and process, whether the CPU was idle, and the **whole call stack**: the kernel frames, followed by the user frames of the process underneath. A sample taken in a system call shows both halves, e.g. `stress;main;__syscall;[kernel];syscall_dispatch;do_exit;proc_exit;mm_destroy;...`. Stacks are read with fault-free accessors only, so sampling is safe anywhere. Buffers are 2 MiB per CPU (about a minute at 500 Hz); when one fills up, its CPU counts drops.
 
-**In the guest:**
+**In the guest** (as root, except `profile report`):
 ```
 profile run stress -j 4 -t 3      # profile one command, then print the report
 profile start [hz] / profile stop / profile report / profile clear
@@ -288,6 +288,7 @@ This prints a report with user functions too, then writes `build/profile.svg` (a
 **Caveats:**
 - **Interrupts off:** there is no NMI, so a sample can't land while interrupts are disabled. That time is charged to the instruction where they come back on, which makes `spin_unlock_irqrestore` look expensive.
 - **Debug features are visible:** page poisoning shows up as `memset`; boot with `nopoison` to measure without it.
+- **In the monitor**, nothing may allocate, so `profile start` there works only if the profiler has run before (from the shell, or at boot with `profile`), and `profile clear` empties the buffers without freeing them.
 
 Example: the first profile of the SMP stress test showed `unmap_range` at 23% of busy time. Process exit looked up every page of the 8 MiB stack from the root of the page table. Making the walk skip empty tables took it off the chart.
 

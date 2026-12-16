@@ -105,7 +105,7 @@ Helper macros: `TF_RA(tf)`, `TF_SP(tf)`, `TF_FP(tf)` (`regs[1]`, `regs[2]`, `reg
 |---|---|---|
 | `cur_thread` | 0 | `current` is `ld 0(tp)`. |
 | `overflow_stack_top` | `CPU_OVERFLOW_STACK` (8) | Emergency stack for kernel stack overflows. cpu0: `overflow_stack` in `boot.S` (set in `cpu_early_init`); others: a `kstack_alloc()` stack (`smp.c: start_cpu`). |
-| `overflow_sp` | `CPU_OVERFLOW_SP` (16) | 0 normally; the `sp` at an overflowing trap otherwise. Never reset. |
+| `overflow_sp` | `CPU_OVERFLOW_SP` (16) | 0 normally; the `sp` at an overflowing trap otherwise. `stack_overflow` clears it after reading it. |
 | `scratch` | `CPU_SCRATCH` (24) | Spill slot for `t0` during entry. |
 | `kstack_top` | `CPU_KSTACK_TOP` (32) | Top of the running thread's kernel stack, updated at every context switch (`sched.c`) — where user traps put their frame. |
 | `irq_depth` | — | > 0 inside `handle_interrupt`; read by `in_interrupt()`. |
@@ -196,7 +196,7 @@ In `struct proc` (`kernel/include/proc.h`):
 |---|---|
 | `syscalls` | Count of system calls made (shown by `ps`/`procs`). |
 | `strace` | 0 off, 1 on (kept across exec), 2 on and inherited by forked children. |
-| `strace_buf[192]` | The formatted call, built at entry and printed with the result at exit. |
+| `strace_buf[192]` | The formatted call, built at entry and printed with the result at exit. `strace_enter` appends through an `ADD` macro that clamps the length after every append, so a long call is cut short; the line always ends in a NUL. |
 | `syscall_restart`, `restart_a0` | The last call returned `-ERESTARTSYS`; the original `a0` to restore if it is re-run. |
 | `nanosleep_restarting`, `nanosleep_deadline` | A restarted `nanosleep` sleeps only to the original deadline. |
 
@@ -302,7 +302,7 @@ The normal idle loop (`kernel/core/sched.c: cpu_idle_loop`) is separate: interru
 4. Trace event `syscall_enter(nr, arg0, arg1)`.
 5. If `nr` is out of range or has no handler: `pr_warn("[pid name] unknown system call N")`, result `-ENOSYS`. Otherwise call `table[nr].fn(args)`, wrapped in `strace_enter`/`strace_exit` if `p->strace` was set *before* the call (a call that toggles strace is logged consistently).
 6. Trace event `syscall_exit(nr, ret)`.
-7. If `ret == -ERESTARTSYS`: `p->syscall_restart = true`, `p->restart_a0 = args[0]`.
+7. If `ret == -ERESTARTSYS` and the call is not `rt_sigreturn`: `p->syscall_restart = true`, `p->restart_a0 = args[0]`. (`rt_sigreturn` returns the restored context's own `a0`, which may happen to be -512.)
 8. `a0 = ret`.
 
 Handlers that need the full user register state use `thread_user_tf(current)`: `fork` copies it, `execve` replaces it (and returns `argc`, which becomes the new program's `a0`), `rt_sigreturn` restores it, `DBG_BREAK` passes it to the monitor.
@@ -344,9 +344,9 @@ The kernel is built without floating point (`-march=rv64imac_zicsr_zifencei -mab
 
 1. A function overruns its 16 KiB stack and touches the guard: store/load page fault in kernel mode. (Or any trap arrives with fewer than 560 bytes left: `FRAME_SIZE + 256`.)
 2. Trap entry sees bit 14 clear in `sp - 560`, saves `sp` in `cpu->overflow_sp`, and switches to the emergency stack.
-3. `trap_handler` sees `overflow_sp != 0` and calls `stack_overflow`: if `in_overflow` is already set it prints `*** kernel stack overflow while handling a stack overflow; halting` and calls `platform_exit(4)`. Otherwise it sets `in_overflow`, puts the real `sp` into `tf->regs[2]`, prints `KERNEL STACK OVERFLOW: sp=... in thread T (name), stack lo-hi` and a hint, and calls `panic_trap`. The backtrace collapses runs of identical frames ("frame repeated N more times (recursion)").
+3. `trap_handler` sees `overflow_sp != 0` and calls `stack_overflow`: if `in_overflow` is already set it prints `*** kernel stack overflow while handling a stack overflow; halting` and calls `platform_exit(4)`. Otherwise it sets `in_overflow`, clears `overflow_sp`, puts the real `sp` into `tf->regs[2]`, prints `KERNEL STACK OVERFLOW: sp=... in thread T (name), stack lo-hi` and a hint, and calls `panic_trap`. The backtrace collapses runs of identical frames ("frame repeated N more times (recursion)").
 
-`overflow_sp` is never cleared, so after an overflow every later trap on that CPU goes to `stack_overflow` and halts (see Limitations).
+Because `overflow_sp` is cleared, the report's own traps (a `safe_read` fault while printing the backtrace) and later traps in the monitor are handled normally. A second overflow sets it again and, with `in_overflow` set, halts.
 
 The monitor command `crash stack` triggers this path on purpose.
 
@@ -506,7 +506,7 @@ ABI: `ecall` with `a7` = number, `a0`–`a5` = arguments; result in `a0`, `-errn
 | 501 | `uptime_ms` | `kernel/proc/syscall.c: do_uptime_ms` | `rdtime * 1000 / timebase`. |
 | 502 | `debug` | `kernel/proc/syscall.c: do_debug` | Debug operations, below. |
 
-`SYS_debug` operations (`a0`), wrapped by `dbg_*` in `user/include/eunuchs.h`:
+`SYS_debug` operations (`a0`), wrapped by `dbg_*` in `user/include/eunuchs.h`. `DBG_BREAK`, `DBG_FSCRASH` and `DBG_PROFILE` reach beyond the caller and need euid 0 (else `EPERM`):
 
 | Op | Value | Effect |
 |---|---:|---|
@@ -571,8 +571,7 @@ Strings are cut at 40 bytes, buffers at 32, argv at 6 elements of 24 bytes; `brk
 
 - **FP state is saved eagerly once used.** `FS` is never checked for Dirty: every switch away from an `fp_used` thread saves all 32 registers and `fcsr`, and every switch back loads them, even if the thread has not touched FP since. A thread that used FP once pays this until it execs.
 - **A genuinely illegal instruction costs two traps** in a program that has not used FP: the first is taken as "first FP use" (the opcode is not inspected) and enables FP; the retry then faults with `FS` on and gets SIGILL.
-- **`SYS_debug` has no permission checks.** Any process can stop the machine (`DBG_BREAK`), arm a simulated filesystem crash (`DBG_FSCRASH`), and start the profiler and write its output to a host path of its choice through semihosting (`DBG_PROFILE` op 3).
-- **After a kernel stack overflow, the CPU cannot take another trap.** `overflow_sp` is never cleared and `stack_overflow` halts on the second call, so a faulting `safe_read` during the overflow report or later in the monitor (e.g. `mem` at a bad address) exits QEMU with the misleading "overflow while handling an overflow" message.
+- **Profile dumps can go to any host path.** `DBG_PROFILE` op 3 (root only) writes the file named by the caller through semihosting.
 - **Overflow margin is a heuristic.** Entry needs 560 bytes (`FRAME_SIZE + 256`) below `sp`. A trap that arrives with less is reported as an overflow even if the thread would not have overflowed; a handler that needs more than 256 bytes past the frame on a nearly full stack overflows inside the handler (still caught, by the guard page).
 - **All device interrupts on cpu0.** Device handlers and the claim loop run with interrupts off on cpu0, so a busy device adds latency to cpu0's tick and to everything scheduled there. The PLIC context is assumed to be `2 * hart + 1` (true on QEMU `virt`), not read from the device tree. There is no `irq_unregister`, no per-IRQ priority, and no masking of an individual source.
 - **Periodic tick on every CPU, even idle ones**, through an SBI call per interrupt (no Sstc `stimecmp`, no tickless idle).
@@ -582,8 +581,6 @@ Strings are cut at 40 bytes, buffers at 32, argv at 6 elements of 24 bytes; `brk
 - **`jiffies` advances only on cpu0** and stalls when cpu0 has interrupts off.
 - **One signal handler per return to user.** Other pending signals wait for the next trap (e.g. the handler's first system call or the next tick). Signals sent to a process running in user mode on another CPU are noticed at its next trap (≤ 10 ms); no IPI is sent.
 - **`nanosleep` is restarted after an `SA_RESTART` handler** with its full original duration; Linux returns `EINTR` for `nanosleep` whenever a handler runs. (A restart without a handler correctly sleeps only to the old deadline.)
-- **`rt_sigreturn` goes through the restart logic.** If the restored `a0` happens to equal `-ERESTARTSYS` (-512), `syscall_dispatch` sets `syscall_restart`, and `syscall_restart_check` then rewinds `sepc` by 4 and clobbers `a0` in the restored context. Possible, for example, after an `SA_RESTART` handler interrupts `wait4(-512, ...)`, which is restarted with `a0 = -512`.
-- **strace buffer overrun.** In `strace_enter`, `len` is advanced by the return value of `ksnprintf`, which is the untruncated length. When an argument separator (`", "`) pushes `len` past `sizeof(strace_buf)` (192) in the middle of an argument, the next call is given `size - len`, which wraps to a huge `size_t`, and writes past the end of `p->strace_buf` (the last field of `struct proc`). Long `execve` argument lists under strace can trigger it.
 - **`__restore_rt` has no fallback** after its `ecall`. If `rt_sigreturn` fails and the process survives (it has a SIGSEGV handler), execution falls through into whatever follows `__restore_rt`.
 - **`extable_lookup` is a linear scan**, done twice per kernel memory fault.
 - **The `ppoll` signal mask and `*at` directory fds** (other than `AT_FDCWD`) are ignored or rejected.
@@ -592,16 +589,13 @@ Strings are cut at 40 bytes, buffers at 32, argv at 6 elements of 24 bytes; `brk
 
 ## Potential improvements
 
-1. **Clamp `len` in `strace_enter`** — After every `ksnprintf`/`put_escaped`, use `len = MIN(len, size)` (or a small append helper), so a long argument list cannot write past `p->strace_buf`. Memory-corruption bug triggered just by tracing. Impact: high. Effort: small.
-2. **Let traps work after a stack overflow** — In `trap_handler`, treat a trap as a new overflow only if the emergency-stack switch happened for *this* trap (e.g. compare `regs[2]`/`sp` with the emergency stack, or clear `overflow_sp` in `stack_overflow` once it is copied into the frame), so `safe_read` fixups, `bt` and `mem` work in the overflow report and the monitor. Impact: high. Effort: small.
-3. **Keep `rt_sigreturn` out of the restart logic** — Skip the `-ERESTARTSYS` check in `syscall_dispatch` for `SYS_rt_sigreturn` (or have handlers signal a restart through a flag instead of the return value). Removes a rare context corruption. Impact: medium. Effort: small.
-4. **Permission checks for `SYS_debug`** — Require euid 0 (or a boot option) for `DBG_BREAK`, `DBG_FSCRASH` and `DBG_PROFILE`, and restrict profile dump paths to `build/`. Today any user process can halt the machine or write host files. Impact: medium. Effort: small.
-5. **Asm offsets generated from C** — Generate `FRAME_SIZE`, `TF_SEPC`... and `CPU_*` from `offsetof` at build time (an `asm-offsets.c`), or at least add `_Static_assert`s for each `TF_*` offset. Prevents silent frame-layout drift. Impact: low. Effort: small.
-6. **Sstc timer and tickless idle** — Use `stimecmp` when the hart has Sstc (no SBI `ecall` per tick), and stop the periodic tick on idle CPUs, programming the next sleeper's deadline instead. Less overhead and fewer wakeups, especially at profiling rates up to 5000 Hz. Impact: medium. Effort: medium.
-7. **Spread device interrupts and read PLIC contexts from the device tree** — Parse `interrupts-extended` to find each hart's S-mode context, add per-IRQ CPU affinity and `irq_unregister`/mask, and enable `SEIE` on more than cpu0. Removes the cpu0 bottleneck and the `2 * hart + 1` assumption. Impact: medium. Effort: medium.
-8. **Faster signal delivery to running processes** — When `signal_send` targets a process that is running on another CPU, send `IPI_RESCHED` so the signal is seen at once rather than at the next tick; and loop `return_to_user_checks` until neither `need_resched` nor a deliverable signal remains. Impact: low. Effort: small.
-9. **Linux-compatible `nanosleep` interruption** — Return a distinct internal code (like `ERESTART_RESTARTBLOCK`) so a handler always yields `EINTR` with the remaining time, and only handler-less interruptions restart. Impact: low. Effort: small.
-10. **`__restore_rt` safety net** — Follow its `ecall` with an `unimp` (or a call to `_exit`), so a failed `rt_sigreturn` cannot fall through into unrelated code. Impact: low. Effort: small.
-11. **Show `missed_ticks` and per-CPU exceptions** — Add missed ticks to `/proc/interrupts`/`cpus`, count ticks lost in `cpu_wait_ticks`, and add per-syscall counts (and optionally latency) to a `/proc/syscalls` file. Cheap observability for timer and syscall behavior. Impact: low. Effort: small.
-12. **Save FP state only when dirty** — Check `sstatus.FS` (or `tf->sstatus`) for Dirty before `fp_save_regs` and set it back to Clean afterwards, and turn `FS` off again for a thread that has not used FP for a while, so FP-using threads that are mostly integer stop paying 33 loads and stores per switch. Impact: low. Effort: small.
-13. **Sorted exception table** — Sort `__ex_table` at build or boot and binary-search it in `extable_lookup` (called twice per kernel memory fault). Small today, but grows with every new uaccess/safe accessor. Impact: low. Effort: small.
+1. **Restrict profile dump paths** — Limit `DBG_PROFILE` op 3 to paths under `build/`, so even root cannot write arbitrary host files through semihosting. Impact: low. Effort: small.
+2. **Asm offsets generated from C** — Generate `FRAME_SIZE`, `TF_SEPC`... and `CPU_*` from `offsetof` at build time (an `asm-offsets.c`), or at least add `_Static_assert`s for each `TF_*` offset. Prevents silent frame-layout drift. Impact: low. Effort: small.
+3. **Sstc timer and tickless idle** — Use `stimecmp` when the hart has Sstc (no SBI `ecall` per tick), and stop the periodic tick on idle CPUs, programming the next sleeper's deadline instead. Less overhead and fewer wakeups, especially at profiling rates up to 5000 Hz. Impact: medium. Effort: medium.
+4. **Spread device interrupts and read PLIC contexts from the device tree** — Parse `interrupts-extended` to find each hart's S-mode context, add per-IRQ CPU affinity and `irq_unregister`/mask, and enable `SEIE` on more than cpu0. Removes the cpu0 bottleneck and the `2 * hart + 1` assumption. Impact: medium. Effort: medium.
+5. **Faster signal delivery to running processes** — When `signal_send` targets a process that is running on another CPU, send `IPI_RESCHED` so the signal is seen at once rather than at the next tick; and loop `return_to_user_checks` until neither `need_resched` nor a deliverable signal remains. Impact: low. Effort: small.
+6. **Linux-compatible `nanosleep` interruption** — Return a distinct internal code (like `ERESTART_RESTARTBLOCK`) so a handler always yields `EINTR` with the remaining time, and only handler-less interruptions restart. Impact: low. Effort: small.
+7. **`__restore_rt` safety net** — Follow its `ecall` with an `unimp` (or a call to `_exit`), so a failed `rt_sigreturn` cannot fall through into unrelated code. Impact: low. Effort: small.
+8. **Show `missed_ticks` and per-CPU exceptions** — Add missed ticks to `/proc/interrupts`/`cpus`, count ticks lost in `cpu_wait_ticks`, and add per-syscall counts (and optionally latency) to a `/proc/syscalls` file. Cheap observability for timer and syscall behavior. Impact: low. Effort: small.
+9. **Save FP state only when dirty** — Check `sstatus.FS` (or `tf->sstatus`) for Dirty before `fp_save_regs` and set it back to Clean afterwards, and turn `FS` off again for a thread that has not used FP for a while, so FP-using threads that are mostly integer stop paying 33 loads and stores per switch. Impact: low. Effort: small.
+10. **Sorted exception table** — Sort `__ex_table` at build or boot and binary-search it in `extable_lookup` (called twice per kernel memory fault). Small today, but grows with every new uaccess/safe accessor. Impact: low. Effort: small.

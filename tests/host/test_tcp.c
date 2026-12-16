@@ -354,6 +354,83 @@ static void simultaneous_close(void)
     printf("  %-34s %lu segments\n", "simultaneous close", (unsigned long)segs);
 }
 
+/* Simultaneous open, then a shutdown while in SYN_RCVD. The FIN waits for
+   the handshake to finish (it used to go out before our SYN was acked,
+   when the send path took the SYN's sequence number for data, and an ACK
+   of the SYN alone counted as the FIN's). */
+static void simultaneous_open_shutdown(void)
+{
+    int err = 0;
+    struct tcb *a = tcp_connect(A, 40030, B, 40031, &owner_a, &err);
+    struct tcb *b = tcp_connect(B, 40031, A, 40030, &owner_b, &err);
+    for (int i = 0; i < 200 && tcp_get_state(a) != TCP_SYN_RCVD; i++)
+        tick();
+    CHECK(tcp_get_state(a) == TCP_SYN_RCVD, "simultaneous open: a is %s",
+          tcp_state_name(tcp_get_state(a)));
+    tcp_shutdown(a);
+    for (int i = 0; i < 3000; i++)
+        tick();
+    CHECK(tcp_get_state(a) == TCP_FIN_WAIT_2 && tcp_get_state(b) == TCP_CLOSE_WAIT,
+          "simultaneous open, shutdown: %s %s", tcp_state_name(tcp_get_state(a)),
+          tcp_state_name(tcp_get_state(b)));
+    char buf[16];
+    int n = tcp_recv(b, buf, sizeof(buf), false);
+    CHECK(n == 0, "simultaneous open, shutdown: b reads %d, not end of file", n);
+    tcp_close(b);
+    tcp_close(a);
+    for (int i = 0; i < 40000; i++)
+        tick();
+    printf("  %-34s ok\n", "simultaneous open, then shutdown");
+}
+
+/* The peer stops reading (zero window), then vanishes; and an orphan (its
+   owner has closed it) facing a peer that never opens its window. Both
+   must give up instead of probing forever. */
+static void persist_gives_up(void)
+{
+    for (int orphan = 0; orphan < 2; orphan++) {
+        int before = tcp_count();
+        struct tcb *l = tcp_listen(0, 7781, 4, &owner_l);
+        int err = 0;
+        struct tcb *a = tcp_connect(A, (u16)(40040 + orphan), B, 7781, &owner_a, &err);
+        for (int i = 0; i < 100; i++)
+            tick();
+        struct tcb *b = tcp_accept(l);
+        tcp_set_owner(b, &owner_b);
+        static u8 junk[100000];
+        size_t sent = 0;
+        for (int i = 0; i < 20000; i++) {       /* fill b's buffer: its window shuts */
+            tick();
+            int n = tcp_send(a, junk, sizeof(junk) - sent % sizeof(junk));
+            if (n > 0)
+                sent += (size_t)n;
+        }
+        if (orphan)
+            tcp_close(a);                       /* data still queued: an orphan */
+        else
+            loss_pct = 100;                     /* b is gone */
+        u64 t0 = now_ms;
+        /* the orphan is freed; the other is closed, its owner still holding it */
+        while ((orphan ? tcp_count() > before + 2 : tcp_get_state(a) != TCP_CLOSED) &&
+               now_ms - t0 < 1200000)
+            tick();
+        CHECK(orphan ? tcp_count() == before + 2 : tcp_get_state(a) == TCP_CLOSED,
+              "%s: still probing after %lu ms", orphan ? "orphan" : "vanished peer",
+              (unsigned long)(now_ms - t0));
+        if (!orphan)
+            CHECK(tcp_get_error(a) == -ETIMEDOUT, "vanished peer: error %d", tcp_get_error(a));
+        printf("  %-34s gave up after %lu ms\n",
+               orphan ? "zero window, orphan" : "zero window, peer gone", (unsigned long)(now_ms - t0));
+        loss_pct = 0;
+        if (!orphan)
+            tcp_close(a);
+        tcp_close(b);
+        tcp_close(l);
+        for (int i = 0; i < 40000; i++)
+            tick();
+    }
+}
+
 static void checksums(void)
 {
     /* RFC 1071 section 3 example: words 0001 f203 f4f5 f6f7 sum to 0xddf2 */
@@ -408,6 +485,8 @@ int main(int argc, char **argv)
     }
     verbose = saved_verbose;
     simultaneous_close();
+    simultaneous_open_shutdown();
+    persist_gives_up();
     refused();
     reset_on_close_with_unread_data();
     backlog();

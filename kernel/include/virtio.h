@@ -99,6 +99,7 @@ u64 blk_capacity(int vol);              /* in 512-byte sectors */
 const char *blk_name(int vol);          /* disk0p3, or disk1 for a whole disk */
 const char *blk_label(int vol);         /* the GPT partition name ("" for none) */
 int blk_rw(int vol, u64 sector, void *buf, u32 len, bool write);
+int blk_flush(int vol);                 /* completed writes to stable storage */
 int blk_disk_count(void);
 u64 blk_disk_capacity(int disk);
 int blk_disk_rw(int disk, u64 sector, void *buf, u32 len, bool write);

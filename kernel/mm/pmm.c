@@ -249,9 +249,10 @@ static void free_pages_site(struct page *pg, unsigned order, uintptr_t site)
         return;
     uintptr_t pa = page_to_pa(pg);
 
-    if (pg->flags & PG_FREE) {
-        mm_corruption("double free of page pa %#lx (order %u); previously freed at %s, "
+    if (pg->flags & (PG_FREE | PG_BUDDY)) {
+        mm_corruption("double free of page pa %#lx (order %u)%s; previously freed at %s, "
                       "allocated at %s", (unsigned long)pa, order,
+                      (pg->flags & PG_FREE) ? "" : ", now inside a larger free block",
                       site_str(s1, sizeof(s1), pg->free_site), site_str(s2, sizeof(s2), pg->alloc_site));
         return;
     }
@@ -435,7 +436,8 @@ void page_print(print_fn print, uintptr_t pa)
     print("pa %#lx  pfn %#lx  struct page @ %p\n", (unsigned long)pa,
           (unsigned long)pa_to_pfn(pa), (void *)pg);
     print("  flags   %#x:%s%s%s%s%s%s%s\n", pg->flags,
-          pg->flags & PG_FREE ? " free" : "", pg->flags & PG_RESERVED ? " reserved" : "",
+          pg->flags & PG_FREE ? " free" : pg->flags & PG_BUDDY ? " in-free-block" : "",
+          pg->flags & PG_RESERVED ? " reserved" : "",
           pg->flags & PG_SLAB ? " slab" : "", pg->flags & PG_LARGE ? " large-kmalloc" : "",
           pg->flags & PG_PGTABLE ? " pagetable" : "", pg->flags & PG_TAIL ? " tail" : "",
           pg->flags ? "" : " allocated");

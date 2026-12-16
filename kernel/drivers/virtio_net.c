@@ -28,20 +28,36 @@ static struct virtio_dev dev;
 static struct virtqueue rxq, txq;
 static struct netif eth0 = { .name = "eth0", .has_mac = true, .up = true, .mtu = ETH_MTU };
 static u64 rx_refill_failures, tx_queue_full;
+static int rx_posted;                   /* receive buffers the device holds (atomic) */
 
-static void post_rx(void)
+static bool post_rx(void)
 {
     struct netbuf *nb = nb_alloc();
     if (!nb) {
         rx_refill_failures++;
-        return;
+        return false;
     }
     nb->data = nb->head + NB_HEADROOM - VNET_HDR_LEN;
     struct virtio_buf b = { dma_addr(nb->data), NB_SIZE - (NB_HEADROOM - VNET_HDR_LEN), true };
     if (virtq_add(&rxq, &b, 1, nb)) {
         nb_free(nb);
-        rx_refill_failures++;
+        return false;                   /* ring full: someone else topped it up */
     }
+    __atomic_fetch_add(&rx_posted, 1, __ATOMIC_RELAXED);
+    return true;
+}
+
+/* Bring the receive ring back to RX_BUFFERS. A buffer that could not be
+   allocated is not given up on: every interrupt and every transmit tries
+   again, so the ring recovers when memory does (were it to run dry, no
+   receive interrupt would come, but TCP's retransmissions still send). */
+static void refill_rx(void)
+{
+    bool any = false;
+    while (__atomic_load_n(&rx_posted, __ATOMIC_RELAXED) < RX_BUFFERS && post_rx())
+        any = true;
+    if (any)
+        virtq_kick(&dev, &rxq);
 }
 
 static void net_irq(void *arg)
@@ -50,17 +66,13 @@ static void net_irq(void *arg)
     virtio_ack_irq(&dev);
     struct netbuf *nb;
     u32 len;
-    int received = 0;
     while ((nb = virtq_get(&rxq, &len)) != NULL) {
+        __atomic_fetch_sub(&rx_posted, 1, __ATOMIC_RELAXED);
         nb->len = len;
         nb_pull(nb, VNET_HDR_LEN);
         netif_rx(&eth0, nb);
-        received++;
     }
-    for (int i = 0; i < received; i++)
-        post_rx();
-    if (received)
-        virtq_kick(&dev, &rxq);
+    refill_rx();
     while ((nb = virtq_get(&txq, NULL)) != NULL)
         nb_free(nb);
 }
@@ -68,6 +80,7 @@ static void net_irq(void *arg)
 static int net_xmit(struct netif *d, struct netbuf *nb)
 {
     (void)d;
+    refill_rx();
     u8 *h = nb_push(nb, VNET_HDR_LEN);
     memset(h, 0, VNET_HDR_LEN);
     struct virtio_buf b = { dma_addr(nb->data), nb->len, false };

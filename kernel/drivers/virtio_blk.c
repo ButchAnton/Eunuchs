@@ -24,8 +24,10 @@
 
 #define VIRTIO_BLK_T_IN   0
 #define VIRTIO_BLK_T_OUT  1
+#define VIRTIO_BLK_T_FLUSH 4
 #define VIRTIO_BLK_S_OK   0
 #define VIRTIO_BLK_F_RO   (1ULL << 5)
+#define VIRTIO_BLK_F_FLUSH (1ULL << 9)   /* the device has a write cache to flush */
 
 struct blk_req {
     /* Device-visible part: header (read by device) and status (written). */
@@ -43,10 +45,10 @@ struct blk_req {
 struct disk {
     struct virtio_dev dev;
     struct virtqueue vq;
-    bool readonly;
+    bool readonly, flush;
     u64 capacity;
     struct waitqueue done_wq;
-    u64 n_reads, n_writes, sectors_read, sectors_written, n_errors, busy_ticks;
+    u64 n_reads, n_writes, n_flushes, sectors_read, sectors_written, n_errors, busy_ticks;
     u64 max_latency, total_latency;
 };
 
@@ -88,10 +90,11 @@ int blk_init(void)
     int slot = 0;
     while (ndisks < MAX_DISKS) {
         struct disk *d = &disks[ndisks];
-        if (virtio_find_from(slot, VIRTIO_DEV_BLOCK, VIRTIO_BLK_F_RO, &d->dev))
+        if (virtio_find_from(slot, VIRTIO_DEV_BLOCK, VIRTIO_BLK_F_RO | VIRTIO_BLK_F_FLUSH, &d->dev))
             break;
         slot = d->dev.slot + 1;
         d->readonly = d->dev.features & VIRTIO_BLK_F_RO;
+        d->flush = d->dev.features & VIRTIO_BLK_F_FLUSH;
         d->capacity = virtio_config_read32(&d->dev, 0) | (u64)virtio_config_read32(&d->dev, 4) << 32;
         if (virtq_init(&d->dev, &d->vq, 0, 64)) {
             pr_err("virtio-blk: cannot set up the request queue\n");
@@ -113,6 +116,51 @@ int blk_init(void)
 int blk_disk_count(void) { return ndisks; }
 u64 blk_disk_capacity(int disk) { return disk >= 0 && disk < ndisks ? disks[disk].capacity : 0; }
 
+/* Queue one request and sleep until it completes; 0 or -EIO. */
+static int submit(struct disk *d, struct blk_req *r, u32 type, u64 sector, void *buf, u32 len)
+{
+    r->hdr.type = type;
+    r->hdr.sector = sector;
+    r->status = 0xff;
+    struct virtio_buf bufs[3] = {
+        { dma_addr(&r->hdr), sizeof(r->hdr), false },
+        { buf ? dma_addr(buf) : 0, len, type == VIRTIO_BLK_T_IN },
+        { dma_addr(&r->status), 1, true },
+    };
+    if (!buf)                                   /* a flush: header and status only */
+        bufs[1] = bufs[2];
+    r->start = rdtime();
+    trace(blk_submit, sector, len, type == VIRTIO_BLK_T_OUT);
+    wait_event(&d->vq.free_wq, virtq_add(&d->vq, bufs, buf ? 3 : 2, r) == 0);
+    virtq_kick(&d->dev, &d->vq);
+    current->wait_what = "disk I/O";
+    wait_event(&d->done_wq, r->done);
+    return r->status == VIRTIO_BLK_S_OK ? 0 : -EIO;
+}
+
+/* Make the writes that have completed durable: the device's write cache
+   (QEMU's host page cache) goes to stable storage. A no-op for a device
+   without a cache to flush. The log calls it at its commit points. */
+int blk_flush(int vol)
+{
+    if (vol < 0 || vol >= nvolumes)
+        return -ENODEV;
+    struct disk *d = &disks[volumes[vol].disk];
+    if (!d->flush || d->readonly)
+        return 0;
+    struct blk_req *r = kzalloc(sizeof(*r));
+    if (!r)
+        return -ENOMEM;
+    int err = submit(d, r, VIRTIO_BLK_T_FLUSH, 0, NULL, 0);
+    d->n_flushes++;
+    if (err) {
+        d->n_errors++;
+        pr_err("disk%d flush error (status %u)\n", volumes[vol].disk, r->status);
+    }
+    kfree(r);
+    return err;
+}
+
 int blk_disk_rw(int disk, u64 sector, void *buf, u32 len, bool write)
 {
     if (disk < 0 || disk >= ndisks)
@@ -131,23 +179,7 @@ int blk_disk_rw(int disk, u64 sector, void *buf, u32 len, bool write)
     struct blk_req *r = kzalloc(sizeof(*r));
     if (!r)
         return -ENOMEM;
-    r->hdr.type = write ? VIRTIO_BLK_T_OUT : VIRTIO_BLK_T_IN;
-    r->hdr.sector = sector;
-    r->status = 0xff;
-    struct virtio_buf bufs[3] = {
-        { dma_addr(&r->hdr), sizeof(r->hdr), false },
-        { dma_addr(buf), len, !write },
-        { dma_addr(&r->status), 1, true },
-    };
-
-    r->start = rdtime();
-    trace(blk_submit, sector, len, write);
-    wait_event(&d->vq.free_wq, virtq_add(&d->vq, bufs, 3, r) == 0);
-    virtq_kick(&d->dev, &d->vq);
-    current->wait_what = "disk I/O";
-    wait_event(&d->done_wq, r->done);
-
-    int err = r->status == VIRTIO_BLK_S_OK ? 0 : -EIO;
+    int err = submit(d, r, write ? VIRTIO_BLK_T_OUT : VIRTIO_BLK_T_IN, sector, buf, len);
     if (err) {
         d->n_errors++;
         pr_err("disk%d %s error at sector %lu (status %u)\n", disk, write ? "write" : "read",
@@ -294,6 +326,7 @@ void blk_print(print_fn print)
               (unsigned long)(d->sectors_read / 2));
         print("  writes  %8lu  (%lu KiB)\n", (unsigned long)d->n_writes,
               (unsigned long)(d->sectors_written / 2));
+        print("  flushes %8lu%s\n", (unsigned long)d->n_flushes, d->flush ? "" : "  (no write cache)");
         print("  errors  %8lu\n", (unsigned long)d->n_errors);
         print("  latency avg %lu us, max %lu us\n",
               (unsigned long)(n ? d->total_latency * 1000000 / tb / n : 0),

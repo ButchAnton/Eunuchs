@@ -14,6 +14,19 @@
  * Operations nest per thread (an iput that frees an inode inside another
  * operation joins it). log_write outside an operation is a bug and panics.
  *
+ * Each operation reserves room for `opmax` blocks: 16, plus one per block of
+ * the free-block bitmap, since freeing a large file can touch every bitmap
+ * block. log_write counts the blocks an operation adds, and one that goes
+ * past its reservation is reported (with a backtrace) rather than left to
+ * overflow the log later in someone else's operation.
+ *
+ * I/O errors: a block that could not be read is never logged; a failed
+ * write to the log area means the transaction cannot be committed safely,
+ * so its blocks are written home without it (and the filesystem error is
+ * counted); a failed write home leaves the header in place, so the next
+ * mount replays the transaction. The device's write cache is flushed after
+ * the log blocks, after the header and after installing.
+ *
  * Testing recovery: boot with fs.crash=after-log, after-commit or mid-install
  * to stop the machine (as if the power failed) at that point of the next
  * commit; the next boot must recover. `log` stats: /proc/mounts, `mounts`.
@@ -28,11 +41,15 @@
 #include <riscv.h>
 #include <trace.h>
 #include <uapi/errno.h>
+#include <virtio.h>
 
-#define MAXOPBLOCKS 16          /* most blocks one operation may log */
+#define MAXOPBLOCKS 16          /* most blocks one operation may log, before the bitmap */
 
 struct efs_log {
     spinlock_t lock;
+    struct super_block *sb;
+    u32 opmax;                  /* blocks reserved per operation */
+    bool warned;
     struct waitqueue wq;
     u32 disk;
     u32 start;                  /* header block; data blocks follow */
@@ -54,7 +71,7 @@ static void read_head(struct efs_log *log, struct efs_logheader *out)
     brelse(b);
 }
 
-static void write_head(struct efs_log *log, u32 n)
+static int write_head(struct efs_log *log, u32 n)
 {
     struct buf *b = bread(log->disk, log->start);
     struct efs_logheader *lh = (struct efs_logheader *)b->data;
@@ -62,8 +79,9 @@ static void write_head(struct efs_log *log, u32 n)
     lh->n = n;
     lh->seq = log->seq;
     memcpy(lh->blocks, log->blocks, n * sizeof(u32));
-    bwrite(b);
+    int err = bwrite(b);
     brelse(b);
+    return err;
 }
 
 static void crash_point(struct efs_log *log, const char *where)
@@ -75,14 +93,22 @@ static void crash_point(struct efs_log *log, const char *where)
     }
 }
 
-/* Copy committed blocks from the log to their home locations. */
-static void install(struct efs_log *log, u32 n, const u32 *blocks, bool recovering)
+/* Copy committed blocks from the log to their home locations; the number
+   of writes that failed. */
+static int install(struct efs_log *log, u32 n, const u32 *blocks, bool recovering)
 {
+    int failed = 0;
     for (u32 i = 0; i < n; i++) {
         struct buf *from = bread(log->disk, log->start + 1 + i);
         struct buf *to = bread(log->disk, blocks[i]);
-        memcpy(to->data, from->data, EFS_BSIZE);
-        bwrite(to);
+        if (from->error)
+            failed++;                   /* the log block is unreadable: keep home as it is */
+        else {
+            memcpy(to->data, from->data, EFS_BSIZE);
+            to->valid = true;
+            to->error = false;
+            failed += bwrite(to) != 0;
+        }
         if (!recovering)
             bunpin(to);
         brelse(from);
@@ -90,6 +116,21 @@ static void install(struct efs_log *log, u32 n, const u32 *blocks, bool recoveri
         if (i == n / 2)
             crash_point(log, "mid-install");
     }
+    return failed;
+}
+
+/* Install straight from the cache, without the log (it could not be
+   written): not atomic, but the changes are not lost. */
+static int install_cached(struct efs_log *log)
+{
+    int failed = 0;
+    for (u32 i = 0; i < log->n; i++) {
+        struct buf *b = bread(log->disk, log->blocks[i]);
+        failed += bwrite(b) != 0;
+        bunpin(b);
+        brelse(b);
+    }
+    return failed;
 }
 
 static void commit(struct efs_log *log)
@@ -97,21 +138,42 @@ static void commit(struct efs_log *log)
     if (!log->n)
         return;
     u64 t0 = rdtime();
+    int err = 0;
     for (u32 i = 0; i < log->n; i++) {             /* 1. blocks into the log */
         struct buf *to = bread(log->disk, log->start + 1 + i);
         struct buf *from = bread(log->disk, log->blocks[i]);
         memcpy(to->data, from->data, EFS_BSIZE);
-        bwrite(to);
+        to->valid = true;               /* whatever was there, it is this now */
+        to->error = false;
+        err |= bwrite(to);
         brelse(from);
         brelse(to);
     }
+    err |= blk_flush((int)log->disk);
     crash_point(log, "after-log");
-    write_head(log, log->n);                        /* 2. commit point */
-    crash_point(log, "after-commit");
-    install(log, log->n, log->blocks, false);       /* 3. home locations */
+    if (!err)
+        err = write_head(log, log->n) | blk_flush((int)log->disk);   /* 2. commit point */
     u32 n = log->n;
+    if (err) {
+        fs_error(log->sb, "commit %lu: writing the log failed; installing %u blocks without it",
+                 (unsigned long)log->seq, n);
+        if (install_cached(log))
+            fs_error(log->sb, "commit %lu: some blocks could not be written home",
+                     (unsigned long)log->seq);
+        blk_flush((int)log->disk);
+        write_head(log, 0);
+    } else {
+        crash_point(log, "after-commit");
+        if (install(log, n, log->blocks, false)) {  /* 3. home locations */
+            /* the header stays: the next mount replays the transaction */
+            fs_error(log->sb, "commit %lu: some blocks could not be written home; "
+                     "the log keeps them for the next mount", (unsigned long)log->seq);
+        } else {
+            blk_flush((int)log->disk);
+            write_head(log, 0);                     /* 4. done */
+        }
+    }
     log->n = 0;
-    write_head(log, 0);                             /* 4. done */
     u64 dt = rdtime() - t0;
     log->commits++;
     log->logged += n;
@@ -139,6 +201,14 @@ struct efs_log *log_create(struct super_block *sb, const struct efs_super *esb)
 {
     struct efs_log *log = kzalloc(sizeof(*log));
     spin_init(&log->lock, "efs-log");
+    log->sb = sb;
+    u32 bitmap = (esb->size + EFS_BSIZE * 8 - 1) / (EFS_BSIZE * 8);
+    log->opmax = MAXOPBLOCKS + bitmap;
+    if (log->opmax > EFS_LOGSIZE) {
+        pr_warn("efs: %u bitmap blocks; deleting a file spread over all of them may not fit "
+                "the %d-block log\n", bitmap, EFS_LOGSIZE);
+        log->opmax = EFS_LOGSIZE;
+    }
     waitqueue_init(&log->wq, "log-space");
     log->disk = sb->disk;
     log->start = esb->logstart;
@@ -154,10 +224,12 @@ struct efs_log *log_create(struct super_block *sb, const struct efs_super *esb)
     } else if (lh.n) {
         pr_warn("recovering: replaying committed transaction %lu (%u blocks)\n",
                 (unsigned long)lh.seq, lh.n);
-        install(log, lh.n, lh.blocks, true);
         log->recovered = lh.n;
         log->seq = lh.seq;
-        write_head(log, 0);
+        if (install(log, lh.n, lh.blocks, true) == 0 && blk_flush((int)log->disk) == 0)
+            write_head(log, 0);
+        else
+            pr_err("recovery: some blocks could not be written home\n");
     }
     log->seq = lh.seq + 1;
     if (log->crash_at)
@@ -172,10 +244,11 @@ void log_begin(struct efs_log *log)
     struct thread *t = current;
     if (t->fs_op_depth++)
         return;                             /* nested: already reserved */
+    t->fs_op_blocks = 0;
     for (;;) {
         unsigned long flags = spin_lock_irqsave(&log->lock);
         if (!log->committing && !log->syncing &&
-            log->n + (log->outstanding + 1) * MAXOPBLOCKS <= EFS_LOGSIZE) {
+            log->n + (log->outstanding + 1) * log->opmax <= EFS_LOGSIZE) {
             log->outstanding++;
             spin_unlock_irqrestore(&log->lock, flags);
             return;
@@ -183,7 +256,7 @@ void log_begin(struct efs_log *log)
         spin_unlock_irqrestore(&log->lock, flags);
         t->wait_what = "log space";
         wait_event(&log->wq, !log->committing && !log->syncing &&
-                   log->n + (log->outstanding + 1) * MAXOPBLOCKS <= EFS_LOGSIZE);
+                   log->n + (log->outstanding + 1) * log->opmax <= EFS_LOGSIZE);
     }
 }
 
@@ -245,6 +318,10 @@ void log_write(struct efs_log *log, struct buf *b)
 {
     if (current->fs_op_depth <= 0)
         panic("log_write of block %u outside a transaction (missing fs_begin_op?)", b->blockno);
+    if (b->error) {                         /* zeros from a failed read: never write them */
+        fs_error(log->sb, "not logging block %u: it could not be read", b->blockno);
+        return;
+    }
     unsigned long flags = spin_lock_irqsave(&log->lock);
     u32 i;
     for (i = 0; i < log->n; i++)
@@ -253,12 +330,18 @@ void log_write(struct efs_log *log, struct buf *b)
     if (i == log->n) {
         if (log->n >= EFS_LOGSIZE) {
             spin_unlock_irqrestore(&log->lock, flags);
-            panic("transaction too big: %u blocks (an operation exceeded MAXOPBLOCKS=%d?)",
-                  log->n, MAXOPBLOCKS);
+            panic("transaction too big: %u blocks (an operation exceeded its %u?)",
+                  log->n, log->opmax);
         }
         log->blocks[log->n++] = b->blockno;
+        bool over = ++current->fs_op_blocks == log->opmax + 1 && !log->warned;
+        if (over)
+            log->warned = true;
         spin_unlock_irqrestore(&log->lock, flags);
         bpin(b);
+        if (over)
+            fs_error(log->sb, "an operation logged more than the %u blocks it reserved",
+                     log->opmax);
         return;
     }
     log->absorbed++;

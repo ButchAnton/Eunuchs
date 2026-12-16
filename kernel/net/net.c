@@ -28,6 +28,7 @@ static LIST_HEAD(rxq);
 static int rxq_len;
 #define RXQ_MAX 512
 static struct waitqueue netd_wq = WAITQUEUE_INIT(netd_wq, "netd");
+static bool netd_kicked;                /* net_kick since netd last looked */
 static struct thread *netd_thread;
 
 /* ---- hooks for the protocols ---- */
@@ -147,24 +148,26 @@ static struct netbuf *rxq_pop(void)
 /* Something armed a timer (or queued work): make netd look. */
 void net_kick(void)
 {
+    __atomic_store_n(&netd_kicked, true, __ATOMIC_RELEASE);
     wake_up(&netd_wq);
 }
 
 /*
  * netd: process received packets and run the protocol timers. Sleeps until
- * a packet arrives, or for 10 ms while any timer is pending.
+ * a packet arrives or net_kick is called, or for 10 ms while any timer is
+ * pending. The kick is a flag as well as a wakeup: one that comes after the
+ * last look at the timers but before netd is on the wait queue would
+ * otherwise be lost, and a newly armed timer would wait for the next packet.
  */
 static void netd(void *arg)
 {
     (void)arg;
+    bool timers = false;
     for (;;) {
-        mutex_lock(&net_lock);
-        bool timers = tcp_timers_pending() || arp_timers_pending();
-        mutex_unlock(&net_lock);
-
         struct wait_entry we = { .t = current, .queued = false };
         prepare_to_wait(&netd_wq, &we);
-        if (list_empty(&rxq))
+        bool kicked = __atomic_exchange_n(&netd_kicked, false, __ATOMIC_ACQUIRE);
+        if (!kicked && list_empty(&rxq))
             schedule_until(timers ? rdtime() + ms_to_rdtime(10) : 0);
         finish_wait(&netd_wq, &we);
 
@@ -183,6 +186,7 @@ static void netd(void *arg)
         }
         tcp_timer();
         arp_timer();
+        timers = tcp_timers_pending() || arp_timers_pending();
         mutex_unlock(&net_lock);
     }
 }

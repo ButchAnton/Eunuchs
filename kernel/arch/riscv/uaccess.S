@@ -12,6 +12,12 @@
 
     .section .text
 
+/* trap.c retries a user page fault (demand paging, COW) only for faulting
+   instructions between these two labels: safe_read and friends (safe.S)
+   run without SUM, so for them a fault on a user page is final. */
+    .globl __uaccess_start
+__uaccess_start:
+
 /* size_t __copy_user(void *dst, const void *src, size_t n) */
     .globl __copy_user
     .balign 4
@@ -66,3 +72,7 @@ __strncpy_user:
     .balign 8
     .dword  2b, 9b
     .popsection
+
+    .text
+    .globl __uaccess_end
+__uaccess_end:

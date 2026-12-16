@@ -71,7 +71,7 @@ The process is allocated with `kzalloc` in `proc_alloc`, so every field not name
 struct exec_image { int refcnt; void *data; size_t size; char path[64]; };
 ```
 
-This is the whole executable file, read into one `kmalloc` buffer (`image_load`, which calls `vfs_read_all`). It is shared by reference across `fork` (`sys_fork` increments `refcnt` atomically) and dropped by `image_put` on exec and exit. It is used only to symbolize user addresses (`elf_symbolize`). The segments themselves are copied into user pages at exec time, so a running program costs its file size in kernel memory plus its resident pages. `vfs_read_all` rejects files over 16 MiB. In practice `kmalloc` cannot allocate more than one 4 MiB buddy block (`MAX_ORDER` 10), so larger programs fail with `ENOMEM`.
+This is the whole executable file, read into one `kmalloc` buffer (`image_load`, which calls `vfs_read_inode`). It is shared by reference across `fork` (`sys_fork` increments `refcnt` atomically) and dropped by `image_put` on exec and exit. It is used only to symbolize user addresses (`elf_symbolize`). The segments themselves are copied into user pages at exec time, so a running program costs its file size in kernel memory plus its resident pages. `vfs_read_inode` rejects files over 16 MiB. In practice `kmalloc` cannot allocate more than one 4 MiB buddy block (`MAX_ORDER` 10), so larger programs fail with `ENOMEM`.
 
 ### `struct ksigaction` and the signal table
 
@@ -169,7 +169,7 @@ Invariants:
 
 1. Copies the path and up to `MAX_SPAWN_ARGS` (32) arguments into a `struct spawn_args` (512 bytes of string space). If no arguments are given, argv[0] is the basename.
 2. `proc_alloc(basename, NULL)`: no parent.
-3. Creates a suspended kernel thread running `user_entry`. If this process is pid 1 it records `initproc`.
+3. Creates a suspended kernel thread running `user_entry`. If that fails, the proc (already linked by `proc_alloc`) is unlinked under `proc_lock` and freed, and `proc_spawn` returns NULL. If this process is pid 1 it records `initproc`.
 4. Opens `/dev/console` three times as fds 0–2 (it panics if `/dev` is not mounted), sets `cwd` to the root, `umask` to 022, `pgid = sid = pid` (a new session), and calls `tty_set_ctty`, which makes the console this process's controlling terminal and the foreground group.
 5. Links thread and proc, detaches the thread, and starts it.
 6. `user_entry` runs `do_exec` with the fixed environment `PATH=/bin HOME=/ TERM=vt100`. On failure it logs `cannot start <path>: <errno>` and calls `proc_exit(WEXITSTATUS_ENC(127))`. On success it calls `user_return` with the prepared trap frame.
@@ -197,7 +197,7 @@ On failure (no `mm` or no thread) the child is unlinked under `proc_lock` and fr
 1. **Load the image.** `image_load(path)`:
    - `namei`, then under `ilock` checks that the inode is a regular file and that `vfs_permission(ip, X_OK)` passes. Root still needs at least one x bit (`vfs.c: vfs_permission`).
    - Records the file's `mode`, `uid` and `gid` (for setuid).
-   - Reads the whole file with `vfs_read_all(path)`, which looks the path up again.
+   - Reads the whole file with `vfs_read_inode` from the same locked inode, so the bytes, the permission check and the setuid identity all come from one file even if the path is renamed meanwhile.
    - `EISDIR` is reported as `EACCES`.
 2. **Build the address space.**
    - `mm_create`, then `elf_load` (below). An ELF error is logged as `exec <path>: <reason>` (a warning for a damaged ELF file, debug level for a file with no ELF header, such as a script without `#!`, which the shell and `execvp` run with `/bin/sh`) and returns `-ENOEXEC`.
@@ -242,17 +242,19 @@ On failure (no `mm` or no thread) the child is unlinked under `proc_lock` and fr
   - 64-bit little-endian;
   - `EM_RISCV` (243);
   - `ET_EXEC` (static only; there is no dynamic loader);
-  - that the program headers lie inside the file.
+  - that `phentsize` is the size of `struct elf64_phdr` (when there are program headers);
+  - that the program header table is 8-byte aligned and lies inside the file (`table_ok`).
 - For each `PT_LOAD` with `memsz > 0`:
-  - checks `filesz <= memsz` and that the file range is inside the image;
+  - checks `filesz <= memsz` and that the file range is inside the image (`in_file`);
   - checks that `[vaddr, vaddr+memsz)` lies within `[USER_MIN_ADDR, USER_STACK_TOP - USER_STACK_SIZE)`;
   - refuses segments that are both writable and executable (W^X);
   - adds a `VMA_ELF` named `text`, `data` or `rodata`. `-EEXIST` means that two segments share a page, and the error message asks for page-aligned segments.
 - Loads eagerly: `uvm_populate` maps a zeroed page for every page of the segment and copies the file bytes, so bss stays zero.
 - Fails if no segment was loaded, or if the entry point is not in an executable VMA.
+- Every range check is written so that it cannot overflow (`off <= size && len <= size - off`, never `off + len <= size`): the file is untrusted.
 - Errors are returned as text in `err` and are logged by `do_exec`.
 
-`elf_symbolize` scans every `SHT_SYMTAB` section for `STT_FUNC` symbols and untyped global symbols (assembly labels). It returns the closest symbol at or below the address that still contains it (if it has a size), together with the offset.
+`elf_symbolize` scans every `SHT_SYMTAB` section for `STT_FUNC` symbols and untyped global symbols (assembly labels). It returns the closest symbol at or below the address that still contains it (if it has a size), together with the offset. The image is untrusted, so it checks `shentsize` and that the section header table, each symbol table and its string table lie inside the file, and skips symbols whose name does not end inside the string table.
 
 ### Exit (`proc_exit`)
 
@@ -622,10 +624,7 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 
 ## Limitations and known issues
 
-- **Exec TOCTOU** (`image_load`): permission, mode and owner are taken from one path lookup, and the bytes come from a second lookup (`vfs_read_all(path)`). If the path is renamed in between, the process can run different contents with the first file's setuid identity.
-- **ELF bounds checks can overflow**: `ph->offset + ph->filesz`, `ph->vaddr + ph->memsz` and `eh->phoff + phnum * 56` are unchecked 64-bit sums, and `phentsize` is not validated. `elf_symbolize` does not bounds-check the symbol table, the string table offsets or the name termination against `size`. A crafted ELF can make the kernel read past the image buffer, at exec or when a fault report is printed.
 - **Lost signal during fork**: the child is visible in `all_procs` (with `pgid == 0` and no thread) before `signal_fork` runs, and `signal_fork` sets `sig_pending = 0`. A `kill(childpid, ...)` that lands in this window is silently lost.
-- **`proc_spawn` error path**: if `kthread_create_suspended` fails, the proc is `kfree`d while still linked in `all_procs` (`proc_alloc` already added it). That leaves a dangling list entry.
 - **Init race at boot**: in `utest` mode, `init_has_kernel_waiter` is set only when `proc_wait_kernel` starts. If init exits before that (for example `/bin/init` fails to exec), `proc_exit` panics.
 - **Orphans of init**: when init itself exits (utest mode), its children get `parent = NULL` and are never reaped.
 - **No orphaned-process-group rules**: there is no SIGHUP/SIGCONT to orphaned stopped groups, and SIGTTIN is still sent to an orphaned background group. Such a group can stop forever.
@@ -634,9 +633,7 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 - **FP state across handlers is not fully symmetric**: if a handler is the first code in the thread to use floating point, the frame has `fp_valid = 0`, so `rt_sigreturn` leaves the handler's FP register values (and `FS` on) for the interrupted code. That code had never used FP, so it is harmless, but it is not a strict restore. Every frame is 568 bytes, FP area included, even for programs that never use FP.
 - **TTY job control is partial**: only one tty; no SIGTTOU or `TOSTOP` for writes or `tcsetpgrp` from the background; `TIOCSPGRP` accepts any number; `TIOCSCTTY` steals the console from another session; a session leader's exit does not detach the terminal or send SIGHUP; `tty.pgrp` is read and written without a lock.
 - **Credentials**: `u16` ids, at most 16 supplementary groups, no `setreuid`/`setresuid`/`setfsuid`; `access()` checks effective rather than real ids; there is no `nosuid` handling.
-- **Restart corner cases**:
-  - `rt_sigreturn` returns the restored `a0` through the normal dispatch path. If an asynchronously interrupted context happened to have `a0 == -512`, `syscall_dispatch` would treat it as `-ERESTARTSYS` and rewind `sepc`.
-  - `nanosleep` restarted after an `SA_RESTART` handler sleeps only for the time left; Linux fails with `EINTR` instead.
+- **Restart corner case**: `nanosleep` restarted after an `SA_RESTART` handler sleeps only for the time left; Linux fails with `EINTR` instead.
 - **Exec costs and limits**:
   - The whole file is kept in kernel memory for every running image (shared only across `fork`), and every segment is copied eagerly. Text pages are not shared between processes that exec the same file.
   - At most 2048 argv and 2048 envp entries in 128 KiB of strings (raised from 32 and 4 KiB for the kernel's `kld` command line in self-hosting), and no auxv beyond `AT_NULL`. `do_exec` builds the initial stack's pointer vector in a `kmalloc`ed array too.
@@ -647,17 +644,16 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 
 ## Potential improvements
 
-1. **Exec from the checked inode** — Make `image_load` read the file through the inode it already locked and permission-checked (an inode-based `vfs_read_all`), instead of looking the path up again. This removes the setuid TOCTOU. Impact: high. Effort: small.
-2. **Harden the ELF parser** — Use overflow-safe range checks (`offset <= size && filesz <= size - offset`, and the same for `vaddr`/`memsz` and `phoff`), validate `phentsize`, and bounds-check every section, symbol and string access in `elf_symbolize`, including NUL termination. Add junk-ELF KTESTs for each case. Impact: high. Effort: small.
-3. **Close the fork visibility window** — In `sys_fork`, set `pgid`, `sid`, creds and `sig_*` before the child is linked, or link it last under `proc_lock` once it is fully built. Also fix the `proc_spawn` failure path to unlink before `kfree`. Impact: medium. Effort: small.
-4. **Fix init-waiter registration** — Let `proc_spawn` (or a flag argument) mark a process as kernel-waited before its thread starts, and reparent init's orphans to a kernel reaper instead of NULL. This removes the boot panic race and the leak. Impact: medium. Effort: small.
-5. **Implement SIGCHLD and orphan semantics** — Auto-reap when SIGCHLD is `SIG_IGN` or `SA_NOCLDWAIT`, add `WCONTINUED` and a SIGCHLD on continue. Send SIGHUP+SIGCONT to newly orphaned stopped groups, and return `EIO` instead of SIGTTIN for orphaned groups in `job_control`. Impact: medium. Effort: medium.
-6. **Complete TTY job control** — Add `TOSTOP`/SIGTTOU on background writes and `tcsetpgrp`. Validate `TIOCSPGRP` against existing groups in the session. Refuse `TIOCSCTTY` while another live session owns the tty. Clear `tty.sid`/`pgrp` and send SIGHUP when the session leader exits. Protect `pgrp`/`sid` with `tty->lock`. Impact: medium. Effort: medium.
-7. **Make the restart state explicit** — Keep a per-thread "in syscall" flag, and have `do_rt_sigreturn` bypass the `-ERESTARTSYS` check (for example by returning through a path that skips it), so restored user registers can never trigger a restart. Impact: medium. Effort: small.
-8. **Interrupt-enabled fatal-fault path** — Call `intr_on()` in `user_fault` before reporting and `proc_exit`, as `return_to_user_checks` does for `signal_deliver`. Address-space teardown and file closing should not run with interrupts masked. Impact: medium. Effort: small.
-9. **Document and enforce owner-only signal fields** — Clarify in `proc.c` and `proc.h` which fields are `proc_lock`-protected and which are owner-only. Use `READ_ONCE`/`WRITE_ONCE`-style accessors for `sig_blocked` and `sigactions[].handler`, which are read across CPUs. Have `rt_sigaction` clear pending bits under `proc_lock`. Impact: low. Effort: small.
-10. **Kick remote targets** — When `signal_send_locked` targets a thread that is running in user mode on another CPU, send it a reschedule IPI so the signal is delivered promptly rather than at the next tick. Impact: low. Effort: small.
-11. **Pid hash and pid reuse** — Replace the linear `proc_find` and O(n²) `proc_nth` with a pid hash or sorted list, and recycle pids below a maximum. This makes `/proc` listings and `kill` scale, and avoids the procfs inode overflow. Impact: low. Effort: medium.
-12. **Share program text** — Cache `exec_image` objects per inode, and map read-only segments from shared, refcounted pages instead of copying them eagerly in `elf_load`. Use a page list rather than one large `kmalloc`, which also lifts the 4 MiB program limit. Impact: medium. Effort: large.
-13. **Fuller credential model** — Add `setreuid`/`setresuid` (and the gid versions), clearing of setuid/setgid bits on writes by non-owners, and real-id semantics for `access()`. Impact: low. Effort: medium.
-14. **`sigaltstack` and `SA_SIGINFO`** — Let a SIGSEGV handler run after a stack overflow, and pass the fault address to handlers, using the `stval` that `user_fault` already has. Impact: low. Effort: medium.
+1. **Junk-ELF KTESTs** — The ELF loader and symbolizer check every offset and size, but only one junk file is tested. Add a crafted file for each check (overlapping offsets, wrapping sizes, a bad `phentsize`, an unterminated symbol name). Impact: low. Effort: small.
+2. **Close the fork visibility window** — In `sys_fork`, set `pgid`, `sid`, creds and `sig_*` before the child is linked, or link it last under `proc_lock` once it is fully built. Impact: medium. Effort: small.
+3. **Fix init-waiter registration** — Let `proc_spawn` (or a flag argument) mark a process as kernel-waited before its thread starts, and reparent init's orphans to a kernel reaper instead of NULL. This removes the boot panic race and the leak. Impact: medium. Effort: small.
+4. **Implement SIGCHLD and orphan semantics** — Auto-reap when SIGCHLD is `SIG_IGN` or `SA_NOCLDWAIT`, add `WCONTINUED` and a SIGCHLD on continue. Send SIGHUP+SIGCONT to newly orphaned stopped groups, and return `EIO` instead of SIGTTIN for orphaned groups in `job_control`. Impact: medium. Effort: medium.
+5. **Complete TTY job control** — Add `TOSTOP`/SIGTTOU on background writes and `tcsetpgrp`. Validate `TIOCSPGRP` against existing groups in the session. Refuse `TIOCSCTTY` while another live session owns the tty. Clear `tty.sid`/`pgrp` and send SIGHUP when the session leader exits. Protect `pgrp`/`sid` with `tty->lock`. Impact: medium. Effort: medium.
+6. **Make the restart state explicit** — Keep a per-thread "in syscall" flag (or have handlers request a restart through a flag rather than the return value), so the restart logic does not depend on `-ERESTARTSYS` being a return value. `syscall_dispatch` already skips it for `rt_sigreturn`. Impact: low. Effort: small.
+7. **Interrupt-enabled fatal-fault path** — Call `intr_on()` in `user_fault` before reporting and `proc_exit`, as `return_to_user_checks` does for `signal_deliver`. Address-space teardown and file closing should not run with interrupts masked. Impact: medium. Effort: small.
+8. **Document and enforce owner-only signal fields** — Clarify in `proc.c` and `proc.h` which fields are `proc_lock`-protected and which are owner-only. Use `READ_ONCE`/`WRITE_ONCE`-style accessors for `sig_blocked` and `sigactions[].handler`, which are read across CPUs. Have `rt_sigaction` clear pending bits under `proc_lock`. Impact: low. Effort: small.
+9. **Kick remote targets** — When `signal_send_locked` targets a thread that is running in user mode on another CPU, send it a reschedule IPI so the signal is delivered promptly rather than at the next tick. Impact: low. Effort: small.
+10. **Pid hash and pid reuse** — Replace the linear `proc_find` and O(n²) `proc_nth` with a pid hash or sorted list, and recycle pids below a maximum. This makes `/proc` listings and `kill` scale, and avoids the procfs inode overflow. Impact: low. Effort: medium.
+11. **Share program text** — Cache `exec_image` objects per inode, and map read-only segments from shared, refcounted pages instead of copying them eagerly in `elf_load`. Use a page list rather than one large `kmalloc`, which also lifts the 4 MiB program limit. Impact: medium. Effort: large.
+12. **Fuller credential model** — Add `setreuid`/`setresuid` (and the gid versions), clearing of setuid/setgid bits on writes by non-owners, and real-id semantics for `access()`. Impact: low. Effort: medium.
+13. **`sigaltstack` and `SA_SIGINFO`** — Let a SIGSEGV handler run after a stack overflow, and pass the fault address to handlers, using the `stval` that `user_fault` already has. Impact: low. Effort: medium.

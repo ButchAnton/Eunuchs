@@ -850,6 +850,22 @@ void hung_thread_check(void)
     spin_unlock_irqrestore(&sched_lock, flags);
 }
 
+/* Is anything on the run queue allowed on this CPU? (Interrupts off.) */
+static bool runnable_on(int cpu)
+{
+    bool found = false;
+    struct thread *t;
+    unsigned long flags = spin_lock_irqsave(&sched_lock);
+    list_for_each_entry(t, &runq, run_node) {
+        if (t->bound_cpu < 0 || t->bound_cpu == cpu) {
+            found = true;
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return found;
+}
+
 void cpu_idle_loop(void)
 {
     struct cpu *c = this_cpu();
@@ -857,9 +873,15 @@ void cpu_idle_loop(void)
         if (unlikely(c->cur_thread != c->idle || current != c->idle))
             panic("idle loop of cpu%d is running as thread %d (%s)", c->id, current->tid,
                   current->name);
-        /* Check-then-wfi with interrupts off: no lost wakeups. */
+        /*
+         * Check-then-wfi with interrupts off: no lost wakeups. Wait unless
+         * something on the run queue may run here; threads bound to other
+         * CPUs don't count, or this CPU would spin on sched_lock. Work
+         * queued for this CPU after the check sends an IPI (kick_idle_cpu),
+         * which ends the wfi.
+         */
         intr_off();
-        if (list_empty(&runq) && !c->need_resched)
+        if (!c->need_resched && !runnable_on(c->id))
             asm volatile("wfi");
         intr_on();              /* pending interrupts are taken here */
         schedule();

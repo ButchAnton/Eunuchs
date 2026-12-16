@@ -1247,10 +1247,20 @@ static void t_tcp_loopback_echo(void)
     size_t sent = 0, got = 0;
     while (got < sizeof(in)) {
         struct pollfd p = { s, (short)(POLLIN | (sent < sizeof(out) ? POLLOUT : 0)), 0 };
-        CHECK(poll(&p, 1, 5000) == 1);
+        int pr = poll(&p, 1, 5000);
+        CHECK(pr == 1);
+        if (pr != 1) {                          /* stuck: report, don't spin until the timeout */
+            printf("    poll returned %d after %lu of %lu bytes back, %lu sent\n", pr,
+                   (unsigned long)got, (unsigned long)sizeof(in), (unsigned long)sent);
+            break;
+        }
         if (p.revents & POLLOUT) {
             long n = write(s, out + sent, sizeof(out) - sent > 8192 ? 8192 : sizeof(out) - sent);
             CHECK(n > 0 || (n < 0 && errno == EAGAIN));
+            if (n < 0 && errno != EAGAIN) {
+                printf("    write failed after %lu sent: %s\n", (unsigned long)sent, strerror(errno));
+                break;
+            }
             sent += n > 0 ? (size_t)n : 0;
             if (sent == sizeof(out))
                 shutdown(s, SHUT_WR);

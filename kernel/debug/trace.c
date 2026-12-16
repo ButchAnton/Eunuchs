@@ -290,8 +290,8 @@ int trace_dump_file(const char *path)
 
     /* Snapshot the thread list: threads come and go on other CPUs meanwhile. */
     enum { MAX_DUMP_THREADS = 256 };
-    struct dump_thread *dts = kmalloc(MAX_DUMP_THREADS * sizeof(*dts));
-    if (dts) {
+    static struct dump_thread dts[MAX_DUMP_THREADS];   /* no kmalloc: the monitor calls this */
+    {
         unsigned long flags;
         bool locked = spin_lock_debug(&sched_lock, &flags);
         list_for_each_entry(t, &all_threads, all_node) {
@@ -305,10 +305,7 @@ int trace_dump_file(const char *path)
         spin_unlock_debug(&sched_lock, locked, flags);
     }
     total += semihost_write(fd, &h, sizeof(h));
-    if (dts) {
-        total += semihost_write(fd, dts, h.nthreads * sizeof(*dts));
-        kfree(dts);
-    }
+    total += semihost_write(fd, dts, h.nthreads * sizeof(*dts));
 
     for (int c = 0; c < ncpus_online; c++) {
         struct trace_buf *b = &trace_bufs[c];

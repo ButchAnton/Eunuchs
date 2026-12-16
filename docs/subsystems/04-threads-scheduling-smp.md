@@ -320,11 +320,11 @@ The process side (`proc_usage_self`, `getrusage`, `wait4`'s `rusage`, `times`) i
 `cpu_idle_loop`:
 1. Panic if this CPU's `cur_thread` or `current` is not its idle thread.
 2. `intr_off()`.
-3. If `runq` is empty and `need_resched` is clear, `wfi`.
+3. If `need_resched` is clear and `runnable_on(cpu)` finds nothing, `wfi`. `runnable_on` scans `runq` under `sched_lock` for a thread whose `bound_cpu` is -1 or this CPU; threads bound to other CPUs don't count, so they cannot make this CPU spin through `schedule()`.
 4. `intr_on()`. Pending interrupts are taken here.
 5. `schedule()`.
 
-The check-then-`wfi` with interrupts off has no lost-wakeup window. `wfi` returns on any pending enabled interrupt even with `SIE` clear, and the interrupt is taken at step 4.
+The check-then-`wfi` with interrupts off has no lost-wakeup window. `wfi` returns on any pending enabled interrupt even with `SIE` clear, and the interrupt is taken at step 4. Work queued for this CPU after the check comes with an IPI from `kick_idle_cpu`, which ends the `wfi`.
 
 ### Mutexes
 
@@ -649,7 +649,6 @@ Each CPU records into its own ring, and the Perfetto export has one track per CP
 
 - **One global run queue and one global `sched_lock`.** Every wakeup, every tick, every switch and every sleep-queue update on every CPU takes the same lock. This is simple and easy to inspect, but it will not scale beyond the 8 CPUs that `MAX_CPUS` allows.
 - **No CPU affinity in placement.** `dequeue` takes the oldest eligible thread regardless of where it last ran, so threads migrate freely (`migrations` counts them). No priorities, no `nice`, no real-time classes. The time slice is fixed at one tick (10 ms).
-- **The idle loop can busy-spin.** `cpu_idle_loop` uses `wfi` only if `runq` is completely empty. If the queue holds only threads bound to *other* CPUs, an idle CPU loops on `schedule()`, taking `sched_lock` each time, until those threads run.
 - **Preempted sleepers look asleep.** A thread preempted inside `wait_event` stays `T_SLEEPING` while it is on the run queue or even running, so `ps` shows "S" for it. The idle thread shows "r" whenever it is switched out.
 - **The mutex is unfair and has no handoff.** A waker's `wake_up_one` competes with new lockers, so a waiter can starve under heavy contention.
 - **Hung detection covers only mutexes.** Waits on semaphores, wait queues, `join` and `poll` are never reported. Only the first hung thread found per second is reported.
@@ -674,18 +673,17 @@ Each CPU records into its own ring, and the Perfetto export has one track per CP
 
 ## Potential improvements
 
-1. **Make the idle loop check for eligible work** — `cpu_idle_loop` checks `list_empty(&runq)`, so a queue holding only threads bound to other CPUs makes idle CPUs spin through `schedule()` and hammer `sched_lock`. Keep a count of runnable unbound threads (or per-CPU bound counts) and `wfi` when nothing is eligible for this CPU. Impact: medium. Effort: small.
-2. **Test-and-test-and-set or ticket spinlocks** — `spin_lock_irqsave` does an `amoswap` on every iteration. Spinning on a plain load first cuts coherence traffic; a ticket lock adds FIFO fairness. Keep `ipi_poll` in the loop. Impact: medium. Effort: small.
-3. **Soft-lockup detector** — `last_switch` is already tracked per CPU. In `sched_tick`, warn when a non-idle thread has run for more than N seconds without switching while other work is queued. This catches kernel loops that keep interrupts on, which the hard-lockup watchdog cannot see (and it works with `smp=1`). Impact: medium. Effort: small.
-4. **Extend the hung-thread detector beyond mutexes** — record `blocked_since` in `prepare_to_wait` and `sem_down` as well, and report long uninterruptible waits on wait queues and semaphores (excluding expected long waits such as `join` or idle daemons via a flag). Many real hangs are lost wakeups on wait queues. Impact: high. Effort: medium.
-5. **Check held locks at thread exit** — in `thread_exit`, panic or warn if `nheld_mutex > 0`, naming each mutex and its `owner_pc`. Today the leak only surfaces later as a hung waiter. Impact: medium. Effort: small.
-6. **Fix the `start_cpu` failure path** — on `sbi_hart_start` failure or timeout, remove the idle thread from `all_threads`, free it and the overflow stack, and leave `cpus[id]` clean. Today a phantom "idle/N" appears in `ps`. Impact: low. Effort: small.
-7. **Cache-affine placement** — let `dequeue` prefer a thread whose `cpu` equals this CPU (for example, scan the first few entries), or add per-CPU queues with stealing. This reduces the migrations that `sched` reports. It would require revisiting the single-lock design. Impact: medium. Effort: large.
-8. **Split `sched_lock`** — the sleep queue and `all_threads`/`name_cache` don't need the run-queue lock. Separate locks (with a documented order) would shorten `sched_tick` and `ps` hold times. Impact: medium. Effort: medium.
-9. **Mutex handoff or FIFO fairness** — when waiters exist, `mutex_unlock` could hand ownership directly to the first waiter, which prevents starvation under barging. Keep `owner_pc` and lockdep semantics intact. Impact: low. Effort: medium.
-10. **`wait_event_timeout`** — there is no generic timed wait on a wait queue. `poll` and `netd` hand-roll it with `set_current_sleeping` / `schedule_until`. A macro built on `sleepq_insert` would remove that duplication. Impact: medium. Effort: small.
-11. **Move printing out of `sched_lock` in `hung_thread_check`** — copy the waiter's and owner's `ctx.ra`/`ctx.s[0]` (with a reference so they can't be freed) and print after unlocking, so a report doesn't stall scheduling on every CPU. Impact: low. Effort: medium.
-12. **Better lockdep classes** — key classes by the lock's initialization site, or allow an explicit class key, instead of by name. This avoids false merges (a mutex's internal spinlock and its wait-queue lock already share a class). Optionally keep checking after the first report in `warn` mode, de-duplicating per edge. Impact: medium. Effort: medium.
-13. **Time-based spin timeout** — replace the iteration count `SPIN_TIMEOUT` with an `rdtime` deadline, checked every few thousand iterations. Then the "deadlock: spinlock never released" threshold means the same thing on every host. Impact: low. Effort: small.
-14. **Show preempted sleepers distinctly** — add a flag set by the `preempt && T_SLEEPING` branch of `__schedule`, and display it in `ps`/`sched`, so a thread that is actually runnable is not mistaken for a sleeper. Impact: low. Effort: small.
-15. **Validate `kthread_bind`** — warn when `cpu >= ncpus_online` instead of silently unbinding, and refuse binding a thread that is already running or queued. Impact: low. Effort: small.
+1. **Test-and-test-and-set or ticket spinlocks** — `spin_lock_irqsave` does an `amoswap` on every iteration. Spinning on a plain load first cuts coherence traffic; a ticket lock adds FIFO fairness. Keep `ipi_poll` in the loop. Impact: medium. Effort: small.
+2. **Soft-lockup detector** — `last_switch` is already tracked per CPU. In `sched_tick`, warn when a non-idle thread has run for more than N seconds without switching while other work is queued. This catches kernel loops that keep interrupts on, which the hard-lockup watchdog cannot see (and it works with `smp=1`). Impact: medium. Effort: small.
+3. **Extend the hung-thread detector beyond mutexes** — record `blocked_since` in `prepare_to_wait` and `sem_down` as well, and report long uninterruptible waits on wait queues and semaphores (excluding expected long waits such as `join` or idle daemons via a flag). Many real hangs are lost wakeups on wait queues. Impact: high. Effort: medium.
+4. **Check held locks at thread exit** — in `thread_exit`, panic or warn if `nheld_mutex > 0`, naming each mutex and its `owner_pc`. Today the leak only surfaces later as a hung waiter. Impact: medium. Effort: small.
+5. **Fix the `start_cpu` failure path** — on `sbi_hart_start` failure or timeout, remove the idle thread from `all_threads`, free it and the overflow stack, and leave `cpus[id]` clean. Today a phantom "idle/N" appears in `ps`. Impact: low. Effort: small.
+6. **Cache-affine placement** — let `dequeue` prefer a thread whose `cpu` equals this CPU (for example, scan the first few entries), or add per-CPU queues with stealing. This reduces the migrations that `sched` reports. It would require revisiting the single-lock design. Impact: medium. Effort: large.
+7. **Split `sched_lock`** — the sleep queue and `all_threads`/`name_cache` don't need the run-queue lock. Separate locks (with a documented order) would shorten `sched_tick` and `ps` hold times. Impact: medium. Effort: medium.
+8. **Mutex handoff or FIFO fairness** — when waiters exist, `mutex_unlock` could hand ownership directly to the first waiter, which prevents starvation under barging. Keep `owner_pc` and lockdep semantics intact. Impact: low. Effort: medium.
+9. **`wait_event_timeout`** — there is no generic timed wait on a wait queue. `poll` and `netd` hand-roll it with `set_current_sleeping` / `schedule_until`. A macro built on `sleepq_insert` would remove that duplication. Impact: medium. Effort: small.
+10. **Move printing out of `sched_lock` in `hung_thread_check`** — copy the waiter's and owner's `ctx.ra`/`ctx.s[0]` (with a reference so they can't be freed) and print after unlocking, so a report doesn't stall scheduling on every CPU. Impact: low. Effort: medium.
+11. **Better lockdep classes** — key classes by the lock's initialization site, or allow an explicit class key, instead of by name. This avoids false merges (a mutex's internal spinlock and its wait-queue lock already share a class). Optionally keep checking after the first report in `warn` mode, de-duplicating per edge. Impact: medium. Effort: medium.
+12. **Time-based spin timeout** — replace the iteration count `SPIN_TIMEOUT` with an `rdtime` deadline, checked every few thousand iterations. Then the "deadlock: spinlock never released" threshold means the same thing on every host. Impact: low. Effort: small.
+13. **Show preempted sleepers distinctly** — add a flag set by the `preempt && T_SLEEPING` branch of `__schedule`, and display it in `ps`/`sched`, so a thread that is actually runnable is not mistaken for a sleeper. Impact: low. Effort: small.
+14. **Validate `kthread_bind`** — warn when `cpu >= ncpus_online` instead of silently unbinding, and refuse binding a thread that is already running or queued. Impact: low. Effort: small.

@@ -20,7 +20,8 @@
 struct efs_info {
     struct efs_super s;
     struct efs_log *log;
-    spinlock_t alloc_lock;
+    spinlock_t alloc_lock;      /* bhint and the free counts; the bitmap and inode
+                                   blocks themselves are guarded by their buffer locks */
     u32 bhint;                  /* where to start looking for free blocks */
     u32 nfree_blocks;           /* kept in memory so stats need no I/O */
     u32 nfree_inodes;
@@ -45,19 +46,28 @@ static u32 balloc(struct super_block *sb)
 {
     struct efs_info *fi = info(sb);
     u32 size = fi->s.size, per = EFS_BSIZE * 8;
+    unsigned long flags = spin_lock_irqsave(&fi->alloc_lock);
+    u32 hint = fi->bhint;
+    spin_unlock_irqrestore(&fi->alloc_lock, flags);
     for (u32 n = 0; n < size; n++) {
-        u32 bno = fi->s.datastart + (fi->bhint - fi->s.datastart + n) % (size - fi->s.datastart);
-        if (n && bno == fi->bhint)
+        u32 bno = fi->s.datastart + (hint - fi->s.datastart + n) % (size - fi->s.datastart);
+        if (n && bno == hint)
             break;
         struct buf *b = BREAD(fi->s.bmapstart + bno / per);
+        if (b->error) {
+            brelse(b);
+            break;
+        }
         u8 *byte = &b->data[(bno % per) / 8];
         u8 bit = 1 << (bno % 8);
         if (!(*byte & bit)) {
             *byte |= bit;
             log_write(fi->log, b);
             brelse(b);
+            flags = spin_lock_irqsave(&fi->alloc_lock);
             fi->bhint = bno + 1 < size ? bno + 1 : fi->s.datastart;
             fi->nfree_blocks--;
+            spin_unlock_irqrestore(&fi->alloc_lock, flags);
             bzero_block(sb, bno);
             return bno;
         }
@@ -79,10 +89,17 @@ static void bfree(struct super_block *sb, u32 bno)
     struct buf *b = BREAD(fi->s.bmapstart + bno / per);
     u8 *byte = &b->data[(bno % per) / 8];
     u8 bit = 1 << (bno % 8);
-    if (!(*byte & bit))
+    if (b->error) {
+        brelse(b);
+        return;
+    }
+    if (!(*byte & bit)) {
         fs_error(sb, "freeing block %u which is already free (double free)", bno);
-    else
+    } else {
+        unsigned long flags = spin_lock_irqsave(&fi->alloc_lock);
         fi->nfree_blocks++;
+        spin_unlock_irqrestore(&fi->alloc_lock, flags);
+    }
     *byte &= ~bit;
     log_write(fi->log, b);
     brelse(b);
@@ -115,6 +132,10 @@ static int efs_read_inode(struct inode *ip)
         return -EIO;
     }
     struct buf *b = inode_block(ip, &d);
+    if (b->error) {
+        brelse(b);
+        return -EIO;
+    }
     ip->u.efs = *d;
     brelse(b);
     ip->type = d->type == EFS_T_DIR ? I_DIR : d->type == EFS_T_FILE ? I_FILE
@@ -166,13 +187,15 @@ static struct inode *efs_alloc_inode(struct super_block *sb, enum itype type)
     for (u32 ino = 1; ino < fi->s.ninodes; ino++) {
         struct buf *b = BREAD(fi->s.inodestart + ino / EFS_IPB);
         struct efs_dinode *d = (struct efs_dinode *)b->data + ino % EFS_IPB;
-        if (d->type == EFS_T_FREE) {
+        if (d->type == EFS_T_FREE && !b->error) {
             memset(d, 0, sizeof(*d));
             d->type = type == I_DIR ? EFS_T_DIR : type == I_LNK ? EFS_T_SYMLINK : EFS_T_FILE;
             d->mtime = d->ctime = rtc_time_ns();
             log_write(fi->log, b);
             brelse(b);
+            unsigned long flags = spin_lock_irqsave(&fi->alloc_lock);
             fi->nfree_inodes--;
+            spin_unlock_irqrestore(&fi->alloc_lock, flags);
             return iget(sb, ino);
         }
         brelse(b);
@@ -226,14 +249,25 @@ static u32 bmap(struct inode *ip, u64 bn, bool alloc)
     return ind ? ind_get(ip, ind, bn % EFS_NINDIRECT, alloc) : 0;
 }
 
-/* Free the blocks listed in an indirect block from index `from` on. */
+/* Free the blocks listed in an indirect block from index `from` on, and
+   the block itself if that is all of them. A block freed whole is not
+   cleared or logged (balloc zeroes blocks when it hands them out again),
+   so freeing a large file logs only the bitmap blocks, the inode's block
+   and at most two partly freed indirect blocks. */
 static void free_ind(struct super_block *sb, u32 bno, u64 from, int depth, struct inode *ip)
 {
     if (!block_ok(sb, bno, ip))
         return;
     struct buf *b = BREAD(bno);
+    if (b->error) {                     /* can't see what it points to: leak, don't guess */
+        fs_error(sb, "inode %u: indirect block %u unreadable; its blocks stay allocated",
+                 ip->ino, bno);
+        brelse(b);
+        return;
+    }
     u32 *a = (u32 *)b->data;
     u64 per = depth == 2 ? EFS_NINDIRECT : 1;
+    bool whole = from == 0, changed = false;
     for (u64 i = 0; i < EFS_NINDIRECT; i++) {
         if (!a[i])
             continue;
@@ -241,19 +275,24 @@ static void free_ind(struct super_block *sb, u32 bno, u64 from, int depth, struc
             u64 first = i * per;
             if (first + per <= from)
                 continue;
-            free_ind(sb, a[i], from > first ? from - first : 0, 1, ip);
-            if (from <= first) {
+            u64 sub = from > first ? from - first : 0;
+            free_ind(sb, a[i], sub, 1, ip);
+            if (sub == 0 && !whole) {
                 a[i] = 0;
-                log_write(info(sb)->log, b);
+                changed = true;
             }
         } else if (i >= from) {
             bfree(sb, a[i]);
-            a[i] = 0;
-            log_write(info(sb)->log, b);
+            if (!whole) {
+                a[i] = 0;
+                changed = true;
+            }
         }
     }
+    if (changed)
+        log_write(info(sb)->log, b);
     brelse(b);
-    if (from == 0)
+    if (whole)
         bfree(sb, bno);
 }
 
@@ -304,7 +343,10 @@ static void efs_free_inode(struct inode *ip)
     ip->type = I_FREE;
     ip->nlink = 0;
     efs_write_inode(ip);
-    info(ip->sb)->nfree_inodes++;
+    struct efs_info *fi = info(ip->sb);
+    unsigned long flags = spin_lock_irqsave(&fi->alloc_lock);
+    fi->nfree_inodes++;
+    spin_unlock_irqrestore(&fi->alloc_lock, flags);
 }
 
 static long efs_read(struct inode *ip, void *dst, u64 off, size_t n, bool user)
@@ -325,6 +367,10 @@ static long efs_read(struct inode *ip, void *dst, u64 off, size_t n, bool user)
         static const u8 zeros[EFS_BSIZE];
         if (bno) {
             b = BREAD(bno);
+            if (b->error) {
+                brelse(b);
+                return done ? (long)done : -EIO;
+            }
             src = b->data + boff;
         } else {
             src = zeros;                        /* hole */
@@ -343,6 +389,7 @@ static long efs_read(struct inode *ip, void *dst, u64 off, size_t n, bool user)
 static long efs_write(struct inode *ip, const void *src, u64 off, size_t n, bool user)
 {
     struct super_block *sb = ip->sb;
+    bool eio = false;
     if (off + n > EFS_MAXFILE)
         return -EFBIG;
     size_t done = 0;
@@ -354,6 +401,11 @@ static long efs_write(struct inode *ip, const void *src, u64 off, size_t n, bool
         if (!bno)
             break;                              /* disk full */
         struct buf *b = BREAD(bno);
+        if (b->error) {
+            brelse(b);
+            eio = true;
+            break;
+        }
         long r = user ? copy_from_user(b->data + boff, (uintptr_t)src + done, chunk)
                       : (memcpy(b->data + boff, (const u8 *)src + done, chunk), 0);
         if (r) {
@@ -369,7 +421,7 @@ static long efs_write(struct inode *ip, const void *src, u64 off, size_t n, bool
     ip->mtime = ip->ctime = rtc_time_ns();
     efs_write_inode(ip);
     if (!done && n)
-        return user ? -EFAULT : -ENOSPC;
+        return eio ? -EIO : user ? -EFAULT : -ENOSPC;
     return done;
 }
 

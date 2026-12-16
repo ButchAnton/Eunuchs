@@ -31,6 +31,7 @@ struct buf {
     u32 blockno;
     u32 disk;                   /* which volume (blk_rw numbering) */
     bool valid;                 /* data read from disk */
+    bool error;                 /* the last read failed: data is zeros, not to be logged */
     int refcnt;
     u32 pins;                   /* held by the log until installed */
     struct mutex lock;
@@ -218,6 +219,7 @@ void fs_error(struct super_block *sb, const char *fmt, ...) __printf_like(2, 3);
 
 /* Read a whole file into kernel memory (exec). */
 void *vfs_read_all(const char *path, size_t *size, int *err);
+void *vfs_read_inode(struct inode *ip, size_t *size, int *err);   /* ip locked */
 
 long file_read(struct file *f, void *buf, size_t n, bool user);
 long file_write(struct file *f, const void *buf, size_t n, bool user);

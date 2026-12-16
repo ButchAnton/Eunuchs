@@ -124,6 +124,7 @@ void tcp_close(struct tcb *t);                          /* the owner lets go */
 u32 tcp_poll(struct tcb *t);
 enum tcp_state tcp_get_state(const struct tcb *t);
 int tcp_get_error(const struct tcb *t);
+int tcp_count(void);                    /* control blocks that exist (tests) */
 int tcp_take_error(struct tcb *t);                      /* the pending error, now cleared */
 u32 tcp_rx_avail(const struct tcb *t);                  /* bytes a recv would get now */
 void tcp_get_addrs(const struct tcb *t, u32 *laddr, u16 *lport, u32 *raddr, u16 *rport);

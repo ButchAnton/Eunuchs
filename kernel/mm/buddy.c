@@ -21,9 +21,14 @@ void buddy_init(struct buddy_zone *z, struct page *pages, u64 base_pfn, u64 npag
     }
 }
 
+/*
+ * Every page of a free block carries PG_BUDDY, the head PG_FREE as well.
+ * When a block merges into its lower buddy its old head loses PG_FREE but
+ * keeps PG_BUDDY, so freeing it a second time is still caught.
+ */
 static void add_free_block(struct buddy_zone *z, struct page *pg, unsigned order)
 {
-    pg->flags = PG_FREE;
+    pg->flags = PG_FREE | PG_BUDDY;
     pg->order = order;
     /* FIFO: freed blocks are reused last, giving use-after-free bugs the
      * longest window to be caught by poison checks. */
@@ -50,7 +55,7 @@ static void free_block(struct buddy_zone *z, u64 pfn, unsigned order)
         if (bpfn + (1UL << order) > z->base_pfn + z->npages)
             break;
         remove_free_block(z, buddy, order);
-        buddy->flags = 0;
+        buddy->flags = PG_BUDDY;
         pfn &= ~(1UL << order);
         order++;
     }
@@ -65,7 +70,7 @@ void buddy_release_range(struct buddy_zone *z, u64 start, u64 end)
         end = z->base_pfn + z->npages;
 
     for (u64 pfn = start; pfn < end; pfn++)
-        buddy_page(z, pfn)->flags = 0;
+        buddy_page(z, pfn)->flags = PG_BUDDY;
 
     while (start < end) {
         unsigned order = 0;
@@ -112,17 +117,17 @@ struct page *buddy_alloc(struct buddy_zone *z, unsigned order)
 
 int buddy_free(struct buddy_zone *z, struct page *pg, unsigned order)
 {
-    if (order > MAX_ORDER || (pg->flags & (PG_FREE | PG_RESERVED | PG_TAIL)))
+    if (order > MAX_ORDER || (pg->flags & (PG_FREE | PG_BUDDY | PG_RESERVED | PG_TAIL)))
         return -1;
     u64 pfn = buddy_pfn(z, pg);
     if (pfn & ((1UL << order) - 1))
         return -1;
 
     for (u64 i = 1; i < (1UL << order); i++) {
-        pg[i].flags = 0;
+        pg[i].flags = PG_BUDDY;
         pg[i].head = NULL;
     }
-    pg->flags = 0;
+    pg->flags = PG_BUDDY;
     z->free_pages += 1UL << order;
     free_block(z, pfn, order);
     return 0;

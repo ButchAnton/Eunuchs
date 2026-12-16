@@ -310,7 +310,7 @@ No atomics are used. A reader on another CPU may see a half-written newest recor
 
 **Dumping** (`trace_dump_file(path)`, from the monitor's `trace dump`, or from `kinit` when `ktest`/`utest` and `tracedump=` are given; `make test` uses `tracedump=build/ktest-trace.bin`):
 1. It calls `semihost_open(path, SEMIHOST_MODE_WB)` and returns -1 if that fails (semihosting unavailable).
-2. It snapshots up to 256 threads under `spin_lock_debug(&sched_lock)` into a `kmalloc`'d array.
+2. It snapshots up to 256 threads under `spin_lock_debug(&sched_lock)` into a static array (no `kmalloc`: the monitor calls this with the world stopped).
 3. It writes the header, the threads, and then each CPU's newest `min(head, 8192 - 256)` records, oldest first, in at most two contiguous writes per CPU (the ring may wrap).
 
 **Host decoding** (`eutrace.py`):
@@ -340,7 +340,7 @@ No atomics are used. A reader on another CPU may see a half-written newest recor
 
 **Start** (`profile_start(hz)`, from `profile=` in `profile_boot_option`, from the monitor's `profile start`, or from `SYS_debug DBG_PROFILE`):
 1. It clamps `hz` to [`HZ` (100), 5000], with 0 meaning 500 (or, if already running, the current rate), and rounds it down to a multiple of `HZ`, the rate the timer really gives. If the profiler is already running, it only switches to the new rate (`timer_set_profile_hz`, `profile_hz`), keeping the samples taken so far, and stops here.
-2. It allocates a 2 MiB `kmalloc` buffer for each online CPU that lacks one. Existing buffers are kept and appended to.
+2. It allocates a 2 MiB `kmalloc` buffer for each online CPU that lacks one. Existing buffers are kept and appended to. With the world stopped (the monitor), a parked CPU may hold an allocator lock, so if any buffer is missing it refuses ("profile: start it outside the monitor first ...") and returns -1. Once started outside the monitor, the profiler can be stopped and restarted from it.
 3. It records `started`, calls `timer_set_profile_hz(hz)`, and release-stores `profiling = true`.
 
 `timer_set_profile_hz` sets `per_tick = hz / HZ` (at least 1) and the timer interval to `timebase / (HZ * per_tick)`. Every timer interrupt then calls `profile_sample`, and every `per_tick`-th one is also a scheduler tick (`timer_interrupt`).
@@ -358,12 +358,12 @@ No atomics are used. A reader on another CPU may see a half-written newest recor
    - `comm` from the process or thread name.
    It copies the header and the PCs, publishes `used` with a release store, and increments `samples`.
 
-**Stop/clear.** `profile_stop` clears `profiling` and resets the timer to `HZ`. `profile_clear` stops and also frees the buffers.
+**Stop/clear.** `profile_stop` clears `profiling` and resets the timer to `HZ`. `profile_clear` stops and also frees the buffers, except with the world stopped, when it only empties them.
 
 **In-kernel report** (`profile_report`: `profile` in the monitor, `/proc/profile`, `profile report` from the shell):
 - It walks every CPU's records up to `used` (acquire load).
 - It counts idle, user and kernel samples.
-- It counts process names in `comms[64]`. Names are interned with a 17-byte `kmalloc` per new name and freed at the end.
+- It counts process names in `comms[64]`. Names are interned in a static pool (`comm_names`, 17 bytes each), so the report never allocates.
 - It counts kernel functions in `funcs[256]`, keyed by the *name pointer* returned from `ksym_lookup(pc - (i ? 1 : 0))`. Self time goes to the leaf only. Total time is counted once per sample even under recursion (the `seen[]` list).
 - It prints the top 12 processes and the top 30 functions (`TOP`), each sorted by selection sort. Percentages are of busy (non-idle) samples.
 
@@ -574,7 +574,8 @@ The targets:
 | `trace_groups_enabled` | monitor, `trace_init` | Plain word. Readers may see the old mask for a while. |
 | `prof[c].buf/used` | only CPU `c` in its timer interrupt | `used` is published with a release store and read with an acquire load by `profile_report`. `samples`/`dropped` are plain. |
 | `profiling` | `profile_start/stop` | Release store. The timer interrupt checks it without ordering. |
-| `profile_report`'s static `funcs[]`/`comms[]` | callers of `profile_report` | procfs serializes its callers with `gen_lock`. The monitor does not, but runs with the world stopped. |
+| `profile_report`'s static `funcs[]`/`comms[]`/`comm_names[]` | callers of `profile_report` | procfs serializes its callers with `gen_lock`. The monitor does not, but runs with the world stopped. |
+| `trace_dump_file`'s static thread snapshot | callers of `trace_dump_file` | None. Its callers (`kinit` after the tests, the monitor) do not run at the same time in practice. |
 | `stop_owner` | `smp_stop_others` (CAS), `smp_resume_others` | One owner at a time. Others park in `cpu_park` until it is -1. |
 | `panic_cpu` | `panic_begin` (CAS) | The first panicking CPU wins. Later CPUs park forever. |
 | `log_buf`/`log_head` | `vklog` under `log_lock` (spinlock, interrupts off) | The lock is bypassed once `panic_depth > 0`. Lock-free readers (`dmesg_print`, GDB) may see a line being written. |
@@ -652,7 +653,7 @@ How to debug the debugging tools themselves, and the failure modes to expect:
 
 - **Only text symbols in `.ksyms`.** `gen_ksyms.py` keeps `t/T/W` only, and `ksym_lookup` rejects addresses at or above `__text_end`. So `sym`, `mem` and `parse_addr` cannot resolve data symbols such as `mem jiffies`, and data addresses print as bare hex.
 - **`ksym_find` is a linear scan**, and returns the lowest-addressed of several static functions with the same name.
-- **Monitor commands that allocate can wedge the monitor.** `trace dump` (`kmalloc` of 256 × 24 bytes, which is more than 2 KiB and so comes from the page allocator), `profile report` (17-byte name copies), `profile start` (2 MiB per CPU) and `kmalloc`/`kfree` all use ordinary spinlocks. A CPU parked from a spin loop may hold the slab or page-allocator lock.
+- **Allocation can still wedge the monitor.** `trace dump`, `profile report`, `profile start` and `profile clear` no longer allocate or free with the world stopped, but `kmalloc`/`kfree` themselves do not check: they take ordinary spinlocks, and a CPU parked from a spin loop may hold the slab or page-allocator lock. Anything else that allocates from the monitor (a `ktest`, for example) can hang. `profile start` in the monitor works only if the profiler was started once before.
 - **`kill` in the monitor can send a signal without `proc_lock`.** `cmd_kill` calls `signal_send_locked` even when `spin_lock_debug` could not get the lock. `signal_send_locked` allows this while the world is stopped. The intent is to avoid blocking, but it can race with a parked holder that is in the middle of an update.
 - **`ktest` from the monitor** runs tests with interrupts off and other CPUs parked, and for Ctrl-] entry, inside an interrupt handler. Tests that sleep, create threads or need other CPUs cannot behave as they do at boot (`ktest=`).
 - **Trace dumps from the kernel always omit the oldest 256 records per CPU**, even when the world is stopped, and include at most 256 threads.
@@ -671,7 +672,7 @@ How to debug the debugging tools themselves, and the failure modes to expect:
 
 1. **Make trace dumps self-describing.** Append the event table (names, groups, argument names) to EUTRACE1 (version 2), generated from `TRACE_EVENTS(X)`. `eutrace.py` and `eu-trace` would prefer it over parsing `trace_events.h`, so old dumps and replays of old kernels decode correctly after events change. Impact: medium. Effort: small.
 2. **Share one decoding table between the kernel and Python.** Bring `eutrace.py: Trace.fmt_arg` up to date with `trace.c: fmt_arg` (`_ip`, `tcp_*`, `proto`, `cpu`, `ipi`), and add a host test that decodes a known dump in both, so `net` and IPI events stop showing as hex in Perfetto. Impact: medium. Effort: small.
-3. **No allocation in monitor paths.** Give `trace_dump_file` a static thread-snapshot buffer, intern names in `profile_report` into a static pool, and refuse `profile start` and `kmalloc` while `smp_world_stopped()` (or use a trylock allocation). This removes the main way the monitor can wedge itself. Impact: high. Effort: small.
+3. **Allocation that cannot wedge the monitor.** Make `kmalloc` and `kfree` fail (or use a trylock) while `smp_world_stopped()`, so a monitor path that still allocates gets an error instead of spinning on a lock a parked CPU holds. Impact: medium. Effort: small.
 4. **Monitor commands as a linker section.** Register commands with a `MONITOR_CMD(name, args, help)` macro in a `.moncmds` section, as `KTEST` does, so subsystems can add commands next to their `*_print` functions without editing `monitor.c`'s 50-entry table. Impact: medium. Effort: medium.
 5. **Data symbols in `.ksyms`.** Also emit `d/D/b/B/r/R` symbols, with sizes or a separate table, and extend `ksym_lookup`'s range check. Then `sym jiffies`, `mem log_buf` and data addresses in reports become readable. Impact: medium. Effort: small.
 6. **Symbolize user frames with the right process.** Pass the target `struct proc *` into `backtrace_print`/`format_return` (from `thread_backtrace`, `cpu_backtrace` and panics of other CPUs) instead of using `current_proc()`. Impact: low. Effort: small.

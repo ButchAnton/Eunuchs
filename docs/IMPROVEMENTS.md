@@ -20,45 +20,15 @@ None of these show up in `make test` or `make ci` today. Most need an unusual in
 
 ### 1.1 Security
 
-The system is a single-user teaching OS running in a VM, but it does have users and permissions, and these defeat them.
-
-| # | Bug | Where | Consequence |
-|---|---|---|---|
-| S1 | `kill` has no permission check ✔ | `proc/signal.c: do_kill`, `signal_send_locked` | Any user can signal any process, including root's |
-| S2 | exec checks one file and runs another ✔ | `proc/proc.c: image_load` (permission and setuid bits from `namei(path)`, bytes from a second `vfs_read_all(path)`) | A rename between the two lookups runs different contents with the first file's setuid identity |
-| S3 | ELF parser trusts the file | `proc/elf.c: elf_load` (unchecked 64-bit sums, `phentsize`), `elf_symbolize` (no bounds) | A crafted executable makes the kernel read past its buffer |
-| S4 | Debug system call is unprivileged | `proc/syscall.c: do_debug` (`DBG_BREAK`, `DBG_FSCRASH`, `DBG_PROFILE`) | Any user can stop the machine, arm a simulated power failure, or write files on the host through semihosting |
-| S5 | `strace` buffer overflow | `proc/syscall.c: strace_enter` (`len += ksnprintf` adds the untruncated length, so `size - len` wraps) | A long `execve` argument list under strace writes past `struct proc` |
-| S6 | Device-tree parser trusts the blob | `core/fdt.c: fdt_parse`, `fdt_walk` | A malformed DTB reads past its end (the DTB comes from QEMU, so this is hardening) |
+All six (S1–S6) are fixed: see [1.6](#16-fixed-since-the-review). The terminal checks still open are listed under wrong behavior below.
 
 ### 1.2 Hangs and deadlocks
 
-| # | Bug | Where | Consequence |
-|---|---|---|---|
-| H2 | Retry loop on safe accesses to user memory (likely) | `arch/riscv/trap.c: trap_handler`: the copy-on-write/demand-paging retry matches every exception-table entry, including `safe_read_*` | A `safe_read` of a mapped user address (monitor `mem 0x10000` after a user breakpoint, a backtrace into user space) faults forever |
-| H3 | netd can miss its wakeup | `net/net.c: netd`: checks for pending timers, drops `net_lock`, then waits; a `net_kick` in between is lost | TCP timers stall until the next packet arrives |
-| H4 | Any trap after a stack overflow halts | `arch/riscv/trap.c: stack_overflow`: `overflow_sp` is never cleared | The overflow report's own `safe_read` faults turn into "overflow while handling overflow" and QEMU exits |
-| H6 | Monitor commands allocate memory | `debug/monitor.c` → `trace_dump_file`, `profile_report`, `profile_start`, `kmalloc` | If a parked CPU holds a slab lock, the monitor wedges |
-| H7 | Tests that hang instead of failing | `user/bin/utests.c: t_tcp_loopback_echo` (poll loop never ends), `user/bin/stress.c: tcp_round` (`accept` waits forever) | A failure shows up only as a timeout, with no hint of which check failed |
-| H8 | Persist probes and orphans never give up | `net/tcp.c: retransmit_timeout` | A closed socket whose peer vanished with a zero window lives forever |
-| H9 | Idle CPUs spin on unrunnable work | `core/sched.c: cpu_idle_loop`: waits only when the run queue is completely empty | Threads bound to another CPU keep idle CPUs busy taking `sched_lock` |
+All of H1–H9 are fixed: see [1.6](#16-fixed-since-the-review).
 
 ### 1.3 Memory or data corruption
 
-| # | Bug | Where | Consequence |
-|---|---|---|---|
-| C1 | A double free can go undetected | `mm/buddy.c: free_block`, `mm/pmm.c: free_pages_site`: a page merged into a lower buddy keeps flags 0, so freeing it again passes every check | Two allocations later overlap |
-| C2 | Inode reuse race | `fs/vfs.c: iput` vs `efs.c: efs_alloc_inode` | A new file can be written back as a free inode |
-| C3 | Use after free | `fs/vfs.c: vfs_read_all` reads `ip->type` after `iunlockput` on an error path | Reads freed memory |
-| C4 | Allocation state updated without a lock | `fs/efs.c`: `alloc_lock` exists but is never taken; `bhint`, `nfree_*` race | Wrong free counts, and racing allocation hints on SMP |
-| C5 | I/O errors are cached as valid data | `fs/bcache.c: bread` marks failed reads valid; `log.c` ignores `bwrite` errors; no virtio flush | Corrupt data, and a commit can follow a failed log write |
-| C6 | Transaction size isn't enforced | `fs/efs.c: free_ind`, `log.c` (`MAXOPBLOCKS` never checked per operation) | Deleting a very large file on a bigger image panics with "transaction too big" |
-| C7 | Missing memory barrier in virtqueues | `drivers/virtio.c: virtq_get` (no fence between reading `used->idx` and the ring entry) | Could read a stale completion on real weakly ordered hardware |
-| C8 | Lost receive buffers | `drivers/virtio_net.c: post_rx` (a failed refill is never retried) | The receive ring shrinks for good under memory pressure |
-| C9 | Restart after `rt_sigreturn` | `proc/syscall.c: syscall_dispatch` + `signal.c: do_rt_sigreturn` | If the restored `a0` is -512, the interrupted context is rewound and changed |
-| C11 | `httpd` directory listing can overflow its buffer | `user/bin/httpd.c: handle` | One long entry wraps `sizeof(body) - len` |
-| C12 | Process freed while still listed | `proc/proc.c: proc_spawn` failure path frees a proc still in `all_procs` | Dangling list entry (needs an allocation failure) |
-| C13 | Wrong FIN acknowledgement in simultaneous open | `net/tcp.c: ack_advance` | `fin_was_acked` set too early (rare path) |
+All of C1–C13 are fixed: see [1.6](#16-fixed-since-the-review).
 
 ### 1.4 Wrong behavior
 
@@ -72,7 +42,6 @@ The system is a single-user teaching OS running in a VM, but it does have users 
   - Karn's rule is defeated after a timeout (`retransmit_timeout` restarts RTT timing).
   - RSTs are sent at `snd_nxt` instead of `snd_max`.
   - ACK/RST information is dropped when our window is zero.
-  - `shutdown(SHUT_WR)` in SYN_SENT is ignored.
   - ECONNRESET is reported as EPIPE, and `SO_ERROR` doesn't clear.
 - **Network logging:** `net_log` levels don't match the kernel's log levels (TCP state changes need `log=net:trace`; level 5 can't print).
 - **Terminal:** `TIOCSPGRP`/`TIOCSCTTY` are not validated; pseudo-terminal slaves are not given to their user (`grantpt` does nothing).
@@ -110,6 +79,35 @@ The stale statements in `docs/` were fixed during the review; the comments in th
 - **H1, transactions and inode locks in both orders.** `vfs_open` (`O_TRUNC`), `chmod_inode`, `do_fchownat` and `do_utimensat` took the inode lock before `fs_begin_op`, which could deadlock waiting for log space. They now begin the transaction first, as writes do ([06](subsystems/06-filesystems.md)).
 - **C10 and the old shell's wrong behavior.** The shell was replaced by [esh](subsystems/12-shell.md). It expands each command when it runs, applies redirections to builtins, has its own state per `source`, and frees per-command memory. It has no fixed word limits, and doesn't use process groups when not interactive.
 
+- **Security, S1–S6.**
+  - S1: `kill` checks permission (`may_signal`).
+  - S2: exec checks, takes the setuid identity from, and reads the bytes of one locked inode (`vfs_read_inode`), so a rename between lookups no longer matters.
+  - S3: the ELF loader checks every offset and size without overflow, requires `phentsize`/`shentsize` to match and the tables to be aligned; the symbolizer bounds the symbol and string tables and every name.
+  - S4: `DBG_BREAK`, `DBG_FSCRASH` and `DBG_PROFILE` are for root.
+  - S5: `strace_enter` clamps its length after every append and always ends the line with a NUL.
+  - S6: the device-tree parser checks the header's blocks against `totalsize`, every token, name and value against the structure block, string offsets and NULs, and cell counts.
+- **Hangs, H2–H9.**
+  - H2: the copy-on-write retry applies only to faults inside `uaccess.S` (`__uaccess_start`–`__uaccess_end`), not to `safe_read_*`.
+  - H3: `net_kick` sets a flag that netd exchanges after `prepare_to_wait`, and netd sleeps only if no kick came and no packet is queued.
+  - H4: `stack_overflow` clears `overflow_sp` after reading it.
+  - H6: `trace_dump_file` and `profile_report` use static buffers; `profile_start` refuses while the world is stopped unless its buffers exist, and `profile clear` keeps them then.
+  - H7: `tcp_loopback_echo` stops and reports when `poll` times out or a write fails; `stress`'s TCP round waits at most 10 s to accept or read, and kills a stalled sender.
+  - H8: persist probes give up with `ETIMEDOUT` after `MAX_RETRIES` unanswered probes (any ACK resets the count), freeing orphans ([08](subsystems/08-networking.md)).
+  - H9: an idle CPU waits unless the run queue holds a thread it may run; threads bound elsewhere wake their own CPU.
+- **Corruption, C1–C13.**
+  - C1: every page of a free buddy block carries `PG_BUDDY`, so freeing a page merged into a larger free block is caught ("now inside a larger free block").
+  - C2: `iput` marks a freed inode invalid before unlocking it, so `iget` rereads it.
+  - C3 was already fixed when the review was written (the error is taken before `iunlockput`).
+  - C4: `alloc_lock` guards the allocation hint and the free counts.
+  - C5: a failed read leaves the buffer invalid and zeroed and marks it `error`, which the log refuses; commits check every write and flush the disk (virtio-blk `FLUSH`) after the log and after the header; a failed install keeps the header so recovery replays it ([06](subsystems/06-filesystems.md)).
+  - C6: each operation's log blocks are counted against `opmax` (`MAXOPBLOCKS` plus the bitmap blocks) and reported once if exceeded; `free_ind` no longer logs indirect blocks it frees whole, so deleting a large file fits.
+  - C7: `virtq_get` fences between reading `used->idx` and the ring entry.
+  - C8: virtio-net counts posted receive buffers and refills the ring after every receive interrupt and send.
+  - C9: a restart never follows `rt_sigreturn`.
+  - C11: `httpd`'s listing appends through a clamping `add()`.
+  - C12: `proc_spawn` unlinks the process before freeing it on failure.
+  - C13: the FIN counts as acknowledged only when the ACK passes its sequence number. Testing this found that **simultaneous open never completed**: SYN-RECEIVED dropped the peer's SYN-ACK. It now completes the handshake, and a close in SYN-SENT or SYN-RECEIVED is deferred until the connection is established (RFC 9293). New host tests cover both and the persist timeout.
+
 ## 2. Top recommendations
 
 Ranked by value for effort. The first group is mostly small fixes for the bugs above. The second makes future bugs cheaper to find. The third extends the system.
@@ -118,16 +116,16 @@ Ranked by value for effort. The first group is mostly small fixes for the bugs a
 
 | Rank | Improvement | Impact | Effort | Bugs |
 |---:|---|:-:|:-:|---|
-| 1 | Permission checks: `kill`, `SYS_debug`, `TIOCSCTTY`/`TIOCSPGRP` | H | S | S1, S4 |
-| 2 | Exec from the already-checked inode; harden the ELF parser and symbolizer | H | S | S2, S3 |
+| 1 | Permission checks: `kill` and `SYS_debug` done (see 1.6); `TIOCSCTTY`/`TIOCSPGRP` still to do | H | S | S1, S4 |
+| 2 | Exec from the already-checked inode; harden the ELF parser and symbolizer: done, see 1.6 | H | S | S2, S3 |
 | 3 | One lock order for transactions (`fs_begin_op` before `ilock` everywhere): done, see 1.6 | H | S | H1 |
-| 4 | Make double frees of coalesced pages detectable (poison and flag every page of a free block) | H | S | C1 |
-| 5 | Limit the uaccess retry to `copy_*_user` instructions (a separate exception table or flag) | H | S | H2 |
-| 6 | Fix `strace_enter` bounds; clear `overflow_sp` after reporting | H | S | S5, H4 |
+| 4 | Make double frees of coalesced pages detectable (poison and flag every page of a free block): done, see 1.6 | H | S | C1 |
+| 5 | Limit the uaccess retry to `copy_*_user` instructions (a separate exception table or flag): done, see 1.6 | H | S | H2 |
+| 6 | Fix `strace_enter` bounds; clear `overflow_sp` after reporting: done, see 1.6 | H | S | S5, H4 |
 | 7 | Line-discipline unit tests (`KTEST`s feeding `tty_input`), now that the accounting is fixed | M | S | |
-| 8 | Fix netd's lost kick (check for work after `prepare_to_wait`, under the lock) | H | S | H3 |
-| 9 | Fix the inode reuse race and the `vfs_read_all` use-after-free; take `alloc_lock` | H | S | C2–C4 |
-| 10 | No allocation in monitor paths (preallocate, or refuse while the world is stopped) | H | S | H6 |
+| 8 | Fix netd's lost kick (check for work after `prepare_to_wait`, under the lock): done, see 1.6 | H | S | H3 |
+| 9 | Fix the inode reuse race and the `vfs_read_all` use-after-free; take `alloc_lock`: done, see 1.6 | H | S | C2–C4 |
+| 10 | No allocation in monitor paths (preallocate, or refuse while the world is stopped): done, see 1.6 | H | S | H6 |
 
 **Make bugs cheaper to find:**
 
@@ -173,7 +171,6 @@ Condensed. Each document's last section has the detail, code locations and reaso
 
 ### [Boot and platform](subsystems/01-boot-and-platform.md#potential-improvements)
 - The boot loader: read the memory size from the device tree instead of assuming RAM at `0x82000000`; choose a kernel (a menu, or a `/boot/default`) and pass a command line; legacy virtio; the DTB's `status` and address cells (L/S).
-- Bounds-check the device-tree parser (M/S).
 - Honor `status = "disabled"`, every `reg` entry and every memory node (M/M).
 - Warn whenever a fixed table overflows (M/S).
 - Don't hold `log_lock` with interrupts off across polled UART output (M/M).
@@ -187,8 +184,6 @@ Condensed. Each document's last section has the detail, code locations and reaso
   - a build id instead of `__DATE__`.
 
 ### [Memory](subsystems/02-memory.md#potential-improvements)
-- Detectable double frees (H/S).
-- Restrict the uaccess retry (M/S).
 - Emit the declared `mm` trace events (M/S).
 - Clear `SUM` on kernel trap entry (M/S).
 - Allocate slab pages outside the cache lock (M/S).
@@ -202,10 +197,6 @@ Condensed. Each document's last section has the detail, code locations and reaso
   - a boot option to slim down slab debugging (L/M).
 
 ### [Traps, interrupts and system calls](subsystems/03-traps-interrupts-syscalls.md#potential-improvements)
-- `strace_enter` bounds (H/S).
-- Recover after a stack-overflow report (H/S).
-- Keep `rt_sigreturn` out of restart logic (M/S).
-- Privilege checks in `SYS_debug` (M/S).
 - Sstc timer and tickless idle (M/M).
 - Spread device interrupts across CPUs, with PLIC contexts from the device tree (M/M).
 - Save FP registers only when `sstatus.FS` says they are dirty (L/S).
@@ -213,7 +204,6 @@ Condensed. Each document's last section has the detail, code locations and reaso
 
 ### [Threads, scheduling and SMP](subsystems/04-threads-scheduling-smp.md#potential-improvements)
 - Hung-thread detection beyond mutexes (H/M).
-- An idle loop that only wakes for work it can run (M/S).
 - Ticket or test-and-test-and-set spinlocks (M/S).
 - A soft-lockup detector (M/S).
 - A held-mutex check at exit (M/S).
@@ -224,10 +214,7 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Smaller items: fix the `start_cpu` failure path; validate `kthread_bind`; a time-based spin timeout; mutex fairness; print hung reports without holding `sched_lock`.
 
 ### [Processes and signals](subsystems/05-processes-and-signals.md#potential-improvements)
-- `kill` permission check (H/S).
-- Exec from the checked inode (H/S).
-- ELF hardening (H/S).
-- Fix the fork visibility window and the `proc_spawn` failure path (M/S).
+- Fix the fork visibility window (M/S).
 - Fix init waiting and the reaping of init's orphans (M/S).
 - Explicit restart state (M/S).
 - Interrupts on during fatal faults (M/S).
@@ -237,12 +224,11 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Smaller items: an IPI so signals reach running targets promptly; a pid hash with pid reuse; `setresuid`; `sigaltstack` and `SA_SIGINFO`.
 
 ### [Filesystems](subsystems/06-filesystems.md#potential-improvements)
-- Propagate I/O errors (H/M).
+- Go read-only on I/O errors (H/M).
 - One transaction lock order (H/S).
 - Inode reuse race (H/S).
 - `vfs_read_all` use-after-free (M/S).
-- Use `alloc_lock` (M/S).
-- Bound transaction size (M/M).
+- Free very large files over several transactions (M/M).
 - A finer `fsync`, waiting only for the file's transaction (M/M).
 - Ordered-mode journaling so file data isn't logged (H/L).
 - An inode cache with hashing (M/M).
@@ -250,23 +236,21 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - A mount table (`/etc/fstab` or a `mount` call) instead of the fixed partition names and the fixed `/mnt/<tag>` 9P mounts and `/dev` nodes for every disk (M/M).
 - 9pfs: reclaim nodes and fids (never freed today); attribute or dentry caching; map host uids; symbolic links; names longer than 59 bytes; `Tfsync` for `fsync` (M/M).
 - Pipe `O_NONBLOCK` and atomic writes (M/S).
-- Smaller items: `getdents64` names; harden `vfs_getcwd`; root-only `DBG_FSCRASH`; `eu-files` for pipes.
+- Smaller items: `getdents64` names; harden `vfs_getcwd`; `eu-files` for pipes.
 
 ### [Devices and the terminal](subsystems/07-devices-and-tty.md#potential-improvements)
-- Retry receive-buffer refills and export the driver counters (M/S).
-- virtqueue barrier, config generation, reset wait (M/S).
+- Export the driver counters (M/S).
+- virtqueue config generation, reset wait (M/S).
 - Per-request block completion (M/S).
-- Block flush at log commit (M/S).
 - TTY ioctl validation (M/S).
 - Interrupt-driven, buffered UART output (M/M).
 - Line-discipline ktests (M/S).
 - Smaller items: `/dev/diskN` for every disk; `EVENT_IDX` and batched kicks; scatter-gather I/O; a driver registry.
 
 ### [Networking](subsystems/08-networking.md#potential-improvements)
-- netd lost kick (H/S).
 - Karn's rule after timeouts (M/S).
 - RST at `snd_max` (M/S).
-- Bounded persist probing and orphan lifetime (M/S).
+- An orphan lifetime limit (M/S).
 - No `copy_from_user` under `net_lock` (M/S).
 - ACK processing with a zero window (M/M).
 - Socket API gaps: `SHUT_WR`, `SO_ERROR`, `FIONREAD`, `SO_RCVTIMEO` (M/M).
@@ -276,7 +260,6 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Smaller items: align log levels; generate and honor ICMP errors; buffer-health counters; better demultiplexing and TIME_WAIT reuse; RFC 6528 initial sequence numbers and RFC 5961 challenge ACKs; dead code.
 
 ### [Debugging internals](subsystems/09-debugging-internals.md#potential-improvements)
-- No allocation in the monitor (H/S).
 - Self-describing trace dumps (M/S).
 - A Python decoder that matches `trace.c` (M/S).
 - Data symbols (M/S).
