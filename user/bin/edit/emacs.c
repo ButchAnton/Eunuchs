@@ -922,7 +922,9 @@ static void mx(int arg)
         b->mark_set = 1, b->mark_y = b->nlines - 1, b->mark_x = L(b->nlines - 1)->len;
         b->cy = b->cx = 0;
     } else if (!strcmp(name, "display-line-numbers-mode") || !strcmp(name, "linum-mode")) {
-        vopt.numbers = !vopt.numbers;
+        b->numbers = !b->numbers;
+        b->numbers_set = 1;
+        msg("Display-Line-Numbers mode %s in current buffer", b->numbers ? "enabled" : "disabled");
     } else if (!strcmp(name, "whitespace-mode")) {
         vopt.list = !vopt.list;
     } else if (!strcmp(name, "font-lock-mode")) {
@@ -1016,6 +1018,28 @@ static void undo_cmd(int redo)
 
 static int arg_val, arg_given;
 
+/* A key for a command: a lone ESC (one the terminal didn't follow with
+ * a key within 150 ms) is a Meta prefix, as in Emacs, so ESC x is M-x
+ * however slowly it is typed.  ESC ESC is M-ESC. */
+static int cmd_getkey(void)
+{
+    int k = term_getkey();
+    if (k != K_ESC)
+        return k;
+    char saved[sizeof(message)];
+    int saved_error = message_error;
+    snprintf(saved, sizeof(saved), "%s", message);
+    msg("ESC-");
+    draw();
+    while ((k = term_getkey()) == K_RESIZE)
+        draw();
+    snprintf(message, sizeof(message), "%s", saved);
+    message_error = saved_error;
+    if (k == CTRL('G') || (k & K_META))
+        return k;                   /* ESC C-g quits; ESC Alt-x is M-x */
+    return K_META | k;
+}
+
 static void cmd_cx(void)
 {
     struct buffer *b = cur;
@@ -1103,7 +1127,7 @@ static void command(int k)
         for (;;) {
             msg("%s%s%d-", k == CTRL('U') ? "C-u " : "M-", neg ? "-" : "", v);
             draw();
-            int c = term_getkey();
+            int c = cmd_getkey();
             if ((c & K_META) && (c & 0xff) >= '0' && (c & 0xff) <= '9' && c < (K_META | 0x100))
                 c &= 0xff;                  /* M-1 M-2 continues the number */
             if (c == CTRL('U') && !digits) {
@@ -1222,7 +1246,7 @@ static void command(int k)
     case K_META | 'g': {
         msg("M-g-");
         draw();
-        int c = term_getkey();
+        int c = cmd_getkey();
         message[0] = 0;
         if (c == 'g' || c == (K_META | 'g'))
             goto_line(arg_given ? arg_val : 0);
@@ -1655,9 +1679,14 @@ int emacs_main(int argc, char **argv)
     else if (!first->path)
         msg("For help, type M-x help (C-x C-c to quit)");
     while (!quit_now) {
+        /* programming modes show line numbers unless toggled by hand; checked
+         * every time round, since writing a file under a new name can change
+         * its mode */
+        if (!cur->numbers_set)
+            cur->numbers = cur->syntax != SYN_NONE;
         show_region();
         draw();
-        int k = term_getkey();
+        int k = cmd_getkey();
         message[0] = 0;
         message_error = 0;
         if (k != K_RESIZE)

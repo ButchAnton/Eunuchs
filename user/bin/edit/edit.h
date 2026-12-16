@@ -57,6 +57,8 @@ struct buffer {
     int nundo, capundo, nredo, capredo;
     int group, last_group;
     int syntax;
+    int numbers;                    /* emacs: this buffer shows line numbers */
+    int numbers_set;                /* emacs: toggled by hand, so the mode no longer decides */
     int hl_valid;                   /* lines whose hl_in is up to date */
     int vmarks[26][2];              /* vi marks a-z: line, column (-1: unset) */
     struct buffer *next;

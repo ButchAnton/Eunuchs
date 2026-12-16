@@ -135,8 +135,13 @@ in vi, or
 in emacs, restores the terminal and stops the editor; when it is
 continued, it reads the size again and redraws.
 .PP
-A lone ESC is recognized when no other byte follows within 30 ms; ESC
+A lone ESC is recognized when no other byte follows within 150 ms; ESC
 followed quickly by a key is Meta (Alt) with that key.
+In the emacs personality a lone ESC is also a Meta prefix, so ESC then
+.I x
+is
+.BI M\- x
+however slowly it is typed.
 Arrow keys, Home, End, PageUp, PageDown, Insert, Delete, Shift-Tab, and
 Control- and Alt-arrows are decoded from their escape sequences.
 .SS The prompt line
@@ -921,7 +926,12 @@ is Control with
 is Meta (Alt) with
 .IR x ,
 or ESC followed by
-.IR x ,
+.I x
+(ESC is a prefix and need not be typed quickly; it shows
+.B ESC\-
+while it waits, and ESC
+.B C\-g
+cancels it),
 RET is Enter, DEL is Backspace and SPC is the space bar.
 With no file,
 .B emacs
@@ -1238,7 +1248,10 @@ Count the lines, words and characters of the region, or of the buffer.
 Remove blanks at the ends of all lines.
 .TP
 .BR display\-line\-numbers\-mode ", " linum\-mode
-Toggle line numbers.
+Toggle line numbers in the current buffer. They are on by default in the
+programming modes (C, Shell-script, Makefile and Python) and off in
+Fundamental mode; once toggled, a buffer keeps its setting even if its
+mode changes.
 .TP
 .B whitespace\-mode
 Toggle the view of tabs and line ends.

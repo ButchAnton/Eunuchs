@@ -204,7 +204,7 @@ int term_getkey(void)
         }
         if (c != 27)
             return c;
-        int d = readbyte(30);
+        int d = readbyte(150);
         if (d < 0)
             return K_ESC;
         if (d == '[' || d == 'O') {

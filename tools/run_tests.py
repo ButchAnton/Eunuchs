@@ -1087,6 +1087,21 @@ def main():
         (b"\x07\x0e\x15\x32\x1b[Z", None, False),
         (b"\x18\x13", None, False), (b"\x18\x03", None),
         ("tr ' \\t' '.T' < /tmp/o.c", "....a;\r\nb;\r\n........c;\r\n..d;"),
+        # a lone ESC is a Meta prefix: ESC (sent alone, long before the
+        # next key) then < is M-<, the start of the buffer
+        ("printf 'one\\ntwo\\n' > /tmp/m.txt", None),
+        ("emacs /tmp/m.txt", None, False), (b"\x1b", None, False), (b"<", None, False),
+        (b"zero.", None, False), (b"\x18\x13", None, False), (b"\x18\x03", None),
+        ("tr '\\n' . < /tmp/m.txt", "zero.one.two."),
+        # line numbers: on in a programming mode, off in Fundamental, and
+        # M-x display-line-numbers-mode toggles them per buffer
+        ("printf 'int x;\\n' > /tmp/n.c", None),
+        ("emacs /tmp/n.c", "  1 int x;", False),
+        (b"\x1bxdisplay-line-numbers-mode\r", "Display-Line-Numbers mode disabled", False),
+        (b"\x18\x03", None),
+        ("emacs /tmp/m.txt", "(Fundamental)", False),
+        (b"\x1bxdisplay-line-numbers-mode\r", "  1 zero.one", False),
+        (b"\x18\x03", None),
         # the debugger, on a program compiled with tcc -g
         ("echo 'int add(int a, int b)' > /tmp/d.c; echo '{' >> /tmp/d.c", None),
         ("echo '    return a + b;' >> /tmp/d.c; echo '}' >> /tmp/d.c", None),

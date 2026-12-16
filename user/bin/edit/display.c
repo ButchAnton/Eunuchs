@@ -40,7 +40,7 @@ int text_rows(void)
 
 static int gutter(struct buffer *b)
 {
-    if (!vopt.numbers)
+    if (!vopt.numbers && !b->numbers)
         return 0;
     int d = 1, n = b->nlines;
     while (n >= 10) {
