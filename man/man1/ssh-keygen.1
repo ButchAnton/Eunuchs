@@ -1,0 +1,98 @@
+.TH SSH-KEYGEN 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+ssh-keygen \- make and show SSH keys
+.SH SYNOPSIS
+.B ssh\-keygen
+.RB [ \-q ]
+.RB [ "\-t ed25519" ]
+.RB [ \-f
+.IR file ]
+.RB [ "\-N \(dq\(dq" ]
+.RB [ \-C
+.IR comment ]
+.br
+.B ssh\-keygen \-l
+.RB [ \-f
+.IR file ]
+.br
+.B ssh\-keygen \-y
+.RB [ \-f
+.IR file ]
+.SH DESCRIPTION
+.B ssh\-keygen
+makes an Ed25519 key pair for
+.BR ssh (1)
+and
+.BR sshd (8):
+the private key in
+.I file
+(by default
+.IR ~/.ssh/id_ed25519 ,
+making
+.I ~/.ssh
+if need be), mode 0600, and the public key in
+.IB file .pub\c
+, one line:
+.PP
+.EX
+ssh\-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... root@eunuchs
+.EE
+.PP
+Both are in OpenSSH's formats, so keys move freely between Eunuchs and
+other systems in either direction.
+It will not overwrite an existing key.
+The key comes from 32 bytes of
+.I /dev/urandom
+.RB ( random (4)).
+.PP
+With
+.BR \-l ,
+it shows the fingerprint of the key in
+.I file
+(private, public, or a
+.I known_hosts
+or
+.I authorized_keys
+file, whose first key is used) as OpenSSH does:
+.PP
+.EX
+256 SHA256:pyQk7Jtb... root@eunuchs (ED25519)
+.EE
+.PP
+With
+.BR \-y ,
+it prints the public key line of the private key in
+.IR file .
+.SH OPTIONS
+.TP
+.B \-q
+Quiet.
+.TP
+.B "\-t ed25519"
+The key type, the only one there is.
+.TP
+.BI \-f " file"
+The key file.
+.TP
+.B "\-N \(dq\(dq"
+The passphrase, which must be empty.
+.TP
+.BI \-C " comment"
+The comment at the end of the public key; by default
+.IB user @ host\c
+\&.
+.SH EXIT STATUS
+0 on success, 1 on failure, 2 for a bad option.
+.SH EXAMPLES
+.EX
+$ ssh\-keygen \-q \-N '' \-f ~/.ssh/id_ed25519
+$ ssh\-keygen \-l \-f /etc/ssh/ssh_host_ed25519_key.pub
+.EE
+.SH SEE ALSO
+.BR ssh (1),
+.BR crypto (3),
+.BR sshd (8)
+.SH BUGS
+No passphrases: private keys are stored unencrypted, so a key made
+elsewhere with a passphrase cannot be read.
+No RSA or ECDSA keys, no fingerprint art.

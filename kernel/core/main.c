@@ -11,6 +11,7 @@
 #include <mm.h>
 #include <platform.h>
 #include <proc.h>
+#include <random.h>
 #include <printk.h>
 #include <sbi.h>
 #include <sched.h>
@@ -66,6 +67,9 @@ static void kinit(void *arg)
     if (blk_init() == 0)
         panic("no disk: the root filesystem lives on a virtio block device "
               "(make run attaches build/fs.img)");
+    random_init();                      /* timer jitter */
+    if (!rng_init())
+        pr_info("random: no virtio-rng device; seeded from timer jitter\n");
     p9_init();                          /* host directories, mounted by vfs_init */
     vfs_init();
     reclaim_init();                     /* swap (needs the volumes vfs_init found), kswapd */

@@ -1,7 +1,8 @@
 /*
  * devfs, mounted on /dev: console, null, zero, kmsg (kernel log snapshot),
  * disk0, disk1 (whole disks) and disk0p1... (their partitions), read-only;
- * ptmx and the slaves of the pseudo-terminals in use, ttyp0-ttypf.
+ * ptmx and the slaves of the pseudo-terminals in use, ttyp0-ttypf; random
+ * and urandom (the same generator).
  */
 #define LOG_SUBSYS SUBSYS_VFS
 #include <console.h>
@@ -11,11 +12,12 @@
 #include <mm.h>
 #include <printk.h>
 #include <proc.h>
+#include <random.h>
 #include <uapi/errno.h>
 #include <virtio.h>
 
 enum { DEV_ROOT = 1, DEV_CONSOLE, DEV_NULL, DEV_ZERO, DEV_KMSG, DEV_DISK0, DEV_TTY, DEV_TTY0,
-       DEV_DISK1, DEV_PTMX, DEV_MAX, DEV_PTS = DEV_MAX, DEV_VOL = DEV_PTS + NPTY,
+       DEV_DISK1, DEV_PTMX, DEV_RANDOM, DEV_URANDOM, DEV_MAX, DEV_PTS = DEV_MAX, DEV_VOL = DEV_PTS + NPTY,
        DEV_END = DEV_VOL + MAX_VOLUMES };
 
 static bool is_pts(u32 ino) { return ino >= DEV_PTS && ino < DEV_VOL; }
@@ -163,6 +165,8 @@ static const struct {
     [DEV_DISK0]   = { "disk0", &disk_ops, 0440 },
     [DEV_DISK1]   = { "disk1", &disk_ops, 0440 },
     [DEV_PTMX]    = { "ptmx", &ptmx_ops, 0666 },
+    [DEV_RANDOM]  = { "random", &random_ops, 0666 },
+    [DEV_URANDOM] = { "urandom", &random_ops, 0666 },
 };
 
 static bool has_name(u32 ino) { return ino >= DEV_MAX || devs[ino].name; }

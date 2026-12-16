@@ -1,0 +1,195 @@
+.TH SSH 1 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+ssh \- log in to another machine, or run a command there
+.SH SYNOPSIS
+.B ssh
+.RB [ \-tTq ]
+.RB [ \-p
+.IR port ]
+.RB [ \-l
+.IR user ]
+.RB [ \-i
+.IR identity ]
+.RB [ \-o
+.IR option ]
+.RI [ user\fB@\fP ] host
+.RI [ command " ...]"
+.SH DESCRIPTION
+.B ssh
+connects to the SSH server on
+.I host
+(port 22 unless
+.BR \-p ),
+which may be another Eunuchs running
+.BR sshd (8)
+or any OpenSSH server, logs in as
+.I user
+(the local user name unless given), and runs
+.I command
+there, its words joined by spaces and run by the remote user's shell; with
+no
+.IR command ,
+it starts a login shell.
+.PP
+The connection is encrypted with chacha20-poly1305 after a
+curve25519 key exchange, and the server proves who it is with its
+Ed25519 host key.
+The first time,
+.B ssh
+asks:
+.PP
+.EX
+The authenticity of host 'localhost' can't be established.
+ED25519 key fingerprint is SHA256:WTvi....
+Are you sure you want to continue connecting (yes/no)?
+.EE
+.PP
+and after
+.B yes
+adds the key to
+.IR ~/.ssh/known_hosts ,
+under
+.I host
+(or
+.BI [ host ]: port
+when the port is not 22).
+A known host whose key has changed is refused with a warning.
+.PP
+It logs in with the identity, an Ed25519 key
+.RB ( \-i ,
+or
+.I ~/.ssh/id_ed25519
+if it exists), and if the server does not take it, asks for the password
+up to three times.
+.PP
+A login, or
+.BR \-t ,
+asks the server for a pseudo-terminal when standard input is a terminal.
+The local terminal is then put in raw mode, so every key goes to the
+remote side, window size changes are passed on, and at the start of a
+line
+.B ~
+is an escape:
+.TP
+.B ~.
+disconnect
+.TP
+.B ~?
+list the escapes
+.TP
+.B ~~
+send a
+.B ~
+.PP
+Without a pseudo-terminal, standard input is sent to the command (and
+its end, as end of file), and its output and errors come back to
+standard output and standard error.
+After a login it prints
+.BR "Connection to \fIhost\fP closed." .
+.SH OPTIONS
+.TP
+.BI \-p " port"
+Connect to
+.IR port .
+.TP
+.BI \-l " user"
+Log in as
+.IR user .
+.TP
+.BI \-i " identity"
+Use the private key in
+.IR identity .
+.TP
+.B \-t
+Ask for a pseudo-terminal even with a command;
+.B \-tt
+asks even when standard input is not a terminal.
+.TP
+.B \-T
+Never ask for a pseudo-terminal.
+.TP
+.B \-q
+Quiet: no warnings or closing message.
+.TP
+.BI \-o " option"
+An OpenSSH-style option,
+.IB name = value
+or
+.I name value
+(others are ignored with a warning):
+.RS
+.TP
+.BR StrictHostKeyChecking= { ask | accept\-new | yes | no }
+For a host not in
+.IR known_hosts :
+ask (the default; without a terminal this fails), add it silently
+.RB ( accept\-new ),
+refuse it
+.RB ( yes ),
+or add it and only warn about a changed key
+.RB ( no ).
+.TP
+.BI UserKnownHostsFile= file
+Use
+.I file
+instead of
+.IR ~/.ssh/known_hosts .
+.TP
+.B BatchMode=yes
+Never ask for anything (no password, no host key question).
+.TP
+.BR Port ", " User ", " IdentityFile
+As
+.BR \-p ,
+.B \-l
+and
+.BR \-i .
+.RE
+.SH FILES
+.TP
+.I ~/.ssh/id_ed25519
+The default identity, made by
+.BR ssh\-keygen (1).
+.TP
+.I ~/.ssh/known_hosts
+Host keys seen before.
+.SH EXIT STATUS
+The remote command's exit status; 255 if the connection or the login
+failed, the command was killed by a signal, or the session ended with
+.BR ~. .
+.SH EXAMPLES
+Over loopback, once
+.B "sshd &"
+is running and your key is in your own
+.IR authorized_keys :
+.PP
+.EX
+$ ssh\-keygen \-q \-N '' \-f ~/.ssh/id_ed25519
+$ cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+$ ssh localhost uptime
+.EE
+.PP
+To the Mac, if Remote Login is on in its settings (the Mac is 10.0.2.2,
+or
+.BR host ,
+from inside QEMU):
+.PP
+.EX
+$ ssh me@host
+.EE
+.SH SEE ALSO
+.BR ssh\-keygen (1),
+.BR telnet (1),
+.BR crypto (3),
+.BR pty (4),
+.BR sshd (8)
+.SH BUGS
+Only Ed25519 keys, the algorithms above, and one session per connection;
+there is no
+.IR ~/.ssh/config ,
+agent, port forwarding,
+.B scp
+or
+.BR sftp .
+A server that wants to rekey (OpenSSH does after a gigabyte) ends the
+connection.

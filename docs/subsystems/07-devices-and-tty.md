@@ -43,6 +43,8 @@ This document covers the hardware-facing half of Eunuchs: the PLIC interrupt rou
 | `kernel/include/gpt_format.h` | — | The GPT layout and CRC32, shared with the boot loader and the host tools |
 | `kernel/drivers/virtio_9p.c` | 124 | virtio-9p: `p9_init`, mount tags, `p9_transact`, completion IRQ, `/proc/9p` |
 | `kernel/drivers/virtio_net.c` | 123 | virtio-net as `eth0`: RX buffer posting, TX, IRQ |
+| `kernel/drivers/virtio_rng.c` | 49 | virtio-rng (entropy source): one 64-byte request at boot, fed to the generator |
+| `kernel/core/random.c`, `kernel/include/random.h` | 210 | The random number generator: `random_get`, `random_add`, `random_irq`; `/dev/random`, `/dev/urandom` and `getrandom` |
 | `kernel/drivers/goldfish_rtc.c` | 21 | `rtc_time_ns` |
 | `kernel/mm/vmm.c: ioremap` | — | Map an MMIO range into the direct map |
 | `kernel/fs/devfs.c` | — | `/dev` filesystem: device table, `/dev/tty` redirection, `kmsg`, whole disks and partitions, `ptmx` and the `ttypN` slaves in use |
@@ -500,6 +502,18 @@ If `nb_alloc` or `virtq_add` fails in `post_rx`, `rx_refill_failures++` and that
 
 One interrupt line serves both queues; the handler always checks both.
 
+### Random numbers
+
+`kernel/core/random.c` is a ChaCha20 generator with fast key erasure. Its state is a 256-bit key and a block counter; `random_get` takes `lock`, folds in any new entropy, produces ChaCha20 keystream under the key, then replaces the key with one more keystream block, so earlier output cannot be reconstructed from a later state. Entropy is xored into a 32-byte pool (`random_add`, rotating position); on the next request the pool goes into the key through one ChaCha20 block keyed by key ^ pool, and is cleared.
+
+Sources:
+
+- `random_init` (in `kinit`, before the drivers): the low bits of `rdtime` around short busy loops, which vary with caches, interrupts and QEMU's own scheduling.
+- `rng_init` (`kernel/drivers/virtio_rng.c`): finds a virtio device of type 4 (`VIRTIO_DEV_RNG`), sets up queue 0 and posts one 64-byte device-writable buffer; the completion IRQ passes the bytes to `random_add` and logs `random: 64 bytes from virtio-rng`. QEMU fills it from the Mac's `getentropy`. `make run` and `make test` attach `-device virtio-rng-device` (in `QEMUBASE`); without one the kernel logs `random: no virtio-rng device; seeded from timer jitter`.
+- `random_irq`, called by `plic.c` after every external interrupt with the cycle counter and the IRQ number: a lock-free xor into an 8-word ring (`irq_mix`), folded in with the pool on the next request.
+
+There is no entropy estimate and nothing blocks. `/dev/random` and `/dev/urandom` (devfs, mode 0666, `random_ops`) are the same device; reads copy in 256-byte pieces and stop early with a pending signal; writes are mixed in with `random_add`. `getrandom` (system call 278) is the same generator without a descriptor; its flags (`GRND_NONBLOCK`, `GRND_RANDOM`) are accepted and ignored. libc adds `getentropy` (at most 256 bytes) on top. Users: `ssh-keygen` and `sshd` (keys, the X25519 secret, packet padding), and `crypt_gensalt_sha256`.
+
 ### RTC
 
 `rtc_time_ns` (`kernel/drivers/goldfish_rtc.c`) reads `TIME_LOW` (offset 0) then `TIME_HIGH` (offset 4); reading the low word latches the high word, so the pair is consistent. The result is nanoseconds since the Unix epoch. If the device tree has no RTC it returns 0. Users: `do_clock_gettime` (`CLOCK_REALTIME`) and `do_gettimeofday` (`kernel/proc/cred.c`), and inode timestamps (`kernel/fs/efs.c`, `kernel/fs/vfs.c`). `CLOCK_MONOTONIC` uses `rdtime`, not the RTC. There is no way to set the time, and the RTC alarm/interrupt is not used.
@@ -593,6 +607,8 @@ Lock order observed in this code: `tty` → `log_lock` (echo and erase output ha
 | `int p9_init(void)`, `int p9_count(void)`, `const char *p9_tag(int i)`, `long p9_transact(int i, const void *tx, u32 txlen, void *rx, u32 rxcap)`, `p9_print` | `drivers/virtio_9p.c` | `kinit`, `vfs_init`, `fs/ninep.c`, procfs, monitor |
 | `int virtio_find_from(int from, u32 id, u64 want, struct virtio_dev *dev)` | `drivers/virtio.c` | `blk_init` (`virtio_find` is the `from = 0` form) |
 | `int virtio_net_init(void)` | `drivers/virtio_net.c` | `net/net.c: net_init` |
+| `bool rng_init(void)` | `drivers/virtio_rng.c` | `kinit` |
+| `void random_init(void)`, `void random_get(void *, size_t)`, `void random_add(const void *, size_t)`, `void random_irq(u64)` | `core/random.c` | `kinit`, devfs, `plic.c`, virtio-rng, `getrandom` |
 | `void console_init/putc/write`, `console_write_locked`, `console_getc[_nowait]` | `core/console.c`, `core/printk.c` | printk, monitor, TTY |
 | `void console_enable_irq(void)`, `console_rx_char(char)` | `core/console.c` | `kmain`, UART IRQ |
 | `void tty_init(void)`, `void tty_input(char)`, `void tty_input_end(void)`, `void tty_query_size(void)` | `drivers/tty.c` | `kmain`, console |

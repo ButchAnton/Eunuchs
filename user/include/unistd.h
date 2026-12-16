@@ -100,4 +100,6 @@ char *ttyname(int fd);
 int symlink(const char *target, const char *path);
 long readlink(const char *path, char *buf, size_t size);
 
+int getentropy(void *buf, size_t n);    /* random bytes; at most 256 */
+
 #endif

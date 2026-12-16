@@ -29,7 +29,7 @@ RT_O    := $(patsubst %,$(OBJ)/rt/%.o,lib-arm64 stdatomic builtin armflush atomi
 SYSLIBS := $(LIB)/crt1.o $(LIB)/crti.o $(LIB)/crtn.o $(LIB)/libc.a $(TCCLIB)/libtcc1.a $(TCCLIB)/runmain.o
 
 PROGS   := $(basename $(notdir $(wildcard user/bin/*.c)))
-MULTI   := db edit esh
+MULTI   := db edit esh ssh
 ALL     := $(addprefix $(OUT)/bin/,$(PROGS) $(MULTI) tcc kld)
 
 all: $(ALL)
@@ -94,6 +94,10 @@ $(OUT)/bin/edit: $(wildcard user/bin/edit/*.c) $(SYSLIBS)
 	$(LINK) -o $@ $(filter %.c,$^)
 
 $(OUT)/bin/esh: $(wildcard user/bin/esh/*.c) $(SYSLIBS)
+	@mkdir -p $(@D)
+	$(LINK) -o $@ $(filter %.c,$^)
+
+$(OUT)/bin/ssh: $(wildcard user/bin/ssh/*.c) $(SYSLIBS)
 	@mkdir -p $(@D)
 	$(LINK) -o $@ $(filter %.c,$^)
 

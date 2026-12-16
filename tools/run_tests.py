@@ -90,6 +90,7 @@ def main():
     ap.add_argument("--mkfs", required=True)
     ap.add_argument("--timeout", type=float, default=60)
     ap.add_argument("--append", default="", help="extra kernel options for every boot")
+    ap.add_argument("--only", default="", help="run just these stages (comma-separated names)")
     ap.add_argument("--programs", default=os.path.join(ROOT, "build", "user", "stripped"),
                     help="the programs in the image (to compare files copied out of it)")
     a = ap.parse_args()
@@ -104,7 +105,12 @@ def main():
             "-device", "virtio-blk-device,drive=hd0"]
     results = []
 
+    def skipped(name):
+        return a.only and name not in a.only.split(",")
+
     def stage(name, cmd, expect_rc=0, expect=(), forbid=()):
+        if skipped(name):
+            return True
         t0 = time.time()
         log = os.path.join(logs, name + ".log")
         try:
@@ -147,6 +153,8 @@ def main():
         so the target is running). image: a disk of its own instead of the
         shared one. append: more kernel options; single: the boot is single-
         user (a root shell, no login)."""
+        if skipped(name):
+            return
         t0 = time.time()
         logpath = os.path.join(logs, name + ".log")
         cmd = qemu
@@ -195,20 +203,27 @@ def main():
         so.close()
         return port
 
-    def network(name, opts, script):
-        """Boot with a NIC (QEMU user networking) whose guest ports 80, 5000
-        and UDP 7 are forwarded to free host ports; then run script(con, ports)
-        against the console and the network. Captures build/test-logs/<name>.pcap."""
+    def network(name, opts, script, image=None):
+        """Boot with a NIC (QEMU user networking) whose guest ports 80, 5000,
+        22 and UDP 7 are forwarded to free host ports; then run script(con,
+        ports) against the console and the network. image: a disk of its own.
+        Captures build/test-logs/<name>.pcap."""
+        if skipped(name):
+            return
         t0 = time.time()
         logpath = os.path.join(logs, name + ".log")
-        ports = {"http": free_port(), "data": free_port(), "udp": free_port()}
+        ports = {"http": free_port(), "data": free_port(), "udp": free_port(), "ssh": free_port()}
         net = ["-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:80,hostfwd=tcp:127.0.0.1:%d-:5000,"
-               "hostfwd=udp:127.0.0.1:%d-:7" % (ports["http"], ports["data"], ports["udp"]),
+               "hostfwd=udp:127.0.0.1:%d-:7,hostfwd=tcp:127.0.0.1:%d-:22" %
+               (ports["http"], ports["data"], ports["udp"], ports["ssh"]),
                "-device", "virtio-net-device,netdev=net0",
                "-object", "filter-dump,id=pcap0,netdev=net0,file=%s" %
                os.path.join(logs, "".join(c if c.isalnum() else "-" for c in name) + ".pcap")]
+        cmdline = qemu
+        if image:
+            cmdline = [arg.replace("file=%s," % img, "file=%s," % image) for arg in qemu]
         with open(logpath, "w") as log:
-            con = Console(qemu + net + ["-append", "panic=shutdown lockdep=panic %s %s" %
+            con = Console(cmdline + net + ["-append", "panic=shutdown lockdep=panic %s %s" %
                                         (opts, a.append)], log)
             problem = None
             try:
@@ -295,6 +310,110 @@ def main():
         con.expect("%08x %d /bin/sh" % (zlib.crc32(data), len(data)), 10)
         con.expect("@eunuchs:", 10)
         cmd(con, "netstat -s", "retransmits")
+
+    def ssh_interop(con, ports):
+        import zlib
+        work = os.path.join(build, "test-ssh")
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        key, kh = os.path.join(work, "key"), os.path.join(work, "known_hosts")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "mac", "-f", key], check=True)
+        pub = open(key + ".pub").read().split()
+        mac_fp = subprocess.run(["ssh-keygen", "-l", "-f", key], capture_output=True, text=True).stdout.split()[1]
+        askpass = os.path.join(work, "askpass")
+        with open(askpass, "w") as f:
+            f.write("#!/bin/sh\necho \"$PASS\"\n")
+        os.chmod(askpass, 0o755)
+        env = {k: v for k, v in os.environ.items() if k != "SSH_AUTH_SOCK"}
+        env.update(SSH_ASKPASS=askpass, SSH_ASKPASS_REQUIRE="force", PASS="s3cret", DISPLAY=":0")
+
+        def mac_ssh(args, user="root", data=None, extra=(), want_rc=0):
+            argv = ["ssh", "-F", "/dev/null", "-p", str(ports["ssh"]), "-o", "UserKnownHostsFile=" + kh,
+                    "-o", "StrictHostKeyChecking=accept-new", "-o", "LogLevel=ERROR",
+                    "-o", "IdentitiesOnly=yes", "-i", key] + list(extra) + ["%s@127.0.0.1" % user] + list(args)
+            r = subprocess.run(argv, input=data, capture_output=True, timeout=120, env=env)
+            con.log.write("\n[harness: %s -> rc %d, %d+%d bytes]\n" % (args, r.returncode, len(r.stdout), len(r.stderr)))
+            assert r.returncode == want_rc, "%s: rc %d, stderr %r" % (args, r.returncode, r.stderr[-200:])
+            return r
+
+        # the random device, fed by virtio-rng
+        cmd(con, "dmesg | grep -c 'bytes from virtio-rng'", "1\r\n")
+        cmd(con, "dd if=/dev/urandom bs=32 count=1 2>/dev/null | od -An -tx1 | wc -w", "32\r\n")
+        con.line("passwd guest")
+        con.expect("New password: ")
+        con.line("s3cret")
+        con.expect("Retype new password: ")
+        cmd(con, "s3cret", "passwd: password updated")
+        cmd(con, "mkdir -p /.ssh && echo '%s %s mac' > /.ssh/authorized_keys" % (pub[0], pub[1]))
+        cmd(con, "sshd > /tmp/sshd.log 2>&1 & sleep 1; cat /tmp/sshd.log", "listening on port 22")
+        cmd(con, "ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key", "(ED25519)")
+
+        # the Mac's ssh: commands, exit status, stdout and stderr apart
+        r = mac_ssh(["echo $((6*7)); id -u; exit 3"], want_rc=3)
+        assert r.stdout == b"42\n0\n", "exec output %r" % r.stdout
+        r = mac_ssh(["yes | head -1"])          # SIGPIPE is not left ignored
+        assert r.stdout == b"y\n", "yes | head %r" % r.stdout
+        r = mac_ssh(["echo out; echo err >&2"])
+        assert (r.stdout, r.stderr) == (b"out\n", b"err\n"), "stdout/stderr %r %r" % (r.stdout, r.stderr)
+        # the host key it learned is the one sshd made
+        host_fp = subprocess.run(["ssh-keygen", "-l", "-f", kh], capture_output=True, text=True).stdout.split()[1]
+        cmd(con, "ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub", host_fp)
+        # bulk data both ways (well past the channel windows)
+        blob = os.urandom(600000)
+        r = mac_ssh(["crc32"], data=blob)
+        assert r.stdout.split()[0].decode() == "%08x" % zlib.crc32(blob), "crc32 of stdin %r" % r.stdout
+        esh = open(os.path.join(build, "user", "stripped", "esh"), "rb").read()
+        r = mac_ssh(["cat /bin/esh"])
+        assert r.stdout == esh, "cat /bin/esh: %d bytes, not %d" % (len(r.stdout), len(esh))
+        # passwords: guest's works, a wrong one and root's empty one don't
+        r = mac_ssh(["id -un; pwd"], user="guest", extra=["-o", "PreferredAuthentications=password"])
+        assert r.stdout == b"guest\n/home/guest\n", "password login %r" % r.stdout
+        env["PASS"] = "wrong"
+        mac_ssh(["true"], user="guest", extra=["-o", "PreferredAuthentications=password",
+                                               "-o", "NumberOfPasswordPrompts=1"], want_rc=255)
+        env["PASS"] = ""
+        mac_ssh(["true"], user="root", extra=["-o", "PreferredAuthentications=password",
+                                              "-o", "NumberOfPasswordPrompts=1"], want_rc=255)
+        # a pty: a login session on ttyp0
+        r = mac_ssh([], extra=["-tt"], data=b"tty; stty size\rexit\r")
+        assert b"/dev/ttyp0" in r.stdout and b"24 80" in r.stdout, "pty session %r" % r.stdout[-300:]
+        cmd(con, "sleep 1; echo n=$(who | grep -c ttyp)", "n=0")
+
+        # a Mac private key read by our ssh-keygen and used by our client
+        con.line("cat > /tmp/mk")
+        time.sleep(1)
+        for line in open(key).read().splitlines():
+            con.line(line)
+            time.sleep(0.1)
+        time.sleep(0.5)
+        con.send(b"\x04")
+        con.expect("@eunuchs:")
+        cmd(con, "ssh-keygen -y -f /tmp/mk", pub[1])
+        cmd(con, "ssh-keygen -l -f /tmp/mk", mac_fp)
+        cmd(con, "ssh -i /tmp/mk -o StrictHostKeyChecking=accept-new localhost 'echo loop=$((2+3))'; echo rc=$?",
+            "loop=5")
+        cmd(con, "grep -c '^localhost ssh-ed25519 ' /.ssh/known_hosts", "1\r\n")
+        # our keys: ssh-keygen, then the default identity
+        cmd(con, "ssh-keygen -q -N '' -f /.ssh/id_ed25519 && cat /.ssh/id_ed25519.pub >> /.ssh/authorized_keys")
+        cmd(con, "ssh localhost 'exit 7'; echo rc=$?", "rc=7")
+        cmd(con, "ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/none localhost true; echo rc=$?",
+            "rc=255")
+        # an interactive session with a password, a resize and ~.
+        con.line("ssh guest@localhost")
+        con.expect("password: ", 20)
+        con.line("s3cret")
+        con.expect("guest@eunuchs:~% ", 20)
+        con.line("stty size")
+        con.expect("guest@eunuchs:~% ")
+        con.send(b"\x1b[8;31;95t")
+        time.sleep(1)
+        con.line("stty size")
+        con.expect("31 95")
+        con.expect("guest@eunuchs:~% ")
+        con.send(b"\r~.")
+        con.expect("Connection to localhost closed.")
+        con.expect("@eunuchs:", 10)
+        cmd(con, "stty sane; sleep 1; echo n=$(who | grep -c ttyp)", "n=0")
 
     def net_lossy(con, ports):
         """With net.drop=N every received packet (on lo too) is dropped with
@@ -1220,15 +1339,29 @@ def main():
         problems.append("rm -rf left t/ behind")
     if not os.path.exists(os.path.join(share, "hello")) or open(os.path.join(share, "hello"), "rb").read(4) != b"\x7fELF":
         problems.append("the program tcc built is missing")
-    results.append(("host share, Mac side", not problems, time.time() - t0))
-    print("  %-22s %s  (%.1fs)" % ("host share, Mac side", "ok" if not problems else "FAILED: " + "; ".join(problems),
-                                   time.time() - t0), flush=True)
+    if not skipped("host share, Mac side"):
+        results.append(("host share, Mac side", not problems, time.time() - t0))
+        print("  %-22s %s  (%.1fs)" % ("host share, Mac side", "ok" if not problems else "FAILED: " + "; ".join(problems),
+                                       time.time() - t0), flush=True)
 
     # Networking through QEMU's user-mode network: ping, HTTP from the Mac,
     # UDP, 1 MiB each way with CRC checks; then with 5% packet loss (over
     # loopback, so our TCP is at both ends; and a short transfer from the Mac).
     network("network", "", net_basics)
     network("network, 5% loss", "net.drop=5", net_lossy)
+
+    # SSH: the kernel's random device (virtio-rng), then sshd against the
+    # Mac's own OpenSSH (public key and password logins, exit codes, stdin,
+    # stderr, bulk data both ways, a pty session), key files and fingerprints
+    # that agree between the two ssh-keygens, and our client over loopback
+    # (known_hosts, an interactive session with a resize and ~.). On a disk
+    # of its own: keys and passwords stay out of later stages.
+    if shutil.which("ssh") and shutil.which("ssh-keygen"):
+        sshimg = os.path.join(build, "test-ssh.img")
+        shutil.copyfile(img, sshimg)
+        network("ssh", "", ssh_interop, image=sshimg)
+    else:
+        print("  %-22s skipped (no ssh on this Mac)" % "ssh", flush=True)
 
     trace = os.path.join(build, "ktest-trace.bin")
     if os.path.exists(trace):

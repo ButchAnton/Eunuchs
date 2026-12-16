@@ -56,6 +56,7 @@
     X(144, setgid,      1, "d")              \
     X(146, setuid,      1, "d")              \
     X(158, getgroups,   2, "dp")             \
+    X(278, getrandom,   3, "pdx")            \
     X(159, setgroups,   2, "dp")             \
     X(133, rt_sigsuspend, 1, "p")            \
     X(134, rt_sigaction, 3, "kpp")           \

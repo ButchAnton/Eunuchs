@@ -43,6 +43,10 @@ discipline, job control and terminal settings
 Empty on reading and a sink for writing; an endless supply of zero bytes
 .RB ( null (4)).
 .TP
+.BR random ", " urandom
+Random bytes from the kernel's generator, seeded by virtio-rng
+.RB ( random (4)).
+.TP
 .B kmsg
 The kernel log
 .RB ( kmsg (4)).
@@ -64,6 +68,7 @@ but in the text files of
 .BR tty (4),
 .BR null (4),
 .BR kmsg (4),
+.BR random (4),
 .BR disk (4),
 .BR proc (5),
 .BR hier (7)

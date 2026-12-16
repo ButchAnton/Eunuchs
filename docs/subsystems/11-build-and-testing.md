@@ -23,7 +23,7 @@ Out of scope: the efs on-disk format and the fsck rules (see the filesystem docu
 | `user/user.ld` | User linker script: static binaries at `0x10000`, three `PT_LOAD` segments (r-x, r--, rw-) |
 | `tools/gen_ksyms.py` | Turns `nm -n` output into `ksyms.S` (the `.ksyms` section); with empty input, an empty table for pass 1 |
 | `tools/mkfs/mkfs.c` | Host tool: `mkfs IMAGE SIZE_MB SPEC...` builds `build/fs.img`; `mkfs --check IMAGE` is fsck |
-| `tools/run_tests.py` | `make test`: the multi-boot scenario (42 stages), console "expect", network harness, logs and pcaps |
+| `tools/run_tests.py` | `make test`: the multi-boot scenario (43 stages), console "expect", network harness, logs and pcaps |
 | `tools/ci.py` | `make ci`: clean build, host tests, `make test` on 4 and 1 CPUs, soak, replay check; summary |
 | `tools/timeout.py` | Runs a command and kills it after N seconds (exit 124); used because QEMU ignores `SIGALRM` |
 | `kernel/include/ktest.h` | `KTEST()` registration macro and the `KT_EXPECT*`/`KT_ASSERT` macros |
@@ -37,6 +37,7 @@ Out of scope: the efs on-disk format and the fsck rules (see the filesystem docu
 | `tests/host/test_buddy.c` | Host test of `kernel/mm/buddy.c` |
 | `tests/host/test_printf.c` | Host test of `lib/printf.c` against the host libc |
 | `tests/host/test_tcp.c` | Host test of `kernel/net/tcp.c` (+ `netbuf.c`, `cksum.c`) over a simulated lossy wire |
+| `tests/host/test_crypto.c` | Host test of libc's cryptography (`user/lib/sha2.c`, `chacha.c`, `c25519.c`) against the standards' test vectors |
 | `tests/host/test_fsck.py` | Host test: fsck passes a fresh image and catches 7 kinds of injected corruption |
 | `.gitignore` | Ignores `build/`, `*.img`, `*.pcap`, `trace*.json` |
 
@@ -348,6 +349,8 @@ Network (`NETOPTS`, used by `run`, `debug`, `qemu-log`):
    - `test_printf`: `lib/printf.c`
    - `test_buddy`: `kernel/mm/buddy.c`
    - `test_tcp`: `kernel/net/tcp.c kernel/net/netbuf.c kernel/net/cksum.c` (with `-DNET_HOST_TEST`)
+   - `test_crypt`: `user/lib/crypt.c user/lib/sha2.c` (SHA-256 crypt)
+   - `test_crypto`: `user/lib/sha2.c user/lib/chacha.c user/lib/c25519.c`: SHA-256 and SHA-512 (FIPS 180 examples, a million `a`s), ChaCha20 and Poly1305 (RFC 8439), X25519 (RFC 7748), Ed25519 (RFC 8032 tests 1 and 2), and that altered signatures, messages and keys are rejected
 2. Each binary runs in turn (`== build/host/test_X`); the first failure stops the target.
 3. `tests/host/test_fsck.py build/tools/mkfs build/user/bin/hello` runs next. It needs a cross-built `hello`, so `test-host` also requires the RISC-V toolchain.
 4. `tests/host/test_eudisk.py build/tools/eudisk build/kernel.boot`.
@@ -394,7 +397,7 @@ python3 tools/run_tests.py --qemu "$(QEMU) $(QEMUBASE)" --image build/fs.img \
     --mkfs build/tools/mkfs --timeout $(TEST_TIMEOUT) --append "$(APPEND)"
 ```
 
-The 42 stages, in order:
+The 43 stages, in order:
 
 | # | Stage | Kind | Options / action | Pass criteria |
 |---|---|---|---|---|
@@ -440,6 +443,7 @@ The 42 stages, in order:
 | 40 | `host share, Mac side` | host | checks `build/test-share` on the Mac | see below |
 | 41 | `network` | network | `net_basics` | script completes without exception |
 | 42 | `network, 5% loss` | network | `net.drop=5`, `net_lossy` | script completes |
+| 43 | `ssh` | network | on its own copy of the disk, `ssh_interop`; skipped if the Mac has no `ssh` | script completes |
 
 Every boot gets `panic=shutdown lockdep=panic` first and `--append` last. Stage 1 does not forbid `LOCKDEP` or `HUNG THREAD`, because the kernel self-tests for lockdep and the hung-thread detector trigger those reports on purpose.
 
@@ -472,6 +476,10 @@ The crash stages use `dbg_fscrash()` from `utests` (`scenario`): write `part1`, 
 **`net_basics`** (stage 41): `ping -c 2 gateway` and `ping -c 2 localhost` with `0% packet loss`; starts `httpd &` and `echod &`; fetches `/` from the host-forwarded HTTP port and requires `Hello from Eunuchs`; fetches `/proc/net/tcp` and requires `ESTABLISHED`; UDP echo of `udp echo test`; 1 MiB from the Mac to `nc -l 5000 | crc32` with a CRC check (`bulk_to_guest`); the guest sends `/bin/sh` to a listener on the Mac (`nc host PORT < /bin/sh`) and the CRC printed by the guest must match; `netstat -s` must mention `retransmits`.
 
 **`net_lossy`** (stage 42, booted with `net.drop=5`, which drops 5% of received packets on every interface including loopback): concatenates several binaries into `/tmp/big`, sends it over loopback with `nc` (our TCP at both ends) and compares CRCs; sends 128 KiB from the Mac (kept short because QEMU's slirp TCP is the sender); `netstat -s` must mention `dropped on purpose`.
+
+**`ssh_interop`** (stage 43, on `build/test-ssh.img`; the network stages also forward a free host port to guest port 22): the kernel logged `bytes from virtio-rng` and `/dev/urandom` gives 32 bytes; guest's password is set to `s3cret`; a key made by the Mac's `ssh-keygen` in `build/test-ssh` goes into `/.ssh/authorized_keys`; `sshd &` makes its host key. Then the Mac's OpenSSH (`-F /dev/null`, `IdentitiesOnly`, its own `known_hosts` with `accept-new`, no agent): `echo $((6*7)); id -u; exit 3` gives `42`, `0` and rc 3; `yes | head -1` ends (sshd ignores `SIGPIPE`, but not its commands); stdout and stderr arrive apart; the fingerprint of the host key the Mac recorded equals our `ssh-keygen -l` of the `.pub`; 600,000 random bytes piped to `crc32` and `cat /bin/esh` back (well past the 256 KiB channel windows) match; guest's password works through `SSH_ASKPASS`, a wrong one and root's empty one give rc 255; `-tt` gets a login on `/dev/ttyp0` at 24x80, and afterwards `who` shows no `ttyp`. In the guest: the Mac's private key, typed in with `cat`, is read by `ssh-keygen -y` and `-l` (the Mac's public key and fingerprint) and logs our client in over loopback (`accept-new` adds `localhost` to `known_hosts`); a key from our `ssh-keygen` is the default identity (`exit 7` gives rc 7); `StrictHostKeyChecking=yes` with an empty `known_hosts` gives rc 255; `ssh guest@localhost` with the password, a console resize (`ESC [ 8 ; 31 ; 95 t`) seen by `stty size` through both pseudo-terminals, and `~.` closes it with `Connection to localhost closed.`
+
+`make test TEST_ONLY=name,name` runs just those stages (`--only`); stages that build on earlier ones may then fail.
 
 After the stages, if `build/ktest-trace.bin` exists the runner converts it with `tools/trace/eutrace.py perfetto` to `build/ktest-trace.json`. It prints `N stages, P passed, F failed: ...` and exits 1 if any stage failed. A failing stage does not stop the run.
 
@@ -565,6 +573,7 @@ Internal file targets you may name directly: `build/tcc/xtcc` (the host cross Ti
 | `MEM` | `128M` | `-m` for every QEMU target |
 | `APPEND` | empty | Kernel boot options; for `test`/`stress` appended to every boot after the stage's own options (the first occurrence of a key wins, so it cannot override `panic`, `lockdep`, `ktest` or `utest` there) |
 | `TEST_TIMEOUT` | `60` | Seconds per boot/fsck stage in `make test` |
+| `TEST_ONLY` | empty | Comma-separated stage names: `make test` runs only those |
 | `STRESS_SECS` | `120` | Duration of `make stress` (`ci.py` uses 60 unless overridden) |
 | `FS_MB` | `64` | The root partition's size |
 | `SWAP_MB` | `128` | The swap partition's size (when an image is created, or added to an old `disk.img`) |
@@ -577,8 +586,9 @@ Internal file targets you may name directly: `build/tcc/xtcc` (the host cross Ti
 | `HOME_MB` | `64` | The home partition's size (when an image is created) |
 | `HTTP_PORT` | `8080` | Host port → guest TCP 80 |
 | `SHELL_PORT` | `2323` | Host port → guest TCP 23 (`telnetd`) |
+| `SSH_PORT` | `2222` | Host port → guest TCP 22 (`sshd`) |
 | `UDP_PORT` | `5555` | Host port → guest UDP 7 (`echod`) |
-| `HOSTFWD` | built from the three ports | Override the whole `hostfwd=` list; `HOSTFWD=` disables forwarding |
+| `HOSTFWD` | built from the four ports | Override the whole `hostfwd=` list; `HOSTFWD=` disables forwarding |
 | `V` | unset | `V=1` shows full compiler commands instead of `CC file` lines |
 | `CI_FLAGS` | empty | Passed to `tools/ci.py` (`--quick`, `--keep-going`, `--stress-secs N`) |
 

@@ -1,0 +1,129 @@
+.TH CRYPTO 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+crypto, sha256, sha512, chacha20_xor, poly1305, x25519, ed25519_sign, ed25519_verify, crypto_eq \- hashes, ciphers and signatures
+.SH SYNOPSIS
+.nf
+.B #include <crypto.h>
+.PP
+.BI "void sha256(unsigned char " out "[32], const void *" p ", size_t " n );
+.BI "void sha256_init(struct sha256 *" c );
+.BI "void sha256_add(struct sha256 *" c ", const void *" p ", size_t " n );
+.BI "void sha256_done(struct sha256 *" c ", unsigned char " out "[32]);"
+.BI "void sha512(unsigned char " out "[64], const void *" p ", size_t " n );
+.RB "(and " sha512_init ", " sha512_add ", " sha512_done )
+.PP
+.BI "void chacha20_xor(void *" out ", const void *" in ", size_t " n ,
+.BI "                  const unsigned char " key "[32],"
+.BI "                  const unsigned char " nonce "[8], uint64_t " counter );
+.BI "void poly1305(unsigned char " tag "[16], const void *" m ", size_t " n ,
+.BI "              const unsigned char " key "[32]);"
+.PP
+.BI "void x25519(unsigned char " out "[32],"
+.BI "            const unsigned char " scalar "[32],"
+.BI "            const unsigned char " point "[32]);"
+.BI "void x25519_base(unsigned char " out "[32],"
+.BI "                 const unsigned char " scalar "[32]);"
+.PP
+.BI "void ed25519_public(unsigned char " pk "[32],"
+.BI "                    const unsigned char " seed "[32]);"
+.BI "void ed25519_sign(unsigned char " sig "[64],"
+.BI "                  const void *" m ", size_t " n ,
+.BI "                  const unsigned char " seed "[32],"
+.BI "                  const unsigned char " pk "[32]);"
+.BI "int ed25519_verify(const unsigned char " sig "[64],"
+.BI "                   const void *" m ", size_t " n ,
+.BI "                   const unsigned char " pk "[32]);"
+.PP
+.BI "int crypto_eq(const void *" a ", const void *" b ", size_t " n );
+.BI "void crypto_wipe(void *" p ", size_t " n );
+.fi
+.SH DESCRIPTION
+The C library's cryptography, written for
+.BR ssh (1)
+and
+.BR crypt (3):
+.TP
+.BR sha256 ", " sha512
+SHA-256 and SHA-512 (FIPS 180-4), all at once or in pieces with a
+context:
+.BR _init ,
+any number of
+.BR _add ,
+then
+.BR _done .
+.TP
+.B chacha20_xor
+XORs
+.I n
+bytes of
+.I in
+with ChaCha20's keystream (Bernstein's original: a 64-bit
+.I nonce
+and a 64-bit block
+.IR counter )
+into
+.IR out ,
+which may be
+.IR in ;
+encryption and decryption are the same.
+.TP
+.B poly1305
+The Poly1305 authenticator (RFC 8439) of
+.I m
+under a one-time
+.IR key .
+.TP
+.BR x25519 ", " x25519_base
+Diffie-Hellman on Curve25519 (RFC 7748):
+.I scalar
+times
+.IR point ,
+or times the base point 9 (a public key from a private one).
+Two parties each send
+.B x25519_base
+of a random scalar, and each gets the same shared secret from
+.B x25519
+of their own scalar and the other's value.
+.TP
+.BR ed25519_public ", " ed25519_sign ", " ed25519_verify
+Ed25519 signatures (RFC 8032).
+The private key is a random 32-byte
+.IR seed ;
+.B ed25519_public
+gives its public key, which
+.B ed25519_sign
+needs as well.
+.B ed25519_verify
+returns 0 for a good signature and \-1 otherwise.
+.TP
+.BR crypto_eq ", " crypto_wipe
+Compare two buffers in time that does not depend on where they differ
+(1 if equal, 0 if not), and clear a secret in a way the compiler will
+not leave out.
+.PP
+Random keys come from
+.BR getentropy (3)
+or
+.IR /dev/urandom .
+.SH EXAMPLES
+.EX
+unsigned char seed[32], pk[32], sig[64];
+getentropy(seed, sizeof(seed));
+ed25519_public(pk, seed);
+ed25519_sign(sig, "hello", 5, seed, pk);
+if (ed25519_verify(sig, "hello", 5, pk) == 0)
+    puts("good");
+crypto_wipe(seed, sizeof(seed));
+.EE
+.SH NOTES
+The code is checked against the standards' test vectors by
+.I tests/host/test_crypto.c
+.RB ( "make test\-host" ).
+Field arithmetic follows TweetNaCl; it avoids secret-dependent branches
+and table lookups, but has not been reviewed for side channels.
+.SH SEE ALSO
+.BR ssh (1),
+.BR ssh\-keygen (1),
+.BR crypt (3),
+.BR getentropy (3),
+.BR random (4)

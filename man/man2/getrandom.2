@@ -1,0 +1,49 @@
+.TH GETRANDOM 2 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+getrandom \- get random bytes
+.SH SYNOPSIS
+.nf
+.B #include <sys/random.h>
+.PP
+.BI "ssize_t getrandom(void *" buf ", size_t " n ", unsigned " flags );
+.fi
+.SH DESCRIPTION
+.B getrandom
+fills
+.I buf
+with
+.I n
+bytes from the kernel's random number generator, the one behind
+.I /dev/urandom
+.RB ( random (4)).
+It never blocks and, unless
+.I buf
+is bad part way, always returns
+.IR n .
+.PP
+.I flags
+may hold
+.B GRND_NONBLOCK
+and
+.BR GRND_RANDOM ,
+which are accepted and change nothing: the generator is always ready and
+there is no separate pool.
+.SH RETURN VALUE
+The number of bytes written, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EFAULT
+.I buf
+is not writable memory (if some bytes were written, their count is
+returned instead).
+.TP
+.B EINVAL
+.I flags
+has other bits set.
+.SH NOTES
+It is system call 278, Linux's number.
+.SH SEE ALSO
+.BR getentropy (3),
+.BR random (4)

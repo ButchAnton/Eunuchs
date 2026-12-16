@@ -1,0 +1,36 @@
+.TH GETENTROPY 3 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+getentropy \- fill a buffer with random bytes
+.SH SYNOPSIS
+.nf
+.B #include <unistd.h>
+.PP
+.BI "int getentropy(void *" buf ", size_t " n );
+.fi
+.SH DESCRIPTION
+.B getentropy
+fills
+.I buf
+with
+.I n
+random bytes, at most 256, from
+.BR getrandom (2).
+It is the call for keys and seeds: it either fills the whole buffer or
+fails.
+.SH RETURN VALUE
+0, or \-1 with
+.I errno
+set.
+.SH ERRORS
+.TP
+.B EIO
+.I n
+is more than 256.
+.TP
+.B EFAULT
+.I buf
+is not writable memory.
+.SH SEE ALSO
+.BR getrandom (2),
+.BR crypto (3),
+.BR random (4)

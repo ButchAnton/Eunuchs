@@ -231,9 +231,10 @@ Every panic also prints the current thread, the spinlocks held, the other CPUs (
 |---|---|---|
 | `localhost:8080` (`HTTP_PORT`) | tcp 80 | `httpd &` (serves `/www` and any `/proc` file: `curl localhost:8080/proc/net/tcp`) |
 | `localhost:2323` (`SHELL_PORT`) | tcp 23 | `telnetd &` or `daemons="telnetd"` in `/etc/rc.conf` (a login on a pseudo-terminal: `telnet localhost 2323`, after `brew install telnet`; `nc localhost 2323` works roughly) |
+| `localhost:2222` (`SSH_PORT`) | tcp 22 | `sshd &` or `daemons="sshd"` in `/etc/rc.conf`, then `ssh -p 2222 root@localhost` from the Mac: put your Mac's public key in the guest's `/.ssh/authorized_keys`, or give root a password with `passwd` (an empty password is refused) |
 | `localhost:5555` (`UDP_PORT`) | udp 7 | `echod &` (TCP and UDP echo) |
 
-If a port is taken on the Mac, QEMU refuses to start: use `make run HTTP_PORT=8081`, or `HOSTFWD=` for no forwarding. Programs: `ping`, `nc` (client, `-l` server, `-u` UDP), `ifconfig` (show/set), `netstat` (`-t -u -s -i -a`), `httpd`, `rshd`, `echod`, and `crc32` to check transfers.
+If a port is taken on the Mac, QEMU refuses to start: use `make run HTTP_PORT=8081`, or `HOSTFWD=` for no forwarding. Programs: `ping`, `nc` (client, `-l` server, `-u` UDP), `ifconfig` (show/set), `netstat` (`-t -u -s -i -a`), `httpd`, `telnetd`/`telnet`, `sshd`/`ssh`, `rshd`, `echod`, and `crc32` to check transfers.
 
 The stack lives in `kernel/net/`: Ethernet/ARP, IPv4/ICMP, UDP, TCP, sockets. The `netd` thread handles received packets and protocol timers. Everything is under one mutex, `net_lock`.
 

@@ -11,7 +11,7 @@ About 30,000 lines in all:
 | `kernel/mm/` | 2,300 | page allocator, slab, page tables, kernel stacks, user address spaces |
 | `kernel/proc/` | 1,900 | processes, exec/ELF, signals, credentials, system calls |
 | `kernel/fs/` | 3,200 | VFS, efs and its log, buffer cache, pipes, poll, devfs, procfs |
-| `kernel/drivers/` | 1,000 | UART, virtio (block, net), TTY, RTC |
+| `kernel/drivers/` | 1,000 | UART, virtio (block, net, 9p, rng), TTY and pseudo-terminals, RTC |
 | `kernel/net/` | 3,100 | Ethernet/ARP, IPv4/ICMP, UDP, TCP, sockets |
 | `kernel/debug/` | 2,300 | monitor, symbols, backtraces, trace, profiler, lockdep, tests |
 | `kernel/tests/` | 1,400 | in-kernel unit tests (`KTEST`) |
@@ -187,6 +187,7 @@ Watch: `mounts`, `bcache`, `icache`, `pipes` and `blk` in the monitor; `make fsc
 | virtio-9p | `drivers/virtio_9p.c` | Up to four host directories; one request is a T-message and a reply buffer; callers sleep. |
 | virtio-blk | `drivers/virtio_blk.c` | Up to four disks. Requests sleep until the completion interrupt; many can be in flight. |
 | virtio-net | `drivers/virtio_net.c` | 64 receive buffers kept posted; no offloads. |
+| virtio-rng | `drivers/virtio_rng.c` | 64 bytes at boot for the random number generator (`core/random.c`: ChaCha20 with fast key erasure, also fed by interrupt timing), behind `/dev/random`, `/dev/urandom` and `getrandom`. |
 | goldfish RTC | `drivers/goldfish_rtc.c` | Wall-clock time. |
 
 ## Network
@@ -208,7 +209,7 @@ Packets live in **netbufs**: 2 KiB with 128 bytes of headroom, so each layer pre
 
 **Sockets** (`socket.c`): stream, datagram and raw sockets are files. Blocking calls wait on a per-socket counter bumped by every wakeup, and `poll` reads a cached readiness mask.
 
-With QEMU's user-mode network the guest is 10.0.2.15 and the Mac is 10.0.2.2. `make run` forwards Mac ports 8080, 2323 and 5555 to the guest's `httpd`, `telnetd` and `echod`.
+With QEMU's user-mode network the guest is 10.0.2.15 and the Mac is 10.0.2.2. `make run` forwards Mac ports 8080, 2323, 2222 and 5555 to the guest's `httpd`, `telnetd`, `sshd` and `echod`.
 
 Watch: `/proc/net/*`, `net` and `netstat` in the monitor, `log=net:debug` for a line per packet, `build/net.pcap`, the `net` trace group, `eu-net` in GDB, and `net.drop=` to inject packet loss.
 

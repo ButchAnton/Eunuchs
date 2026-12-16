@@ -13,6 +13,7 @@
 #define VIRTIO_DEV_NET   1
 #define VIRTIO_DEV_BLOCK 2
 #define VIRTIO_DEV_9P    9
+#define VIRTIO_DEV_RNG   4
 
 #define VIRTQ_DESC_F_NEXT  1
 #define VIRTQ_DESC_F_WRITE 2      /* device writes this buffer */

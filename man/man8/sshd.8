@@ -1,0 +1,197 @@
+.TH SSHD 8 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+sshd \- SSH server: encrypted remote logins and commands
+.SH SYNOPSIS
+.B sshd
+.RB [ \-p
+.IR port ]
+.RB [ \-h
+.IR hostkey ]
+.SH DESCRIPTION
+.B sshd
+accepts SSH 2 connections on its TCP port, 22 by default, from any SSH
+client: OpenSSH's
+.B ssh
+on the Mac as well as Eunuchs's own
+.BR ssh (1).
+It speaks one set of algorithms, OpenSSH's modern defaults:
+.TP 14
+key exchange
+curve25519-sha256 (also as curve25519-sha256@libssh.org), with OpenSSH's
+strict key exchange, which defeats the Terrapin attack
+.TP
+host key
+ssh-ed25519
+.TP
+cipher
+chacha20-poly1305@openssh.com (which needs no separate MAC)
+.TP
+compression
+none
+.PP
+At start it loads its host key,
+.IR /etc/ssh/ssh_host_ed25519_key ,
+and if there is none makes one (with
+.I .pub
+beside it) and says so:
+.PP
+.EX
+sshd: made host key /etc/ssh/ssh_host_ed25519_key (SHA256:X2Ql...)
+sshd: listening on port 22
+.EE
+.PP
+Each connection gets a process of its own, which does the key exchange
+and then authenticates a user, by either method:
+.TP
+.B publickey
+an ssh-ed25519 key listed in the user's
+.I ~/.ssh/authorized_keys
+(one public key line per key, as
+.BR ssh\-keygen (1)
+writes them; options before the key are ignored)
+.TP
+.B password
+the user's password from
+.I /etc/shadow
+.RB ( shadow (5)).
+An empty or locked password never matches, so a user without a password
+\(em root and guest as shipped \(em can log in only with a key.
+A wrong password costs a second.
+.PP
+After ten failures the connection is closed.
+Each attempt is logged:
+.PP
+.EX
+sshd: connection from 10.0.2.2:60663
+sshd: accepted publickey for root from 10.0.2.2 (SHA256:pyQk...)
+.EE
+.PP
+Then it serves one session, as the client asks:
+.TP
+.B a login
+(no command, with a pseudo-terminal) runs
+.B login \-f
+.RB ( login (1))
+on a pseudo-terminal
+.RB ( pty (4))
+of the client's terminal type and size, which records the login in
+.I /var/run/utmp
+and
+.IR /var/log/wtmp ,
+shows the last login and
+.I /etc/motd
+and starts the user's shell.
+.TP
+.B a command
+runs the user's shell with
+.B \-c
+.I command
+as the user, with
+.BR HOME ,
+.BR USER ,
+.BR LOGNAME ,
+.BR SHELL ,
+.BR PATH ,
+.B TERM
+and
+.B SSH_CONNECTION
+(client address and port, server address and port) set, in their home
+directory.
+On a pseudo-terminal if the client asked for one; otherwise its standard
+input, output and error are pipes, and its errors go back to the client
+apart from its output.
+.PP
+Window size changes from the client reach the terminal (and so the
+programs on it get
+.BR SIGWINCH ),
+and a client's signal request is sent to the command.
+When the command exits and its output has all been sent, the client gets
+its exit status (or the signal that killed it), and the connection
+closes; with a pseudo-terminal, programs still running on it are hung up
+.RB ( SIGHUP )
+and the login is marked dead in
+.IR utmp .
+.PP
+It stays in the foreground, so it is started as
+.BR "sshd &" ,
+or at boot from
+.I /etc/rc
+by adding it to
+.B daemons
+in
+.I /etc/rc.conf
+.RB ( rc.conf (5)).
+Port 22 is below 1024, so it must run as root.
+Under
+.BR "make run" ,
+port 2222 of the Mac (on 127.0.0.1 only) is forwarded to port 22 of the
+guest:
+.PP
+.EX
+ssh \-p 2222 root@localhost
+.EE
+.SH OPTIONS
+.TP
+.BI \-p " port"
+Listen on
+.I port
+instead of 22.
+.TP
+.BI \-h " hostkey"
+Use the host key in
+.I hostkey
+(made if missing) instead of
+.IR /etc/ssh/ssh_host_ed25519_key .
+.SH FILES
+.TP
+.I /etc/ssh/ssh_host_ed25519_key
+The host's private key, mode 0600, in OpenSSH's format; and its
+.I .pub
+file.
+.TP
+.I ~/.ssh/authorized_keys
+The keys that may log in as the user.
+.SH EXIT STATUS
+1 if the host key cannot be read or made or the port cannot be bound,
+2 for a bad option; otherwise it does not exit.
+.SH EXAMPLES
+Let the Mac's key log in as root, then start the server at every boot:
+.PP
+.EX
+# mkdir /.ssh
+# echo 'ssh\-ed25519 AAAAC3Nza... me@mac' >> /.ssh/authorized_keys
+# echo 'daemons="sshd"' >> /etc/rc.conf
+.EE
+.PP
+or give root a password with
+.BR passwd (1).
+On the Mac,
+.B ssh\-copy\-id \-p 2222 root@localhost
+does the first step once root has a password.
+.SH SEE ALSO
+.BR ssh (1),
+.BR ssh\-keygen (1),
+.BR login (1),
+.BR passwd (1),
+.BR crypto (3),
+.BR pty (4),
+.BR random (4),
+.BR shadow (5),
+.BR telnetd (8),
+.BR rc (8)
+.SH BUGS
+Only ssh-ed25519 keys are accepted, for users and the host; RSA and
+ECDSA keys are refused.
+There is no rekeying (a client that asks after its usual gigabyte or
+hour is disconnected), no port, agent or X11 forwarding, no
+.B sftp
+or
+.B scp
+subsystem, one session per connection, and no
+.I sshd_config
+or
+.I authorized_keys
+options.
+Root may always log in.
+.PP
+Only 16 pseudo-terminal sessions can be open at once.

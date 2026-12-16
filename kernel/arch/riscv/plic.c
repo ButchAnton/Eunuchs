@@ -13,6 +13,7 @@
 #include <percpu.h>
 #include <platform.h>
 #include <printk.h>
+#include <random.h>
 #include <riscv.h>
 #include <trace.h>
 
@@ -80,6 +81,7 @@ void plic_handle(void)
             irqs[irq].count++;
             irqs[irq].handler(irqs[irq].arg);
             irqs[irq].time += rdtime() - t0;
+            random_irq(t0 ^ (u64)irq << 56);
         } else {
             spurious++;
         }

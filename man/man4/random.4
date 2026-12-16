@@ -1,0 +1,52 @@
+.TH RANDOM 4 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+random, urandom \- the kernel's random number generator
+.SH SYNOPSIS
+.B /dev/random
+.br
+.B /dev/urandom
+.SH DESCRIPTION
+Reading either file gives random bytes from the kernel's generator, as
+many as were asked for; a read never blocks and never comes up short.
+The two files are the same, as on Linux since 5.6: there is no entropy
+estimate.
+They are character devices of mode 0666.
+.PP
+The generator is ChaCha20 with fast key erasure: its state is a 256-bit
+key, every read is ChaCha20's keystream under it, and afterwards one more
+block becomes the new key, so what has been handed out cannot be worked
+out from a later state.
+It is seeded at boot from the jitter of the cycle timer around short busy
+loops, then from 64 bytes of QEMU's virtio-rng device when there is one
+(the kernel logs
+.BR "random: 64 bytes from virtio-rng" ;
+.B make run
+and the test suite attach one with
+.BR "\-device virtio-rng-device" ),
+and from then on from the timing of every interrupt.
+Without the device it logs
+.B "random: no virtio-rng device; seeded from timer jitter"
+and the jitter has to do.
+.PP
+Writing to either file mixes what is written into the generator; it does
+not replace the state, so anyone may write.
+.PP
+.BR getrandom (2)
+is the same generator without a file descriptor.
+.SH FILES
+.TP
+.I /dev/random
+.TP
+.I /dev/urandom
+.SH EXAMPLES
+.EX
+dd if=/dev/urandom bs=16 count=1 2>/dev/null | od \-An \-tx1
+.EE
+.SH SEE ALSO
+.BR getrandom (2),
+.BR getentropy (3),
+.BR crypto (3),
+.BR intro (4),
+.BR ssh\-keygen (1)
+.SH BUGS
+Nothing is saved across reboots; each boot starts from its own seeds.

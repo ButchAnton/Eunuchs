@@ -106,6 +106,7 @@ TEXTUTILS_LINKS = sort uniq cut tr nl tac rev paste comm cmp fold expand od xxd 
 FILEUTILS_LINKS = du df dd basename dirname realpath readlink mktemp chgrp file sync truncate mount umount \
                   seq expr test [ printf
 TERMUTILS_LINKS = stty tput clear reset resize
+SSH_LINKS       = sshd ssh-keygen
 LOGIN_LINKS     = su passwd useradd userdel groupadd groupdel who users w last
 SYSUTILS_LINKS  = timeout nohup time whoami groups hostname tty printenv uptime cal \
                   pgrep pkill pidof killall watch
@@ -113,14 +114,15 @@ MULTI_LINKS = $(foreach l,$(TEXTUTILS_LINKS),/bin/$(l)=@/bin/textutils) \
               $(foreach l,$(FILEUTILS_LINKS),/bin/$(l)=@/bin/fileutils) \
               $(foreach l,$(SYSUTILS_LINKS),/bin/$(l)=@/bin/sysutils) \
               $(foreach l,$(TERMUTILS_LINKS),/bin/$(l)=@/bin/termutils) \
-              $(foreach l,$(LOGIN_LINKS),/bin/$(l)=@/bin/login)
+              $(foreach l,$(LOGIN_LINKS),/bin/$(l)=@/bin/login) \
+              $(foreach l,$(SSH_LINKS),/bin/$(l)=@/bin/ssh)
 FS_FILES = $(foreach p,$(UPROGS),/bin/$(notdir $(p))=$(BUILD)/user/stripped/$(notdir $(p))$(if $(filter login,$(notdir $(p))),:4755)) \
            $(foreach l,$(EUTILS_LINKS),/bin/$(l)=@/bin/eutils) $(MULTI_LINKS) /bin/sh=@/bin/esh /bin/less=@/bin/more /bin/apropos=@/bin/man /bin/whatis=@/bin/man /bin/gunzip=@/bin/gzip /bin/zcat=@/bin/gzip /bin/swapoff=@/bin/swapon \
            /bin/vi=@/bin/edit /bin/view=@/bin/edit /bin/emacs=@/bin/edit /bin/em=@/bin/edit \
            +/etc/motd=user/etc/motd +/etc/passwd=user/etc/passwd +/etc/group=user/etc/group \
            +/etc/hostname=user/etc/hostname +/etc/eshrc=user/etc/eshrc +/etc/terminfo=user/etc/terminfo /dev/ /proc/ /tmp/:0777 \
            +/etc/shadow=user/etc/shadow:0600 +/etc/rc=user/etc/rc +/etc/rc.conf=user/etc/rc.conf \
-           +/etc/rc.shutdown=user/etc/rc.shutdown /var/ /var/run/ /var/log/ \
+           +/etc/rc.shutdown=user/etc/rc.shutdown /etc/ssh/:0755 /var/ /var/run/ /var/log/ \
            /www/ /www/index.html=user/www/index.html \
            /home/ /home/guest/:0755:1000:1000 /mnt/ /mnt/host/ \
            $(foreach f,$(SYS_FILES),$(patsubst $(SYSROOT)%,%,$(f))=$(f)) \
@@ -143,16 +145,19 @@ BOOT    ?= eboot
 EBOOT   := $(BUILD)/eboot.elf
 BOOT_IMAGE = $(if $(filter direct,$(BOOT)),$(KERNEL),$(EBOOT))
 QEMUBASE = -machine virt -bios default -nographic -echr $(QEMU_ECHR) -smp $(CPUS) -m $(MEM) \
-           -semihosting-config enable=on,target=native -kernel $(BOOT_IMAGE)
+           -semihosting-config enable=on,target=native -kernel $(BOOT_IMAGE) \
+           -device virtio-rng-device
 
 # Networking: QEMU's user-mode network (guest 10.0.2.15, host 10.0.2.2).
 # Host ports forward to the guest: HTTP_PORT -> 80 (httpd), SHELL_PORT -> 23
-# (rshd), UDP_PORT -> 7 (UDP echo). Every run records the traffic in
+# (telnetd), SSH_PORT -> 22 (sshd: ssh -p 2222 root@localhost), UDP_PORT -> 7
+# (UDP echo). Every run records the traffic in
 # build/net.pcap (open it in Wireshark).
 HTTP_PORT  ?= 8080
 SHELL_PORT ?= 2323
+SSH_PORT   ?= 2222
 UDP_PORT   ?= 5555
-HOSTFWD  ?= hostfwd=tcp:127.0.0.1:$(HTTP_PORT)-:80,hostfwd=tcp:127.0.0.1:$(SHELL_PORT)-:23,hostfwd=udp:127.0.0.1:$(UDP_PORT)-:7
+HOSTFWD  ?= hostfwd=tcp:127.0.0.1:$(HTTP_PORT)-:80,hostfwd=tcp:127.0.0.1:$(SHELL_PORT)-:23,hostfwd=tcp:127.0.0.1:$(SSH_PORT)-:22,hostfwd=udp:127.0.0.1:$(UDP_PORT)-:7
 NETOPTS  = -netdev user,id=net0$(if $(HOSTFWD),$(comma)$(HOSTFWD)) \
            -device virtio-net-device,netdev=net0 \
            -object filter-dump,id=pcap0,netdev=net0,file=$(BUILD)/net.pcap
@@ -553,7 +558,7 @@ disasm: $(KERNEL)
 # a simulated power failure mid-commit, log recovery, fsck. See tools/run_tests.py.
 test: $(KERNEL) $(EBOOT) $(FSIMG) $(MKFS)
 	@$(PYTHON) tools/run_tests.py --qemu "$(QEMU) $(QEMUBASE)" --image $(FSIMG) \
-		--mkfs $(MKFS) --timeout $(TEST_TIMEOUT) --append "$(APPEND)"
+		--mkfs $(MKFS) --timeout $(TEST_TIMEOUT) --append "$(APPEND)" --only "$(TEST_ONLY)"
 
 # Self-hosting: Eunuchs builds itself with tcc from this tree (shared on
 # /mnt/host): user space (user/build.mk), then the kernel (kernel/build.mk,
@@ -629,7 +634,8 @@ $(BUILD)/host/test_buddy: kernel/mm/buddy.c
 $(BUILD)/host/test_tcp: kernel/net/tcp.c kernel/net/netbuf.c kernel/net/cksum.c
 # (term.h by itself in an include directory: the Mac has an ncurses one)
 $(BUILD)/host/test_terminfo: user/lib/term.c $(BUILD)/host/inc/term.h
-$(BUILD)/host/test_crypt: user/lib/crypt.c $(BUILD)/host/inc/crypt.h
+$(BUILD)/host/test_crypt: user/lib/crypt.c user/lib/sha2.c $(BUILD)/host/inc/crypt.h $(BUILD)/host/inc/crypto.h
+$(BUILD)/host/test_crypto: user/lib/sha2.c user/lib/chacha.c user/lib/c25519.c $(BUILD)/host/inc/crypto.h
 $(BUILD)/host/inc/%.h: user/include/%.h
 	@mkdir -p $(dir $@)
 	$(Q)cp $< $@
@@ -638,7 +644,7 @@ $(BUILD)/host/%: tests/host/%.c
 	@mkdir -p $(dir $@)
 	$(call msg,HOSTCC,$@)
 	$(Q)$(HOSTCC) $(HOST_CFLAGS) $(if $(filter %test_tcp,$@),-DNET_HOST_TEST) \
-	    $(if $(filter %test_terminfo %test_crypt,$@),-I$(BUILD)/host/inc) -o $@ $(filter-out $(CC_ID) %.h,$^)
+	    $(if $(filter %test_terminfo %test_crypt %test_crypto,$@),-I$(BUILD)/host/inc) -o $@ $(filter-out $(CC_ID) %.h,$^)
 
 $(KOBJS) $(ULIB) $(UMULTI_OBJS) $(BUILD)/tcc/tcc.o \
   $(BUILD)/ksyms0.o $(BUILD)/ksyms.o \

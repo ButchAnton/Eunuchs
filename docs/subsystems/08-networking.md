@@ -52,7 +52,7 @@ Boundaries with other subsystems:
 | `tests/host/test_tcp.c` | 420 | Host-native TCP test over a simulated wire with loss, duplication, jitter and latency (ASan/UBSan). |
 | `user/bin/utests.c` | (part) | Socket tests over loopback: `t_tcp_loopback_echo`, `t_tcp_errors`, `t_nonblocking_sockets`, `t_udp_loopback`. |
 | `tools/run_tests.py` | (part) | Scenario stages `network` and `network, 5% loss` through QEMU's user network. |
-| `user/bin/{ping,nc,ifconfig,netstat,httpd,telnetd,telnet,rshd,echod}.c` | | User tools: ICMP echo over a raw socket, netcat, interface show/set, `/proc/net` viewer, HTTP/1.0 server (also serves `/proc`), remote shell, TCP+UDP echo server. |
+| `user/bin/{ping,nc,ifconfig,netstat,httpd,telnetd,telnet,rshd,echod}.c`, `user/bin/ssh/` | | User tools: ICMP echo over a raw socket, netcat, interface show/set, `/proc/net` viewer, HTTP/1.0 server (also serves `/proc`), telnet server and client, remote shell, TCP+UDP echo server; SSH server, client and key generator ([10](10-user-space.md#ssh-sshd-and-ssh-keygen)). |
 
 ## Concepts and data structures
 

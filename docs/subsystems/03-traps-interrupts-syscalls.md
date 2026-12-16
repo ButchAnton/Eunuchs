@@ -501,6 +501,7 @@ ABI: `ecall` with `a7` = number, `a0`–`a5` = arguments; result in `a0`, `-errn
 | 232 | `mincore` | `kernel/proc/syscall.c: do_mincore` → `uvm.c: uvm_mincore` | `vec[i]` bit 0: page mapped, or (file mapping) the file page cached. Unaligned or bad range → `EINVAL`; unmapped pages → `ENOMEM`. Done 256 pages at a time under `mm->lock`. |
 | 242 | `accept4` | `kernel/net/socket.c: do_accept4` | |
 | 260 | `wait4` | `kernel/proc/syscall.c: do_wait4` → `proc.c: sys_wait4` | fills `rusage` ([05](05-processes-and-signals.md#resource-use-getrusage-wait4-times)); `-ERESTARTSYS` when interrupted. |
+| 278 | `getrandom` | `kernel/core/random.c: do_getrandom` | Fills the buffer from the kernel's generator ([07](07-devices-and-tty.md#random-numbers)); never blocks; flags other than `GRND_NONBLOCK` and `GRND_RANDOM` → `EINVAL`. |
 | 500 | `sleep_ms` | `kernel/proc/syscall.c: do_sleep_ms` | Eunuchs-specific. `EINTR` if a signal is pending afterwards (not restarted). |
 | 501 | `uptime_ms` | `kernel/proc/syscall.c: do_uptime_ms` | `rdtime * 1000 / timebase`. |
 | 502 | `debug` | `kernel/proc/syscall.c: do_debug` | Debug operations, below. |

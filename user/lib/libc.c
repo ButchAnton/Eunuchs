@@ -7,6 +7,7 @@
 #include <eunuchs.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/random.h>
 #include <stdarg.h>
 #include <sys/stat.h>
 #include <termios.h>
@@ -230,6 +231,16 @@ int setuid(uid_t uid) { return ret(SC1(SYS_setuid, uid)); }
 int setgid(gid_t gid) { return ret(SC1(SYS_setgid, gid)); }
 int getgroups(int size, gid_t list[]) { return ret(SC2(SYS_getgroups, size, list)); }
 int setgroups(size_t size, const gid_t *list) { return ret(SC2(SYS_setgroups, size, list)); }
+ssize_t getrandom(void *buf, size_t n, unsigned flags) { return ret(SC3(SYS_getrandom, buf, n, flags)); }
+/* At most 256 bytes, all of them or an error (EIO). */
+int getentropy(void *buf, size_t n)
+{
+    if (n > 256) {
+        errno = EIO;
+        return -1;
+    }
+    return getrandom(buf, n, 0) == (ssize_t)n ? 0 : -1;
+}
 int chmod(const char *path, int mode) { return ret(SC3(SYS_fchmodat, AT_FDCWD, path, mode)); }
 int fchmod(int fd, int mode) { return ret(SC2(SYS_fchmod, fd, mode)); }
 int umask(int mask) { return SC1(SYS_umask, mask); }

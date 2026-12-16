@@ -13,7 +13,7 @@ and
 .TP
 .B daemons
 The daemons to start, in order, separated by spaces, e.g.
-.BR "\(dqhttpd telnetd echod\(dq" .
+.BR "\(dqhttpd sshd echod\(dq" .
 Each one's output goes to
 .IR /var/log/ name .log .
 Empty by default.
@@ -35,5 +35,6 @@ reinstalling keeps yours (the new one goes to
 .BR init (8),
 .BR httpd (8),
 .BR telnetd (8),
+.BR sshd (8),
 .BR rshd (8),
 .BR echod (8)
