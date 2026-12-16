@@ -101,7 +101,7 @@ SWAP_MB ?= 128
 DISK_LAYOUT = boot:$(BOOT_MB) boot.old:$(BOOT_MB) root:$(FS_MB) home:$(HOME_MB) swap:$(SWAP_MB)
 HOME_FILES  = /guest/:0755:1000:1000
 EUTILS_LINKS = echo mkdir rm rmdir touch ln mv cp wc stat head tail tee chmod chown env id crc32 profile \
-               true false yes kill date dmesg sleep strace dbg uname clear \
+               true false yes kill date dmesg sleep strace dbg uname \
                reboot poweroff halt
 # The manual: man/manN/NAME.N -> /usr/share/man/manN/NAME.N (see man(1), man(7))
 MAN_PAGES := $(wildcard man/man[1-9]/*.[1-9])
@@ -180,7 +180,8 @@ SHAREOPTS = $(if $(HOSTDIR),-fsdev local$(comma)id=hostfs$(comma)path=$(HOSTDIR)
             -device virtio-9p-device$(comma)fsdev=hostfs$(comma)mount_tag=host)
 QEMUOPTS = $(QEMUBASE) $(call DISKOPTS,$(DISK_IMG)) $(SHAREOPTS) $(NETOPTS)
 
-.PHONY: all user fsck gui run debug gdb test selfhost tcc-kernel stress test-host trace-json flamegraph record replay replay-debug replay-gdb replay-check ci qemu-log disasm clean sysroot
+FORCE:
+.PHONY: FORCE all user fsck gui run debug gdb test selfhost tcc-kernel stress test-host trace-json flamegraph record replay replay-debug replay-gdb replay-check ci qemu-log disasm clean sysroot
 
 # Written on Apple Silicon. A different host (Intel Mac) or Homebrew GCC
 # can change RISC-V ELF ABI tags; .S files have no header deps, so they
@@ -396,6 +397,8 @@ mkdisk = rm -f $(1).new && $(EUDISK) create $(1).new $(DISK_LAYOUT) > /dev/null 
 	$(EUDISK) install $(1).new home $(HOME_FILES) > /dev/null && \
 	$(EUDISK) kernel install --to boot $(1).new $(2) > /dev/null && \
 	$(EUDISK) kernel install --to boot.old $(1).new $(2) > /dev/null && \
+	$(EUDISK) verify $(1).new root $(3) > /dev/null && \
+	$(EUDISK) kernel verify $(1).new $(2) > /dev/null && \
 	mv -f $(1).new $(1)
 
 DISK_DEPS = $(EUDISK) $(BUILD)/kernel.boot $(patsubst $(BUILD)/user/bin/%,$(BUILD)/user/stripped/%,$(UPROGS)) \
@@ -413,23 +416,31 @@ $(FSIMG): $(DISK_DEPS)
 # files you edited stay (the new ones arrive as FILE.new), and a new kernel
 # goes to boot with the one it replaces in boot.old. `make clean` leaves it;
 # rm disk.img for a fresh one.
-$(DISK_IMG): $(DISK_DEPS)
-	@if [ ! -f $@ ]; then \
-		echo "  DISK    $@ (new)"; \
-		$(call mkdisk,$@,$(BUILD)/kernel.boot,$(FS_FILES)) || exit 1; \
+# It is brought up to date on every make run (debug, qemu-log), not by its
+# time: QEMU writes to the image while it runs, so its time says nothing about
+# what is in it. install compares contents (an up-to-date image takes half a
+# second), and then verify reads everything back and stops the boot if any
+# program, source, link or the kernel is not the one just built.
+$(DISK_IMG): $(DISK_DEPS) FORCE
+	@if [ ! -f $(DISK_IMG) ]; then \
+		echo "  DISK    $(DISK_IMG) (new)"; \
+		$(call mkdisk,$(DISK_IMG),$(BUILD)/kernel.boot,$(FS_FILES)) || exit 1; \
 		if [ -f home.img ]; then \
-			if $(EUDISK) copy home.img:/ $@:home:/; then \
-				echo "  (home.img's files are in $@'s home partition: home.img can go)"; \
-			else echo "  (some of home.img was not copied: see above; eudisk copy home.img:/ $@:home:/ retries)"; fi; \
+			if $(EUDISK) copy home.img:/ $(DISK_IMG):home:/; then \
+				echo "  (home.img's files are in $(DISK_IMG)'s home partition: home.img can go)"; \
+			else echo "  (some of home.img was not copied: see above; eudisk copy home.img:/ $(DISK_IMG):home:/ retries)"; fi; \
 		fi; \
 	else \
-		echo "  DISK    $@ (update)"; \
-		$(EUDISK) info --json $@ | grep -q '"swap":true' || $(EUDISK) add $@ swap:$(SWAP_MB) || exit 1; \
-		$(EUDISK) install $@ root $(FS_FILES) && \
-		$(EUDISK) install $@ home $(HOME_FILES) > /dev/null && \
-		$(EUDISK) kernel install $@ $(BUILD)/kernel.boot || exit 1; \
+		echo "  DISK    $(DISK_IMG) (update)"; \
+		$(EUDISK) info --json $(DISK_IMG) | grep -q '"swap":true' || $(EUDISK) add $(DISK_IMG) swap:$(SWAP_MB) || exit 1; \
+		$(EUDISK) install $(DISK_IMG) root $(FS_FILES) && \
+		$(EUDISK) install $(DISK_IMG) home $(HOME_FILES) > /dev/null && \
+		$(EUDISK) kernel install $(DISK_IMG) $(BUILD)/kernel.boot || exit 1; \
 	fi
-	@touch $@
+	@$(EUDISK) verify $@ root $(FS_FILES) > /dev/null && \
+	 $(EUDISK) verify $@ home $(HOME_FILES) > /dev/null && \
+	 $(EUDISK) kernel verify $@ $(BUILD)/kernel.boot > /dev/null || \
+	 { echo "  $@ is not what was just built (see above); not booting it"; exit 1; }
 
 # Eudisk, the Mac app (tools/eudisk-gui, SwiftUI over eudisk), on disk.img
 # (or IMAGE=...). It only reads while QEMU has the image open.

@@ -32,7 +32,7 @@ command make run
 
 | Target | What it does |
 |---|---|
-| `make run` | Boot `disk.img` (made the first time, then updated in place by each `make`: your files stay) with 4 CPUs, this directory shared on `/mnt/host`, and a NIC (`CPUS=`, `MEM=`, `APPEND="boot options"`, `HOSTDIR=`). QEMU starts the `eboot` boot loader, which loads the kernel from the disk's `boot` partition (`BOOT=direct` loads `build/kernel.elf` instead) |
+| `make run` | Boot `disk.img` (made the first time, then brought up to date and checked against the build on each `make run`: your files stay) with 4 CPUs, this directory shared on `/mnt/host`, and a NIC (`CPUS=`, `MEM=`, `APPEND="boot options"`, `HOSTDIR=`). QEMU starts the `eboot` boot loader, which loads the kernel from the disk's `boot` partition (`BOOT=direct` loads `build/kernel.elf` instead) |
 | `make debug` / `make gdb` | Boot halted, then attach GDB with the `eu-*` helpers |
 | `make test` | The whole test scenario, headless (kernel and user tests, crash recovery, SMP stress, shell, networking) |
 | `make test-host` | Native tests on the Mac with ASan/UBSan (allocator, printf, TCP over a lossy link, fsck) |

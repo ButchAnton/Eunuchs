@@ -3,7 +3,7 @@
 useradd, userdel \- add or remove a user
 .SH SYNOPSIS
 .B useradd
-.RB [ \-m ]
+.RB [ \-m | \-M ]
 .RB [ \-u
 .IR uid ]
 .RB [ \-g
@@ -65,6 +65,10 @@ The files are rewritten whole: a new copy, then a rename.
 .TP
 .B \-m
 Make the home directory (mode 755, owned by the user).
+This is the default; if the directory exists it is left alone.
+.TP
+.B \-M
+Do not make the home directory.
 .TP
 .BI \-u " uid"
 The user id.
@@ -96,7 +100,7 @@ Remove the home directory and everything in it too.
 wrong, or a file could not be written; 2 for bad options.
 .SH EXAMPLES
 .EX
-# useradd \-m \-G guest alice
+# useradd \-G guest alice
 # passwd alice
 # userdel \-r alice
 .EE

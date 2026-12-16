@@ -1199,8 +1199,12 @@ def main():
     interactive("logins and modes", [
         ("ls -l /bin/login /bin/passwd /etc/shadow | cut -c1-10 | paste -s -d,",
          "-rwsr-xr-x,-rwsr-xr-x,-rw-------"),
-        ("useradd -m -G guest alice && grep alice /etc/passwd /etc/group | paste -s -d' '",
+        ("useradd -G guest alice && grep alice /etc/passwd /etc/group | paste -s -d' '",
          "/etc/passwd:alice:x:1001:1001::/home/alice:/bin/esh /etc/group:guest:x:1000:alice /etc/group:alice:x:1001:"),
+        # The home is made by default (-M skips it), owned by the user.
+        ("useradd -M bob && ls /home | paste -s -d, && userdel bob && ls -ld /home/alice | cut -c1-10",
+         "alice,guest\r\ndrwxr-xr-x"),
+        ("ls -ln /home | grep -c ' 1001 *1001 '", "1"),
         ("passwd -S alice", "alice L "),            # locked until it has a password
         ("passwd alice", "New password: ", False),
         ("s3cret", "Retype new password: ", False),

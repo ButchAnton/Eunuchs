@@ -2,7 +2,7 @@
  * eutils: one binary, many small tools, chosen by argv[0] (the disk image
  * has /bin/<tool> as hard links to it):
  *   echo mkdir rm rmdir touch ln mv cp wc stat head tail tee chmod chown env
- *   id crc32 profile true false yes kill date dmesg sleep strace dbg uname clear
+ *   id crc32 profile true false yes kill date dmesg sleep strace dbg uname
  *   reboot poweroff halt
  *   (ln makes hard links, or symbolic ones with -s)
  */
@@ -1212,10 +1212,6 @@ int main(int argc, char **argv)
         return profile_cmd(argc, argv);
     if (!strcmp(prog, "uname")) {
         printf("Eunuchs 0.1 riscv64\n");
-        return 0;
-    }
-    if (!strcmp(prog, "clear")) {
-        printf("\033[H\033[2J");
         return 0;
     }
     if (!strcmp(prog, "dmesg")) {

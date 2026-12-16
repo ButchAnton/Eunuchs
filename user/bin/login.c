@@ -5,7 +5,7 @@
  *   su [-] [-l] [-c command] [-s shell] [user]   become another user
  *   passwd [-d | -l | -u | -S] [user]          change (or delete, lock,
  *                                                unlock, show) a password
- *   useradd [-m] [-u uid] [-g group] [-G groups] [-d home] [-s shell]
+ *   useradd [-m|-M] [-u uid] [-g group] [-G groups] [-d home] [-s shell]
  *           [-c comment] user
  *   userdel [-r] user
  *   groupadd [-g gid] group
@@ -750,17 +750,17 @@ static int useradd_main(int argc, char **argv)
 {
     if (root_only() < 0)
         return 1;
-    int make_home = 0, uid = -1;
+    int make_home = 1, uid = -1;
     const char *group = 0, *groups = 0, *home = 0, *shell = "/bin/esh", *comment = "";
     int i = 1;
     for (; i < argc && argv[i][0] == '-'; i++) {
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : 0;
-        if (!strcmp(o, "-m")) {
-            make_home = 1;
+        if (!strcmp(o, "-m") || !strcmp(o, "-M")) {  /* -m (the default) makes the home, -M not */
+            make_home = o[1] == 'm';
             continue;
         }
         if (!v || strlen(o) != 2 || !strchr("ugGdsc", o[1])) {
-            eprintf("usage: useradd [-m] [-u uid] [-g group] [-G groups] [-d home] [-s shell] "
+            eprintf("usage: useradd [-m|-M] [-u uid] [-g group] [-G groups] [-d home] [-s shell] "
                     "[-c comment] user\n");
             return 2;
         }

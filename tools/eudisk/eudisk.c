@@ -26,7 +26,11 @@
  *       the kernel in boot goes to boot.old, KERNEL to boot (nothing if
  *       KERNEL is already in boot); --to writes one slot, no rotation
  *   eudisk kernel rollback IMAGE              swap boot and boot.old
+ *   eudisk kernel verify IMAGE KERNEL         is KERNEL the one in boot?
  *   eudisk install IMAGE PART SPEC...         system files (make uses this)
+ *   eudisk verify IMAGE PART SPEC...          is it as install left it? (each
+ *       file the same as its host file, links, directories; configuration
+ *       files need only exist)
  *
  * install keeps your work: it records what it installed in
  * /var/lib/eudisk/manifest on the partition. A file still as installed is
@@ -75,7 +79,9 @@ static void usage(void)
             "       eudisk kernel [--json] IMAGE\n"
             "       eudisk kernel install [--to SLOT] IMAGE KERNEL\n"
             "       eudisk kernel rollback IMAGE\n"
+            "       eudisk kernel verify IMAGE KERNEL\n"
             "       eudisk install IMAGE PART SPEC...\n"
+            "       eudisk verify IMAGE PART SPEC...\n"
             "(commands that change an image refuse while QEMU uses it: --force)\n");
     exit(2);
 }
@@ -387,6 +393,20 @@ static int cmd_kernel(int argc, char **argv)
         print_kernels(&im);
         if (json)
             printf("\n");
+        return 0;
+    }
+    if (argc == 3 && !strcmp(argv[0], "verify")) {  /* is KERNEL the one in boot? */
+        size_t len, cur_len = 0;
+        uint8_t *data = read_host(argv[2], &len), *cur = NULL;
+        if (!data)
+            return 1;
+        struct image im;
+        if (load(&im, argv[1], false))
+            return 1;
+        struct kinfo k;
+        if (slot_kernel(&im, "boot", &k, &cur, &cur_len) < 0 || cur_len != len || memcmp(cur, data, len))
+            return fail("%s: the kernel in boot is not %s", argv[1], argv[2]);
+        printf("%s: boot has %s\n", argv[1], argv[2]);
         return 0;
     }
     if (argc >= 2 && !strcmp(argv[0], "install")) {
@@ -1157,12 +1177,18 @@ static int n_installed, n_replaced, n_backed_up, n_kept, n_removed, n_same, n_di
 
 static int backup(struct efs *fs, const char *path, uint32_t ino)
 {
-    if (!backup_dir[0]) {
+    if (!backup_dir[0]) {                      /* a directory no earlier install used */
         time_t t = time(NULL);
-        strftime(backup_dir, sizeof(backup_dir), "/var/backup/%Y%m%d-%H%M%S", localtime(&t));
+        char stamp[32];
+        strftime(stamp, sizeof(stamp), "/var/backup/%Y%m%d-%H%M%S", localtime(&t));
+        snprintf(backup_dir, sizeof(backup_dir), "%s", stamp);
+        for (int n = 2; efs_lookup(fs, backup_dir) >= 0; n++)
+            snprintf(backup_dir, sizeof(backup_dir), "%s.%d", stamp, n);
     }
     char to[1200];
     snprintf(to, sizeof(to), "%s%s", backup_dir, path);
+    for (int n = 2; efs_lookup(fs, to) >= 0; n++)  /* the same name backed up twice in one install */
+        snprintf(to, sizeof(to), "%s%s.%d", backup_dir, path, n);
     char *slash = strrchr(to, '/');
     *slash = 0;
     int r = efs_mkdirs(fs, to);
@@ -1242,6 +1268,18 @@ static int install_file(struct efs *fs, const char *path, const char *host, bool
             char newpath[1100];
             snprintf(newpath, sizeof(newpath), "%s.new", path);
             int n = efs_lookup(fs, newpath);
+            if (n >= 0) {                       /* PATH.new already is the new one: nothing to say */
+                size_t nlen;
+                uint8_t *nd = efs_slurp(fs, (uint32_t)n, &nlen);
+                bool same = nd && nlen == len && !memcmp(nd, data, len);
+                free(nd);
+                if (same) {
+                    n_same++;
+                    free(data);
+                    man_set(path)->seen = true;
+                    return 0;
+                }
+            }
             if (n < 0)
                 n = efs_create(fs, newpath, EFS_T_FILE, mode, 0, 0);
             r = n < 0 ? n : efs_replace(fs, (uint32_t)n, data, len);
@@ -1318,10 +1356,31 @@ static int install_link(struct efs *fs, const char *path, const char *target)
     return 0;
 }
 
+/* A name given twice in one list of specs is a mistake in the list (two
+   programs claiming one name): say so before changing anything. */
+static int duplicate_specs(char **specs, int n)
+{
+    int rc = 0;
+    for (int i = 0; i < n; i++) {
+        const char *a = specs[i] + (specs[i][0] == '+');
+        size_t la = strcspn(a, "=:");
+        for (int j = 0; j < i; j++) {
+            const char *b = specs[j] + (specs[j][0] == '+');
+            if (strcspn(b, "=:") == la && !strncmp(a, b, la)) {
+                rc = fail("%.*s is given twice: %s and %s", (int)la, a, specs[j], specs[i]);
+                break;
+            }
+        }
+    }
+    return rc;
+}
+
 static int cmd_install(int argc, char **argv)
 {
     if (argc < 2)
         usage();
+    if (duplicate_specs(argv + 2, argc - 2))
+        return 1;
     struct image im;
     if (load(&im, argv[0], true))
         return 1;
@@ -1416,6 +1475,92 @@ static int cmd_install(int argc, char **argv)
     return rc;
 }
 
+/* verify IMAGE PART SPEC...: is the partition as install with these specs
+   leaves it? Every file is compared byte for byte with its host file (and its
+   mode, if the spec names one), every link must be the same inode as its
+   target, every directory must be there. Configuration files (+) only have to
+   exist: yours are meant to stay. Reads only; the image may be in use. */
+static int cmd_verify(int argc, char **argv)
+{
+    if (argc < 2)
+        usage();
+    if (duplicate_specs(argv + 2, argc - 2))
+        return 1;
+    struct image im;
+    if (load(&im, argv[0], false))
+        return 1;
+    struct part *p = find_part(&im, argv[1]);
+    if (!p)
+        return 1;
+    struct efs *fs = &p->fs;
+    int checked = 0, bad = 0;
+    for (int i = 2; i < argc; i++) {
+        char spec[2200];
+        bool config = argv[i][0] == '+';
+        snprintf(spec, sizeof(spec), "%s", argv[i] + config);
+        char *eq = strchr(spec, '=');
+        const char *why = NULL;
+        char whybuf[1200];
+        checked++;
+        if (!eq) {
+            char *colon = strchr(spec, ':');
+            if (colon)
+                *colon = 0;
+            int ino = efs_lookup(fs, spec);
+            if (ino < 0 || efs_inode(fs, (uint32_t)ino)->type != EFS_T_DIR)
+                why = "is not a directory";
+        } else {
+            *eq = 0;
+            const char *src = eq + 1;
+            int ino = efs_lookup(fs, spec);
+            if (ino < 0) {
+                why = "is missing";
+            } else if (src[0] == '@') {
+                if (efs_lookup(fs, src + 1) != ino) {
+                    snprintf(whybuf, sizeof(whybuf), "is not a link to %s", src + 1);
+                    why = whybuf;
+                }
+            } else if (efs_inode(fs, (uint32_t)ino)->type != EFS_T_FILE) {
+                why = "is not a file";
+            } else if (!config) {
+                unsigned want = 0;
+                char *colon = strrchr(eq + 1, ':');
+                if (colon && colon[1] >= '0' && colon[1] <= '7') {
+                    *colon = 0;
+                    sscanf(colon + 1, "%o", &want);
+                }
+                size_t hlen, ilen;
+                uint8_t *h = read_host(src, &hlen);
+                if (!h) {
+                    bad++;
+                    continue;
+                }
+                uint8_t *d = efs_slurp(fs, (uint32_t)ino, &ilen);
+                if (!d || ilen != hlen || memcmp(d, h, hlen)) {
+                    snprintf(whybuf, sizeof(whybuf), "differs from %s", src);
+                    why = whybuf;
+                } else if (want && (efs_inode(fs, (uint32_t)ino)->mode & 07777) != want) {
+                    snprintf(whybuf, sizeof(whybuf), "has mode %o, not %o",
+                             efs_inode(fs, (uint32_t)ino)->mode & 07777, want);
+                    why = whybuf;
+                }
+                free(d);
+                free(h);
+            }
+        }
+        if (why) {
+            fprintf(stderr, "  %s:%s:%s %s\n", argv[0], p->name, spec, why);
+            bad++;
+        }
+    }
+    if (bad) {
+        fprintf(stderr, "%s:%s: %d of %d not as built\n", argv[0], p->name, bad, checked);
+        return 1;
+    }
+    printf("%s:%s: %d checked, all as built\n", argv[0], p->name, checked);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int i = 1;
@@ -1465,6 +1610,8 @@ int main(int argc, char **argv)
         return cmd_kernel(argc, argv);
     if (!strcmp(cmd, "install"))
         return cmd_install(argc, argv);
+    if (!strcmp(cmd, "verify"))
+        return cmd_verify(argc, argv);
     usage();
     return 2;
 }

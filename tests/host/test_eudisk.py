@@ -72,6 +72,21 @@ def main():
     check("a link no longer installed is removed", run("ls", img + ":/bin/alias", ok=False).returncode != 0)
     out = run("install", img, "root", *specs).stdout
     check("installing again changes nothing", "0 new, 0 updated" in out and "backed up" not in out)
+    check("... and says nothing of the config file again", "kept your" not in out)
+
+    # verify: the image is what the specs say (an edited config file is fine)
+    check("verify after install", run("verify", img, "root", *specs).returncode == 0)
+    run("put", host("stale", "old build\n"), img + ":/bin/prog")
+    bad = run("verify", img, "root", *specs, ok=False)
+    check("verify finds a file that is not the build", bad.returncode == 1 and "/bin/prog differs" in bad.stderr)
+    run("install", img, "root", *specs)
+    check("... and install puts the build back", run("verify", img, "root", *specs).returncode == 0)
+    check("verify finds a missing file", run("verify", img, "root", "/bin/nope=" + v1, ok=False).returncode == 1)
+    check("verify finds a link to the wrong file",
+          run("verify", img, "root", "/bin/prog=@/etc/conf", ok=False).returncode == 1)
+    dup = ["/bin/", "/bin/prog=" + v2, "/bin/x=@/bin/prog", "/bin/x=@/etc/conf"]   # one name, two links
+    check("install fails on a name given twice", run("install", img, "root", *dup, ok=False).returncode != 0)
+    check("... and verify does too", run("verify", img, "root", *dup, ok=False).returncode == 1)
 
     # kernels
     check("a program is not a kernel", run("kernel", "install", img, v1, ok=False).returncode != 0)
@@ -92,6 +107,8 @@ def main():
     check("kernel install rotates boot to boot.old", slot("boot") == kern1 + b"x" and slot("boot.old") == kern1)
     out = run("kernel", "install", img, k2).stdout
     check("the same kernel again is a no-op", "already" in out and slot("boot.old") == kern1)
+    check("kernel verify: the one in boot", run("kernel", "verify", img, k2).returncode == 0)
+    check("kernel verify: not another", run("kernel", "verify", img, kernel, ok=False).returncode == 1)
     run("kernel", "rollback", img)
     check("rollback swaps them", slot("boot") == kern1 and slot("boot.old") == kern1 + b"x")
 
