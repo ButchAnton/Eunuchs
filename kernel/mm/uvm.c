@@ -614,7 +614,7 @@ static int file_fault(struct mm *mm, struct vma *v, pte_t *pte, uintptr_t va, in
         return err;
     if (major) {
         mm->major_faults++;
-        vmc.major_faults++;
+        STAT_ADD(vmc.major_faults, 1);
     }
     pte_t perms = prot_to_pte(v->prot);
     mm_rss_inc(mm);
@@ -680,7 +680,7 @@ static int fault_locked(struct mm *mm, uintptr_t addr, int access, bool force, s
     }
     if (r != -EAGAIN) {
         mm->faults++;
-        vmc.faults++;
+        STAT_ADD(vmc.faults, 1);
     }
     if (mm->pt == vm_current())
         sfence_vma(va);
@@ -713,7 +713,7 @@ static struct page *read_swap_slot(struct mm *mm, u32 slot, int *err)
     }
     swap_dup(slot);                     /* the swap cache's reference to the slot */
     mm->major_faults++;
-    vmc.major_faults++;
+    STAT_ADD(vmc.major_faults, 1);
     return pg;
 }
 

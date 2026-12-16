@@ -121,9 +121,9 @@ unsigned long reclaim(unsigned long want, bool direct)
     if (freed < want)
         freed += pc_shrink(want - freed, !direct);
     mutex_unlock(&reclaim_lock);
-    vmc.scanned += scanned;
-    vmc.unmapped += unmapped;
-    vmc.freed += freed;
+    STAT_ADD(vmc.scanned, scanned);
+    STAT_ADD(vmc.unmapped, unmapped);
+    STAT_ADD(vmc.freed, freed);
     trace(reclaim, want, freed, unmapped);
     return freed;
 }
@@ -203,7 +203,7 @@ unsigned long pc_drop_all(void)
         freed += n;
     } while (n);
     mutex_unlock(&reclaim_lock);
-    vmc.freed += freed;
+    STAT_ADD(vmc.freed, freed);
     return freed;
 }
 
@@ -225,7 +225,7 @@ static void kswapd_main(void *arg)
 
         stuck = false;
         if (pmm_free_pages() < high_wm) {
-            vmc.kswapd_runs++;
+            STAT_ADD(vmc.kswapd_runs, 1);
             while (pmm_free_pages() < high_wm) {
                 if (!reclaim(high_wm - pmm_free_pages(), false)) {
                     stuck = true;
@@ -264,15 +264,15 @@ struct page *user_page_alloc(bool zero)
         if (pmm_free_pages() > min_wm && (pg = alloc_pages(0)) != NULL)
             break;
         if (!tries)
-            vmc.alloc_stalls++;
+            STAT_ADD(vmc.alloc_stalls, 1);
         kswapd_wake();
-        vmc.direct_reclaims++;
+        STAT_ADD(vmc.direct_reclaims, 1);
         u64 before = __atomic_load_n(&vmc.freed, __ATOMIC_RELAXED);
         unsigned long n = reclaim(32, true);
         idle = n || __atomic_load_n(&vmc.freed, __ATOMIC_RELAXED) != before ? 0 : idle + 1;
     }
     if (!pg && !(pg = alloc_pages(0))) {    /* the reserve, as a last resort */
-        vmc.oom++;
+        STAT_ADD(vmc.oom, 1);
         pr_warn("out of memory for user pages: %lu pages free, nothing left to reclaim%s\n",
                 (unsigned long)pmm_free_pages(), swap_enabled() ? "" : " (no swap)");
         return NULL;

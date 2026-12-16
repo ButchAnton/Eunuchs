@@ -370,7 +370,7 @@ How the pieces in `kernel/proc/signal.c` cooperate with the dispatcher:
 - `syscall_restart_check`: if `syscall_restart` is still set (no handler consumed it — the signal was ignored, stopped-and-continued, or the call simply returned `-ERESTARTSYS`), restore `a0`, `sepc -= 4` (the `ecall` is always 4 bytes) so the call runs again, and for `nanosleep` set `nanosleep_restarting` so the rerun sleeps to the original deadline.
 - The handler returns to `__restore_rt`, whose `ecall` enters `do_rt_sigreturn`: it reads the frame at the current `sp`, checks the magic (else `rt_sigreturn with a bad signal frame` and SIGSEGV), restores `x1..x31` and `sepc` and the mask, and returns the saved `a0` so that the dispatcher's `a0 = ret` keeps it.
 
-Because the checks run at every return from user-mode traps, a signal sent to a process that is computing in user mode on another CPU is noticed at that CPU's next trap — at worst its next timer tick (10 ms).
+Because the checks run at every return from user-mode traps, a signal sent to a process that is running on another CPU must make that CPU trap: the sender (`signal.c: wake`) sends it an `IPI_RESCHED`, so the signal is delivered at once rather than at the next timer tick.
 
 ### Semihosting (`kernel/arch/riscv/semihost.c`)
 
@@ -579,7 +579,7 @@ Strings are cut at 40 bytes, buffers at 32, argv at 6 elements of 24 bytes; `brk
 - **The watchdog needs two CPUs.** With `smp=1` (or one hart) there is no hard-lockup detection. A CPU cannot report its own lockup (no NMI).
 - **`missed_ticks` is counted but never shown.** Ticks swallowed by `cpu_wait_ticks` are not counted at all.
 - **`jiffies` advances only on cpu0** and stalls when cpu0 has interrupts off.
-- **One signal handler per return to user.** Other pending signals wait for the next trap (e.g. the handler's first system call or the next tick). Signals sent to a process running in user mode on another CPU are noticed at its next trap (≤ 10 ms); no IPI is sent.
+- **One signal handler per return to user.** Other pending signals wait for the next trap (e.g. the handler's first system call or the next tick). A signal to a process running on another CPU interrupts it with an IPI.
 - **`nanosleep` is restarted after an `SA_RESTART` handler** with its full original duration; Linux returns `EINTR` for `nanosleep` whenever a handler runs. (A restart without a handler correctly sleeps only to the old deadline.)
 - **`__restore_rt` has no fallback** after its `ecall`. If `rt_sigreturn` fails and the process survives (it has a SIGSEGV handler), execution falls through into whatever follows `__restore_rt`.
 - **`extable_lookup` is a linear scan**, done twice per kernel memory fault.

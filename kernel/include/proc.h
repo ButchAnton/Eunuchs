@@ -139,6 +139,7 @@ struct ksigaction {
 
 struct file;
 struct inode;
+struct tty;
 
 struct exec_image {
     int refcnt;
@@ -223,6 +224,7 @@ struct proc {
     int sid;
     struct tty *ctty;               /* controlling terminal */
     bool did_exec;                  /* has run execve (setpgid by the parent: EACCES) */
+    bool orphan;                    /* its init exited: no one will wait for it */
     char strace_buf[192];           /* syscall being traced */
 };
 
@@ -250,7 +252,7 @@ struct trap_frame *thread_user_tf(struct thread *t);
 extern spinlock_t proc_lock;
 extern struct list_head all_procs;
 void proc_init(void);
-struct proc *proc_spawn(const char *path, char *const argv[]);   /* from the kernel */
+struct proc *proc_spawn(const char *path, char *const argv[], bool waited);  /* from the kernel; waited: proc_wait_kernel follows */
 int proc_wait_kernel(struct proc *p);
 void proc_exit(int status) __noreturn;
 struct proc *proc_find(int pid);            /* proc_lock held (or world stopped) */
@@ -273,6 +275,9 @@ void signal_deliver(struct trap_frame *tf);     /* on the way back to user mode 
 bool signal_handled(struct proc *p, int sig);   /* has a handler and not blocked */
 const char *signal_name(int sig);
 void signal_fork(struct proc *child, struct proc *parent);
+int proc_pgrp_check(int pgid, int sid);         /* TIOCSPGRP: 0, -EPERM or -ESRCH */
+bool proc_session_alive(int sid);
+void proc_drop_ctty(struct tty *tty, int sid);
 void signal_exec(struct proc *p);
 void signal_notify_parent(struct proc *p, int code);
 void syscall_restart_check(struct trap_frame *tf);

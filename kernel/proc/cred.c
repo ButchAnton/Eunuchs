@@ -117,7 +117,7 @@ static long chmod_inode(struct inode *ip, u64 mode)
         r = -EPERM;
     } else {
         ip->mode = mode & 07777;
-        ip->sb->ops->write_inode(ip);
+        r = ip->sb->ops->write_inode(ip);     /* devfs refuses most nodes */
     }
     iunlock(ip);
     fs_end_op(ip->sb);
@@ -237,7 +237,7 @@ long do_fchownat(const u64 *a)
             ip->gid = (u16)gid;
         if (p->euid != 0 && ip->type == I_FILE)
             ip->mode &= ~(S_ISUID | S_ISGID);
-        ip->sb->ops->write_inode(ip);
+        r = ip->sb->ops->write_inode(ip);
     }
     iunlock(ip);
     fs_end_op(ip->sb);

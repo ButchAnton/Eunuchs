@@ -69,7 +69,7 @@ unsigned long spin_lock_irqsave(spinlock_t *l)
     lockdep_acquire(&l->ld_class, l->name, LD_SPIN, pc);
     while (__atomic_exchange_n(&l->locked, 1, __ATOMIC_ACQUIRE)) {
         if (spins++ == 0)
-            l->contentions++;
+            STAT_ADD(l->contentions, 1);
         ipi_poll();
         if (spins == SPIN_TIMEOUT) {
             char a[96];

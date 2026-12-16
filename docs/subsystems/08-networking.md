@@ -417,6 +417,7 @@ ACK helpers:
 5. **Acceptability** for every other state. `wnd = rcv_space`.
    - A zero-length segment is acceptable if `rcv_nxt <= seq <= rcv_nxt + wnd`. The right edge is inclusive; see bug history 1.
    - A segment with length is acceptable if `wnd > 0` and its first or last sequence number falls in `[rcv_nxt, rcv_nxt + wnd)`.
+   - With our window shut (`wnd == 0`), a segment at exactly `rcv_nxt` is accepted too, so its ACK and RST are processed (RFC 9293 3.10.7.4); `receive_data` stores none of its data and ACKs it. Without this a peer probing our zero window never saw our ACKs or window updates.
    - Special case: in `SYN_RCVD`, a SYN with `seq == irs`. If it carries an ACK of `iss+1`, it is the peer's SYN|ACK in a simultaneous open: it acknowledges our SYN, so complete the handshake (`syn_rcvd_established`, below) and send an ACK. Otherwise it is a retransmitted SYN, which means our SYN|ACK was lost, so resend it.
    - Otherwise an unacceptable segment is logged and dropped, and answered with an ACK **only if it occupies sequence space** (`seglen > 0`) and is not a RST; see bug history 3. This also re-acknowledges retransmitted FINs and old duplicate data.
 6. **RST** (acceptable anywhere in the window):
@@ -516,7 +517,7 @@ Every transition in the code, with where it happens:
 | any synchronized | `CLOSED` | more than 10 data/FIN retransmissions (`ETIMEDOUT`, RST sent) | `retransmit_timeout` |
 | any synchronized | `CLOSED` | owner closes with unread data (`ECONNRESET`, RST sent, RFC 2525) | `tcp_close` |
 
-`abort_conn(t, err, send_rst)` sends RST|ACK at `snd_nxt`, but only when `send_rst` is set and the state is not `CLOSED`, `LISTEN`, `SYN_SENT` or `TIME_WAIT`. It then records `err`, stops the retransmission timer, moves to `CLOSED`, and wakes the owner. Every change goes through `set_state`, which logs it with `net_log`, emits the `tcp_state` trace event, and sets `tw_at` when entering `TIME_WAIT`.
+`abort_conn(t, err, send_rst)` sends RST|ACK at `snd_max` (`snd_nxt` may have been rewound by a timeout), but only when `send_rst` is set and the state is not `CLOSED`, `LISTEN`, `SYN_SENT` or `TIME_WAIT`. It then records `err`, stops the retransmission timer, moves to `CLOSED`, and wakes the owner. Every change goes through `set_state`, which logs it with `net_log`, emits the `tcp_state` trace event, and sets `tw_at` when entering `TIME_WAIT`.
 
 #### Timers (`tcp_timer`, `retransmit_timeout`)
 
@@ -552,7 +553,7 @@ Every transition in the code, with where it happens:
 
 All values are integer milliseconds.
 
-Only one segment is timed at a time: `rtt_timing`/`rtt_seq`/`rtt_start` are set when `output()` sends with no measurement running, and the sample is taken when an ACK passes `rtt_seq`. Karn's rule is implemented by clearing `rtt_timing` on a timeout and on a fast retransmit. However, see Limitations: `output()` restarts timing during the go-back-N resend.
+Only one segment is timed at a time: `rtt_timing`/`rtt_seq`/`rtt_start` are set when `output()` sends with no measurement running, and the sample is taken when an ACK passes `rtt_seq`. Karn's rule: `rtt_timing` is cleared on a timeout and on a fast retransmit, and `output()` starts a measurement only for new data (`snd_nxt == snd_max`), never during the go-back-N resend.
 
 #### Congestion control
 
@@ -757,7 +758,8 @@ Rules:
 | `ip=<a.b.c.d>/<bits>[,<gateway>]` | eth0 address (default `10.0.2.15/24,10.0.2.2`) |
 | `net.drop=<percent>` | Drop that share of received packets at random in `netif_rx` (on `lo` too, so loopback TCP loses packets in both directions) |
 | `log=net:debug` | One packet-log line per packet, plus ARP debug messages |
-| `log=net:trace` | Also TCP state changes (logged at level 4, `LOG_TRACE`) |
+| `log=net:debug` | Also TCP state changes (`LOG_DEBUG`) |
+| `log=net:trace` | Also dropped segments (outside the window, ACK beyond `snd_max`) |
 | `trace=net` | `net_rx`, `net_tx`, `net_drop`, `tcp_state`, `tcp_rexmit` events |
 
 **Monitor commands:** `net` (interfaces, ARP, statistics) and `netstat` (TCP connections, UDP and raw sockets).
@@ -799,7 +801,7 @@ TCP flags print in the order `S F R P .`.
 
 **TCP log messages** (`net_log` in `tcp.c`):
 
-- `tcp N a.b.c.d:p: STATE -> STATE` is logged at level 4. In the kernel that is `LOG_TRACE`, so it needs `log=net:trace`, despite the `/* debug */` comment.
+- `tcp N a.b.c.d:p: STATE -> STATE` is logged at `LOG_DEBUG` (`log=net:debug`); the drop messages at `LOG_TRACE`. `net_log` takes kernel log levels; the host test maps `-v` to debug and `-vv` to trace.
 - "segment … outside window … ACK and drop" and "ack … beyond snd_max …" use level 5. In the kernel that is above `LOG_TRACE`, so they are never printed. They appear only in the host test with `-vv`.
 
 **Reading the counters:**
@@ -869,7 +871,6 @@ TCP flags print in the order `S F R P .`.
 - An out-of-order segment that carries a FIN loses the FIN, so the peer must retransmit it.
 - RSTs and SYNs are accepted anywhere in the window (no RFC 5961 challenge ACKs). ISNs come from a xorshift generator seeded from the timer (`net_random`), so they are predictable.
 - `TIME_WAIT` lasts only 2 s, and its timer is not restarted by a retransmitted FIN.
-- A segment rejected because our receive window is zero is dropped whole, including the ACK it carries. RFC 793 says ACKs and RSTs should still be processed. Recovery then relies on the peer's later pure ACKs (which are accepted at the window edge) or on retransmission.
 - Orphans in `FIN_WAIT_1`/`FIN_WAIT_2` keep accepting data nobody will read (Linux would reset).
 - `find_tcb` returns the first match in list order. A new connection with the same 4-tuple as a `TIME_WAIT` tcb (possible because `TIME_WAIT` ports can be rebound) is shadowed by the old one until it expires. Among several listeners on a port, the last one in the list wins, not the most specific.
 - Raw sockets are ICMP only, root only, and receive every ICMP packet (including our own outgoing echo requests on `lo`).
@@ -884,18 +885,16 @@ TCP flags print in the order `S F R P .`.
 
 **Known bugs and suspicious code**
 
-- **Karn's rule is not fully applied** (`tcp.c: retransmit_timeout`). The function clears `rtt_timing` and then calls `output()`, which immediately starts timing the *retransmitted* segment at `snd_una`. The next ACK yields an ambiguous sample and replaces the backed-off RTO, contrary to the "Karn: no samples from resends" comment.
-- **`abort_conn` sends its RST at `snd_nxt`**, not `snd_max`. After a go-back-N rewind, the peer may reject a RST below its `rcv_nxt` as out of window. This is the same class of bug as the one fixed in `send_ack`.
 - **Log levels in `tcp.c` do not match the kernel's:** 4 is `LOG_TRACE`, not debug, and 5 is never printed. If level 5 ever passed the threshold, `vklog`'s `"EWIDT"[level]` would index past the letters.
 - **The virtio driver's counters are not visible**: `rx_refill_failures` and `tx_queue_full` can only be read with GDB.
 
 ## Potential improvements
 
-1. **Apply Karn's rule after timeouts** — In `retransmit_timeout`, prevent `output()` from timing the retransmitted range: start timing only when `snd_nxt == snd_max` (new data), or keep a "no sample until `snd_max` is acknowledged" flag. Also keep the backed-off RTO until a valid sample arrives (RFC 6298 5.7). Impact: medium. Effort: small.
+1. **Apply Karn's rule after timeouts** — Done (timing only when `snd_nxt == snd_max`); still open: In `retransmit_timeout`, prevent `output()` from timing the retransmitted range: start timing only when `snd_nxt == snd_max` (new data), or keep a "no sample until `snd_max` is acknowledged" flag. Also keep the backed-off RTO until a valid sample arrives (RFC 6298 5.7). Impact: medium. Effort: small.
 2. **Send RSTs at `snd_max`** — Change `abort_conn` to use `snd_max`, as `send_ack` does, so resets after a rewind are not dropped by the peer. Add a host-test case that aborts during go-back-N. Impact: medium. Effort: small.
 3. **Reset orphans that receive new data** — An orphan in `FIN_WAIT_1`/`FIN_WAIT_2` that receives data nobody will read should answer with a RST, as Linux does. Impact: low. Effort: small.
-4. **Process ACKs on unacceptable segments when the window is zero** — Follow RFC 793/9293: when `rcv_space == 0`, still handle the ACK, window and RST fields of an otherwise valid segment. This avoids relying on retransmissions to learn ACKs while our buffer is full. Impact: medium. Effort: medium.
-5. **Align `net_log` levels with `enum log_level`** — Use `LOG_DEBUG` for state changes and `LOG_TRACE` for drop messages in the kernel, and map them in the host test. Today one message needs `net:trace` and the others can never be printed. Impact: low. Effort: small.
+4. **Process ACKs on unacceptable segments when the window is zero** — Done for a segment at `rcv_nxt` (see Input). The original proposal: Follow RFC 793/9293: when `rcv_space == 0`, still handle the ACK, window and RST fields of an otherwise valid segment. This avoids relying on retransmissions to learn ACKs while our buffer is full. Impact: medium. Effort: medium.
+5. **Align `net_log` levels with `enum log_level`** — Done.
 6. **Stop copying user data under `net_lock`** — In `sock_send`, copy each chunk from user space before taking `net_lock` (or into a larger staging buffer). Page faults then no longer block netd and every other socket. Impact: medium. Effort: small.
 7. **Fix socket-layer API gaps** — Implement `SO_RCVTIMEO` and `MSG_WAITALL`. Remove the never-written `s->error`, or start using it. Impact: medium. Effort: medium.
 8. **Fast recovery (NewReno) and SACK-less partial-ACK handling** — After fast retransmit, inflate `cwnd` per duplicate ACK and retransmit on partial ACKs (RFC 6582) instead of waiting for an RTO when several segments are lost in one window. The randomized host test can measure the effect. Impact: medium. Effort: medium.

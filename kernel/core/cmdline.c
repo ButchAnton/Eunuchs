@@ -14,12 +14,18 @@
  * warns about anything else (usually a typo that would otherwise be
  * silently ignored) and about values outside an option's choices, and the
  * option `help` prints this table. Keep it in sync with docs/DEBUGGING.md.
+ *
+ * A key given twice takes its last value, so `make test APPEND=...` can
+ * override a stage's options. A line too long for the buffers is cut, with
+ * a warning at boot (cmdline_check).
  */
 
-#define MAX_ARGS 32
+#define MAX_ARGS   64
+#define CMDLINE_MAX 1024        /* = sizeof(platform.bootargs) */
 
-static char raw[256];
-static char cmdline_buf[256];
+static char raw[CMDLINE_MAX];
+static char cmdline_buf[CMDLINE_MAX];
+static bool cut_bytes, cut_words;
 static char *words[MAX_ARGS];
 static int nwords;
 static char *init_words[MAX_ARGS];     /* after "--" */
@@ -30,6 +36,8 @@ void cmdline_init(const char *bootargs)
     strlcpy(raw, bootargs ? bootargs : "", sizeof(raw));
     strlcpy(cmdline_buf, raw, sizeof(cmdline_buf));
     nwords = ninit_words = 0;
+    cut_bytes = strlen(raw) >= sizeof(raw) - 1;    /* (the DTB copy is cut the same way) */
+    cut_words = false;
 
     char *p = cmdline_buf;
     bool for_init = false;
@@ -49,6 +57,8 @@ void cmdline_init(const char *bootargs)
             init_words[ninit_words++] = w;
         else if (!for_init && nwords < MAX_ARGS)
             words[nwords++] = w;
+        else
+            cut_words = true;
     }
 }
 
@@ -64,7 +74,7 @@ int cmdline_init_args(char **argv, int max)
 const char *cmdline_get(const char *key)
 {
     size_t klen = strlen(key);
-    for (int i = 0; i < nwords; i++) {
+    for (int i = nwords - 1; i >= 0; i--) {        /* the last one wins */
         if (strncmp(words[i], key, klen))
             continue;
         if (words[i][klen] == '\0')
@@ -133,6 +143,11 @@ static bool in_choices(const char *v, const char *choices)
 /* Warn about unknown options and bad values; `help` prints the table. */
 void cmdline_check(void)
 {
+    if (cut_bytes)
+        pr_warn("kernel command line longer than %d bytes: the rest is ignored\n", CMDLINE_MAX - 1);
+    if (cut_words)
+        pr_warn("kernel command line has more than %d words (options or init arguments): "
+                "the rest are ignored\n", MAX_ARGS);
     for (int i = 0; i < nwords; i++) {
         char key[32];
         const char *eq = strchr(words[i], '=');

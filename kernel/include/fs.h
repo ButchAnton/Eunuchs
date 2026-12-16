@@ -251,6 +251,8 @@ void tty_print(int (*print)(const char *fmt, ...));
 extern const struct chr_ops ptmx_ops, pts_ops;
 const char *tty_name(struct tty *tty);  /* "console", "ttypN"; "-" for NULL */
 bool pty_in_use(int n);
+void pty_owner(int n, u16 *uid, u16 *gid, u16 *mode);
+void pty_set_owner(int n, u16 uid, u16 gid, u16 mode);
 int tty_open_ctty(struct file *f);  /* /dev/tty */
 
 /* pipe.c */

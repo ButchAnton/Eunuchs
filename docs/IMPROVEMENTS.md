@@ -32,31 +32,15 @@ All of C1–C13 are fixed: see [1.6](#16-fixed-since-the-review).
 
 ### 1.4 Wrong behavior
 
-- **Signals:**
-  - `kill` of a running process waits for its next trap (no IPI).
-  - `SA_RESTART` restarts `nanosleep` for its full time.
-  - `SA_NOCLDSTOP` is ignored.
-  - A signal sent to a child in the middle of `fork` is lost (`signal_fork` clears pending).
-- **Init:** if init exits before `kinit` registers as its waiter, the kernel panics. Orphans of init are never reaped.
-- **TCP:**
-  - Karn's rule is defeated after a timeout (`retransmit_timeout` restarts RTT timing).
-  - RSTs are sent at `snd_nxt` instead of `snd_max`.
-  - ACK/RST information is dropped when our window is zero.
-  - ECONNRESET is reported as EPIPE, and `SO_ERROR` doesn't clear.
-- **Network logging:** `net_log` levels don't match the kernel's log levels (TCP state changes need `log=net:trace`; level 5 can't print).
-- **Terminal:** `TIOCSPGRP`/`TIOCSCTTY` are not validated; pseudo-terminal slaves are not given to their user (`grantpt` does nothing).
-- **Filesystem:**
-  - Pipes ignore `O_NONBLOCK`.
-  - `getdents64` truncates 59-byte names.
-  - `access()` uses effective ids.
-- **Profiler:**
-  - The real sampling rate is `HZ * (hz / HZ)`, but the requested rate is recorded (250 → 200 Hz).
-  - A failed dump leaves profiling off.
-  - User frames in other threads' backtraces are symbolized against the wrong program.
-- **Tests and build:**
-  - `make test APPEND=...` cannot override stage options (`cmdline_get` takes the first match), and the command line is silently cut at 32 words or 256 bytes.
-  - `fs.img` doesn't depend on the Makefile, and objects don't depend on compiler flags.
-- **Statistics:** many counters are updated without atomics on SMP (`tlb_shootdowns`, lock contentions, block statistics, `nb_live`, slab large-allocation counters), so they are approximate.
+All fixed: see [1.6](#16-fixed-since-the-review). The review's list was:
+- signals: `kill` of a running process, `SA_RESTART` and `nanosleep`, `SA_NOCLDSTOP`, a signal lost in `fork`;
+- init: exiting before its kernel waiter registered, unreaped orphans;
+- TCP: Karn's rule, the RST sequence number, ACK/RST information with a zero window, `shutdown` in SYN-SENT, ECONNRESET and `SO_ERROR`;
+- network log levels; terminal ioctls and pty ownership;
+- the filesystem: pipes and `O_NONBLOCK`, 59-byte names, `access`;
+- the profiler: its recorded rate, a failed dump, user frames of other threads;
+- the build and tests: boot option overrides and silent truncation, `fs.img` and compiler-flag dependencies;
+- statistics counters updated without atomics.
 
 ### 1.5 Documentation and code hygiene
 
@@ -108,6 +92,17 @@ The stale statements in `docs/` were fixed during the review; the comments in th
   - C12: `proc_spawn` unlinks the process before freeing it on failure.
   - C13: the FIN counts as acknowledged only when the ACK passes its sequence number. Testing this found that **simultaneous open never completed**: SYN-RECEIVED dropped the peer's SYN-ACK. It now completes the handshake, and a close in SYN-SENT or SYN-RECEIVED is deferred until the connection is established (RFC 9293). New host tests cover both and the persist timeout.
 
+- **Wrong behavior (1.4).**
+  - Already fixed when this round looked at them: `SA_NOCLDSTOP`; `nanosleep`'s deadline across a restart; `shutdown(SHUT_WR)` in SYN-SENT; ECONNRESET and a one-shot `SO_ERROR` (`tcp_take_error`); pipes and `O_NONBLOCK`; 59-byte names in `getdents64`; `access` with the real ids; the profiler's real rate and a failed dump restarting it.
+  - Signals: a signal to a process running on another CPU sends that CPU an IPI, so it is delivered at once. A forked child is listed (`proc_link`) only once it is complete, so no signal sent meanwhile is lost.
+  - Init: `proc_spawn(..., waited)` marks init as kernel-waited before it runs, so an init that exits at once no longer panics. When init itself exits, its zombie children are freed, and its live ones free themselves when they exit (`orphan`, `thread->free_after_exit`).
+  - TCP: Karn's rule holds after a timeout (only new data is timed); RSTs carry `snd_max`; with our window shut, a segment at `rcv_nxt` still has its ACK and RST processed. `net_log` takes kernel log levels (state changes at `log=net:debug`, drops at `trace`).
+  - Terminals: `TIOCSPGRP` wants a process group of the caller's session (`EINVAL`, `ESRCH`, `EPERM`); `TIOCSCTTY` refuses a terminal that is another live session's unless root steals it with argument 1. A pty slave belongs to the opener of `/dev/ptmx` (mode 0620); `chown` and `chmod` move it, `grantpt` gives it to the caller, and `login` and `sshd` give it to the user. Other `/dev` nodes refuse `chown` and `chmod` (`EPERM`).
+  - Backtraces of other threads look up user frames in that thread's program (`backtrace_print_thread`).
+  - Boot options: a key given twice takes its last value, so `make test APPEND=...` overrides a stage; the command line holds 1023 bytes and 64 words, with a warning at boot when it is cut.
+  - Build: objects depend on stamp files of their compiler flags (`build/.flags-kernel`, `.flags-user`), and the disk images on the Makefile.
+  - Statistics counters shared between CPUs use `STAT_ADD` (relaxed atomics).
+
 ## 2. Top recommendations
 
 Ranked by value for effort. The first group is mostly small fixes for the bugs above. The second makes future bugs cheaper to find. The third extends the system.
@@ -116,7 +111,7 @@ Ranked by value for effort. The first group is mostly small fixes for the bugs a
 
 | Rank | Improvement | Impact | Effort | Bugs |
 |---:|---|:-:|:-:|---|
-| 1 | Permission checks: `kill` and `SYS_debug` done (see 1.6); `TIOCSCTTY`/`TIOCSPGRP` still to do | H | S | S1, S4 |
+| 1 | Permission checks: `kill`, `SYS_debug`, `TIOCSCTTY`/`TIOCSPGRP`: done, see 1.6 | H | S | S1, S4 |
 | 2 | Exec from the already-checked inode; harden the ELF parser and symbolizer: done, see 1.6 | H | S | S2, S3 |
 | 3 | One lock order for transactions (`fs_begin_op` before `ilock` everywhere): done, see 1.6 | H | S | H1 |
 | 4 | Make double frees of coalesced pages detectable (poison and flag every page of a free block): done, see 1.6 | H | S | C1 |
@@ -132,7 +127,7 @@ Ranked by value for effort. The first group is mostly small fixes for the bugs a
 | Rank | Improvement | Impact | Effort |
 |---:|---|:-:|:-:|
 | 11 | Turn hangs into failures: per-test watchdog in `ktest_run`, bounded loops in user tests and stress, overall stage time limits | H | S |
-| 12 | Stage and test selection: `run_tests.py --only/--from/--list`, `utest=only:<prefix>`, let `APPEND` override stage options | H | M |
+| 12 | Stage and test selection: `run_tests.py --only/--from/--list`, `utest=only:<prefix>`, let `APPEND` override stage options (done: `--only`, `APPEND`) | H | M |
 | 13 | Propagate I/O errors through the buffer cache and log; add virtio flushes and a per-file `fsync` | H | M |
 | 14 | Wider deadlock detection: hung-thread reports for wait queues and semaphores (not just mutexes), a held-mutex check at `thread_exit`, a soft-lockup detector | H | M |
 | 15 | Fault-injection coverage like `net.drop` for the disk (`blk.fail=`), allocators (`kmalloc.fail=`) and log size, run in CI | M | M |
@@ -159,7 +154,7 @@ Patterns that showed up in several independent reviews. Fixing them as patterns,
    - the ARP and lockdep class tables.
 
    Several of these drop data with no message; a dropped reserved region could even hand firmware memory to the allocator. A `WARN_ONCE`-style helper that reports the first truncation per site would make all of them visible at boot or at first use.
-2. **Statistics without synchronization.** Counters are updated from several CPUs without atomics. A tiny `stat_inc()` (relaxed atomic add), or per-CPU counters summed on read, fixes them all at once.
+2. **Statistics without synchronization.** Counters were updated from several CPUs without atomics; `STAT_ADD` (a relaxed atomic add in `types.h`) now covers the known ones. New shared counters should use it.
 3. **Missing privilege checks around debugging features.** The debug system call, `DBG_FSCRASH` and semihosting dumps are all reachable from any user. One rule ("debug operations that affect the machine require euid 0") plus a check in `do_debug` covers them.
 4. **Error paths that are rarely exercised.** Failure paths that leak memory, leave dangling list entries or report the wrong errno: `start_cpu`, `proc_spawn`, `virtq_init`, `vma_unmap`, `copy_strv`, and `KT_ASSERT` returning without cleanup. Fault injection (recommendation 15) would exercise them.
 5. **Documentation drift.** The reviews found about a dozen stale comments. A short "invariants and assumptions" block at the top of each source file, kept in sync with the subsystem documents, and a docs review step in `make ci` would help (for example, grepping the docs for file and function names that no longer exist).
@@ -214,14 +209,12 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Smaller items: fix the `start_cpu` failure path; validate `kthread_bind`; a time-based spin timeout; mutex fairness; print hung reports without holding `sched_lock`.
 
 ### [Processes and signals](subsystems/05-processes-and-signals.md#potential-improvements)
-- Fix the fork visibility window (M/S).
-- Fix init waiting and the reaping of init's orphans (M/S).
 - Explicit restart state (M/S).
 - Interrupts on during fatal faults (M/S).
-- SIGCHLD and orphaned-group semantics: `SA_NOCLDSTOP`, `WCONTINUED`, SIGHUP (M/M).
+- SIGCHLD and orphaned-group semantics: `WCONTINUED`, SIGHUP (M/M).
 - Complete TTY job control (M/M).
 - Shared program text instead of one 4 MiB `kmalloc` per image (M/L).
-- Smaller items: an IPI so signals reach running targets promptly; a pid hash with pid reuse; `setresuid`; `sigaltstack` and `SA_SIGINFO`.
+- Smaller items: a pid hash with pid reuse; `setresuid`; `sigaltstack` and `SA_SIGINFO`.
 
 ### [Filesystems](subsystems/06-filesystems.md#potential-improvements)
 - Go read-only on I/O errors (H/M).
@@ -242,22 +235,18 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Export the driver counters (M/S).
 - virtqueue config generation, reset wait (M/S).
 - Per-request block completion (M/S).
-- TTY ioctl validation (M/S).
 - Interrupt-driven, buffered UART output (M/M).
 - Line-discipline ktests (M/S).
 - Smaller items: `/dev/diskN` for every disk; `EVENT_IDX` and batched kicks; scatter-gather I/O; a driver registry.
 
 ### [Networking](subsystems/08-networking.md#potential-improvements)
-- Karn's rule after timeouts (M/S).
-- RST at `snd_max` (M/S).
 - An orphan lifetime limit (M/S).
 - No `copy_from_user` under `net_lock` (M/S).
-- ACK processing with a zero window (M/M).
 - Socket API gaps: `SHUT_WR`, `SO_ERROR`, `FIONREAD`, `SO_RCVTIMEO` (M/M).
 - NewReno (M/M).
 - Delayed ACKs and Nagle (M/M).
 - Window scaling (M/M).
-- Smaller items: align log levels; generate and honor ICMP errors; buffer-health counters; better demultiplexing and TIME_WAIT reuse; RFC 6528 initial sequence numbers and RFC 5961 challenge ACKs; dead code.
+- Smaller items: generate and honor ICMP errors; buffer-health counters; better demultiplexing and TIME_WAIT reuse; RFC 6528 initial sequence numbers and RFC 5961 challenge ACKs; dead code.
 
 ### [Debugging internals](subsystems/09-debugging-internals.md#potential-improvements)
 - Self-describing trace dumps (M/S).
@@ -267,7 +256,7 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - `make gdb-check` (M/M).
 - A ring mode for the profiler (M/M).
 - Per-test timing and leak checks in `ktest` (M/M).
-- Smaller items: profiler rate and dump fixes; user symbolization per process; full trace dumps while stopped; semihosting in replays; a sorted symbol index.
+- Smaller items: full trace dumps while stopped; semihosting in replays; a sorted symbol index.
 
 ### [User space](subsystems/10-user-space.md#potential-improvements)
 - A malloc with real checks: delayed reuse, checked poison, canaries (H/M).
@@ -311,9 +300,7 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - A per-test `utest` filter (M/S).
 - Overall time limits and fsck after the interactive and network stages (M/S).
 - A cleanup-aware `KT_ASSERT` (M/S).
-- Stamp files so flag and file-list changes trigger rebuilds (M/S).
 - Machine-readable results (M/S).
-- `APPEND` overrides stage options (M/S).
 - A test stage with a second (home) disk (M/S).
 - Smaller items: unique scratch paths; owners and modes for files in mkfs specs; host tests that don't need the cross toolchain.
 

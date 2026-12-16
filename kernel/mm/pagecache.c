@@ -146,14 +146,14 @@ struct page *pc_get_spare(struct inode *ip, u64 index, bool *major, int *err, st
         *major = false;
     struct page *pg = pc_find(ip->sb, ip->ino, index);
     if (pg) {
-        vmc.cache_hits++;
+        STAT_ADD(vmc.cache_hits, 1);
         return pg;
     }
     if (spare && !*spare) {
         *err = -EAGAIN;                 /* the caller allocates without its locks */
         return NULL;
     }
-    vmc.cache_misses++;
+    STAT_ADD(vmc.cache_misses, 1);
     if (spare) {
         pg = *spare;
         *spare = NULL;
@@ -290,7 +290,7 @@ static int write_page(struct page *pg, bool lock_wait)
                 page_set_flag(pg, PG_DIRTY);
                 r = w < 0 ? (int)w : -EIO;
             } else {
-                vmc.writebacks++;
+                STAT_ADD(vmc.writebacks, 1);
                 trace(writeback, ip->ino, pg->cache.index, len);
             }
         }
@@ -359,7 +359,7 @@ unsigned long pc_shrink(unsigned long want, bool may_write)
             bool sw = pg->flags & PG_SWAPCACHE;
             u32 slot = (u32)pg->cache.index;
             if (sw && swap_count(slot) == 1) {
-                vmc.swap_out_skipped++;             /* no PTE needs the slot: just drop it */
+                STAT_ADD(vmc.swap_out_skipped, 1);             /* no PTE needs the slot: just drop it */
             } else if (pg->flags & PG_DIRTY) {
                 if (sw || may_write) {
                     page_get(pg);

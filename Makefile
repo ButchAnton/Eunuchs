@@ -59,6 +59,15 @@ UCFLAGS := -march=rv64gc -mabi=lp64d -mcmodel=medany \
            -nostdinc -isystem $(GCC_INC) -fno-pic -fno-stack-protector \
            -fno-omit-frame-pointer -g -O1 -Wall -Wextra -Werror -std=gnu11 \
            -Iuser/include -Ilib/include -DFMT_FLOAT
+# Objects depend on the flags they were compiled with: a stamp file holds
+# each set and is rewritten only when it changes, so editing CFLAGS or
+# UCFLAGS (or passing them on the command line) rebuilds what they affect.
+KFLAGS_STAMP := $(BUILD)/.flags-kernel
+UFLAGS_STAMP := $(BUILD)/.flags-user
+flagstamp = $(shell mkdir -p $(BUILD) && printf '%s\n' '$(2)' | cmp -s - $(1) || printf '%s\n' '$(2)' > $(1))
+$(call flagstamp,$(KFLAGS_STAMP),$(CFLAGS))
+$(call flagstamp,$(UFLAGS_STAMP),$(UCFLAGS))
+
 # libc: crt0 first, then every other user/lib source, and the printf and
 # string code shared with the kernel.
 ULIB    := $(BUILD)/user/lib/crt0.o \
@@ -223,22 +232,22 @@ $(BUILD)/ksyms0.o $(BUILD)/ksyms.o: $(BUILD)/%.o: $(BUILD)/%.S
 
 # --- User programs and the initrd (rules before the generic kernel ones) ---
 
-$(BUILD)/user/lib/printf.o: lib/printf.c
+$(BUILD)/user/lib/printf.o: lib/printf.c $(UFLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(call msg,UCC,$<)
 	$(Q)$(CC) $(UCFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/user/lib/string.o: lib/string.c
+$(BUILD)/user/lib/string.o: lib/string.c $(UFLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(call msg,UCC,$<)
 	$(Q)$(CC) $(UCFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/user/%.o: user/%.c
+$(BUILD)/user/%.o: user/%.c $(UFLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(call msg,UCC,$<)
 	$(Q)$(CC) $(UCFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/user/%.o: user/%.S
+$(BUILD)/user/%.o: user/%.S $(UFLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(call msg,UAS,$<)
 	$(Q)$(CC) $(UCFLAGS) -D__ASSEMBLY__ -c $< -o $@
@@ -255,7 +264,7 @@ $(BUILD)/user/bin/%: $(BUILD)/user/bin/%.o $(ULIB) $(ULIBA) user/user.ld
 	$(call msg,ULD,$@)
 	$(Q)$(CC) $(UCFLAGS) -nostdlib -static -T user/user.ld -o $@ $< $(ULINK)
 
-$(BUILD)/user/multi/%.o: user/bin/%.c
+$(BUILD)/user/multi/%.o: user/bin/%.c $(UFLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(call msg,UCC,$<)
 	$(Q)$(CC) $(UCFLAGS) -MMD -MP -c $< -o $@
@@ -390,7 +399,8 @@ mkdisk = rm -f $(1).new && $(EUDISK) create $(1).new $(DISK_LAYOUT) > /dev/null 
 	mv -f $(1).new $(1)
 
 DISK_DEPS = $(EUDISK) $(BUILD)/kernel.boot $(patsubst $(BUILD)/user/bin/%,$(BUILD)/user/stripped/%,$(UPROGS)) \
-            user/etc/* user/www/* $(SYS_FILES) $(USR_SRC) $(EU_SRC) $(MAN_PAGES)
+            user/etc/* user/www/* $(SYS_FILES) $(USR_SRC) $(EU_SRC) $(MAN_PAGES) \
+            Makefile    # (it lists what goes in, with modes)
 
 # The tests' image: made afresh whenever anything in it changes.
 $(FSIMG): $(DISK_DEPS)
@@ -439,12 +449,12 @@ user: $(UPROGS)
 
 # --- Kernel objects ---
 
-$(BUILD)/%.o: %.c
+$(BUILD)/%.o: %.c $(KFLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(call msg,CC,$<)
 	$(Q)$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/%.o: %.S
+$(BUILD)/%.o: %.S $(KFLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(call msg,AS,$<)
 	$(Q)$(CC) $(ASFLAGS) -MMD -MP -c $< -o $@

@@ -255,6 +255,10 @@ static struct {
 /* In the child: become the user, with a fresh environment. */
 static void become(const struct user *u, const char *tty)
 {
+    if (tty) {                          /* the command's pseudo-terminal is the user's */
+        chown(tty, u->uid, u->gid);
+        chmod(tty, 0620);
+    }
     if (initgroups(u->name, u->gid) < 0 || setgid(u->gid) < 0 || setuid(u->uid) < 0) {
         fprintf(stderr, "sshd: cannot become %s\n", u->name);
         _exit(1);

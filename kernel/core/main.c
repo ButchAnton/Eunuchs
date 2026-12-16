@@ -86,7 +86,7 @@ static void kinit(void *arg)
         /* utest=<args> passes one argument to utests (e.g. persist-check). */
         const char *uarg = cmdline_get("utest");
         char *argv[] = { "init", "-1", "/bin/utests", *uarg ? (char *)uarg : NULL, NULL };
-        struct proc *p = proc_spawn("/bin/init", argv);
+        struct proc *p = proc_spawn("/bin/init", argv, true);
         int status = p ? proc_wait_kernel(p) : -1;
         pr_info("user tests finished with status %#x\n", status);
         failed += status != 0;
@@ -110,7 +110,7 @@ static void kinit(void *arg)
     argv[0] = (char *)init;
     argv[1 + cmdline_init_args(argv + 1, ARRAY_SIZE(argv) - 2)] = NULL;
     pr_info("boot complete; starting %s (Ctrl-] enters the debug monitor)\n", init);
-    if (!proc_spawn(init, argv))
+    if (!proc_spawn(init, argv, false))
         panic("cannot start %s", init);
 }
 

@@ -56,4 +56,8 @@ typedef int64_t i64;
 #define likely(x)         __builtin_expect(!!(x), 1)
 #define unlikely(x)       __builtin_expect(!!(x), 0)
 
+/* A statistics counter updated from several CPUs: exact, but unordered. */
+#define STAT_ADD(x, n)    __atomic_fetch_add(&(x), (n), __ATOMIC_RELAXED)
+#define STAT_SUB(x, n)    __atomic_fetch_sub(&(x), (n), __ATOMIC_RELAXED)
+
 #endif

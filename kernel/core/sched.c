@@ -272,6 +272,7 @@ static void free_thread(struct thread *t)
     memcpy(name_cache[i].name, t->name, sizeof(name_cache[i].name));
     spin_unlock_irqrestore(&sched_lock, flags);
     kstack_free(t->kstack);
+    kfree(t->free_after_exit);
     kfree(t);
 }
 
@@ -839,11 +840,11 @@ void hung_thread_check(void)
     pr_warn("  owner: %s%d (%s), locked at %s\n", o ? "thread " : "none? ", o ? o->tid : -1,
             o ? o->name : "-", site);
     pr_warn("  waiter backtrace:\n");
-    backtrace_print(log_warn_print, hung->ctx.ra, hung->ctx.s[0]);
+    backtrace_print_thread(log_warn_print, hung->ctx.ra, hung->ctx.s[0], hung);
     if (o && o != current && !o->on_cpu) {
         pr_warn("  owner backtrace (state %s%s%s):\n", thread_state_name(o->state),
                 o->wait_what ? ", waiting on " : "", o->wait_what ? o->wait_what : "");
-        backtrace_print(log_warn_print, o->ctx.ra, o->ctx.s[0]);
+        backtrace_print_thread(log_warn_print, o->ctx.ra, o->ctx.s[0], o);
     } else if (o) {
         pr_warn("  owner is running on cpu%d\n", o->cpu);
     }
@@ -1040,12 +1041,12 @@ int thread_backtrace(print_fn print, int tid)
         print("  (exited)\n");
     } else if (running_now(t) && cpus[t->cpu].stopped) {
         print("  (running on cpu%d, stopped at:)\n", t->cpu);
-        backtrace_print(print, cpus[t->cpu].stop_pc, cpus[t->cpu].stop_fp);
+        backtrace_print_thread(print, cpus[t->cpu].stop_pc, cpus[t->cpu].stop_fp, t);
     } else if (running_now(t)) {
         print("  (running on cpu%d right now: no saved context)\n", t->cpu);
     } else {
         /* Saved context: pc = where context_switch will return. */
-        backtrace_print(print, t->ctx.ra, t->ctx.s[0]);
+        backtrace_print_thread(print, t->ctx.ra, t->ctx.s[0], t);
     }
     spin_unlock_debug(&sched_lock, locked, flags);
     return 0;

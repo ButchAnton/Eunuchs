@@ -111,6 +111,7 @@ struct pty {
     struct tty tty;
     int n;                      /* /dev/ttypN */
     bool used, master, locked;
+    u16 uid, gid, mode;         /* the slave's owner: the opener of /dev/ptmx (chown moves it) */
     int slaves;                 /* open files on the slave side */
     bool slave_opened;          /* (the master reads EIO once the last is closed) */
     u8 out[NPTY_BUF];
@@ -648,7 +649,7 @@ static int process_char(struct tty *tty, char c)
 static void after_input(struct tty *tty, int sig, int sigpgrp, int winch)
 {
     if (sig) {
-        tty->sigs++;
+        STAT_ADD(tty->sigs, 1);
         trace(tty_signal, sig, sigpgrp, 0);
         if (sigpgrp)
             signal_send_pgrp(sigpgrp, sig, 0);
@@ -864,7 +865,7 @@ static long tty_write(struct file *f, const void *buf, size_t n, bool user)
         tty_kick(tty);
         done += c;
     }
-    tty->out += n;
+    STAT_ADD(tty->out, n);
     return n;
 }
 
@@ -970,6 +971,11 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
             return -EFAULT;
         if (!p || p->ctty != tty || p->sid != tty->sid)
             return -ENOTTY;
+        if (pgrp <= 0)
+            return -EINVAL;
+        int r = proc_pgrp_check(pgrp, p->sid);     /* a group of our own session */
+        if (r)
+            return r;
         tty->pgrp = pgrp;
         return 0;
     }
@@ -978,8 +984,18 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
             return -ENOTTY;
         return copy_to_user(arg, &tty->sid, sizeof(int));
     case TIOCSCTTY:
-        if (!p || p->sid != p->pid)
+        /*
+         * A session leader without a terminal takes one that is no other
+         * live session's, unless root steals it (arg 1): its old session
+         * loses it.
+         */
+        if (!p || p->sid != p->pid || (p->ctty && p->ctty != tty))
             return -EPERM;
+        if (tty->sid && tty->sid != p->sid && proc_session_alive(tty->sid)) {
+            if (p->euid != 0 || (uintptr_t)arg != 1)
+                return -EPERM;
+            proc_drop_ctty(tty, tty->sid);
+        }
         p->ctty = tty;
         tty->sid = p->sid;
         tty->pgrp = p->pgid;
@@ -1147,6 +1163,10 @@ static int ptm_open(struct file *f)
             continue;
         pty_reset(pt);
         pt->used = pt->master = true;
+        struct proc *p = current_proc();
+        pt->uid = p ? p->uid : 0;               /* as devpts: the slave is the opener's */
+        pt->gid = p ? p->gid : 0;
+        pt->mode = 0620;
         spin_unlock_irqrestore(&pty_lock, flags);
         f->priv = &pt->tty;
         return 0;
@@ -1280,6 +1300,21 @@ static void ptm_close(struct file *f)
 }
 
 /* /dev/ttypN (devfs keeps N in the inode). */
+/* The slave's owner and mode, for devfs (stat, chown, chmod). */
+void pty_owner(int n, u16 *uid, u16 *gid, u16 *mode)
+{
+    unsigned long flags = spin_lock_irqsave(&pty_lock);
+    *uid = ptys[n].uid, *gid = ptys[n].gid, *mode = ptys[n].mode;
+    spin_unlock_irqrestore(&pty_lock, flags);
+}
+
+void pty_set_owner(int n, u16 uid, u16 gid, u16 mode)
+{
+    unsigned long flags = spin_lock_irqsave(&pty_lock);
+    ptys[n].uid = uid, ptys[n].gid = gid, ptys[n].mode = mode;
+    spin_unlock_irqrestore(&pty_lock, flags);
+}
+
 static int pts_open(struct file *f)
 {
     struct pty *pt = &ptys[f->ip->u.data[0] % NPTY];

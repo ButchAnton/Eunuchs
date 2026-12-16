@@ -183,7 +183,7 @@ int swap_write(u32 slot, struct page *pg)
     int r = blk_rw(swap_vol, (u64)slot * SECTORS_PER_SLOT, page_to_va(pg), PAGE_SIZE, true);
     trace(swap_out, slot, page_to_pa(pg), r);
     if (!r)
-        vmc.swap_outs++;
+        STAT_ADD(vmc.swap_outs, 1);
     return r;
 }
 
@@ -194,7 +194,7 @@ int swap_read(u32 slot, struct page *pg)
     int r = blk_rw(swap_vol, (u64)slot * SECTORS_PER_SLOT, page_to_va(pg), PAGE_SIZE, false);
     trace(swap_in, slot, page_to_pa(pg), r);
     if (!r)
-        vmc.swap_ins++;
+        STAT_ADD(vmc.swap_ins, 1);
     return r;
 }
 

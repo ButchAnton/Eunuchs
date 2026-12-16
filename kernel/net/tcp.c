@@ -32,6 +32,7 @@
 
 #ifdef NET_HOST_TEST
 #include <string.h>
+enum { LOG_DEBUG = 3, LOG_TRACE = 4 };  /* as printk.h */
 #else
 #include <kstring.h>
 #include <printk.h>
@@ -165,7 +166,7 @@ static void set_state(struct tcb *t, enum tcp_state s)
 {
     if (t->state == s)
         return;
-    net_log(4 /* debug */, "tcp %u %u.%u.%u.%u:%u: %s -> %s\n", t->id, t->raddr >> 24,
+    net_log(LOG_DEBUG, "tcp %u %u.%u.%u.%u:%u: %s -> %s\n", t->id, t->raddr >> 24,
             (t->raddr >> 16) & 255, (t->raddr >> 8) & 255, t->raddr & 255, t->rport,
             tcp_state_name(t->state), tcp_state_name(s));
     tcp_trace_state(t, t->state, s);
@@ -358,7 +359,8 @@ static void output(struct tcb *t)
         i32 usable = (i32)(t->snd_una + wnd - t->snd_nxt);
         if (avail && usable > 0) {
             u32 n = min32(min32(avail, (u32)usable), t->mss);
-            if (!t->rtt_timing) {
+            /* Karn: time only new data, never a resend after a timeout */
+            if (!t->rtt_timing && t->snd_nxt == t->snd_max) {
                 t->rtt_timing = true;
                 t->rtt_seq = t->snd_nxt;
                 t->rtt_start = net_now_ms();
@@ -518,7 +520,7 @@ static void abort_conn(struct tcb *t, int err, bool send_rst)
 {
     if (send_rst && t->state != TCP_CLOSED && t->state != TCP_LISTEN &&
         t->state != TCP_SYN_SENT && t->state != TCP_TIME_WAIT)
-        send_segment(t, t->snd_nxt, TCP_RST | TCP_ACK, 0);
+        send_segment(t, t->snd_max, TCP_RST | TCP_ACK, 0);   /* snd_nxt may be rewound */
     t->error = err;
     t->rexmit_at = 0;
     set_state(t, TCP_CLOSED);
@@ -973,6 +975,14 @@ void tcp_input(struct netbuf *nb)
         ok = wnd && ((SEQ_GEQ(seq, t->rcv_nxt) && SEQ_LT(seq, t->rcv_nxt + wnd)) ||
                      (SEQ_GEQ(seq + seglen - 1, t->rcv_nxt) &&
                       SEQ_LT(seq + seglen - 1, t->rcv_nxt + wnd)));
+    /*
+     * With our window shut, nothing is acceptable, but a segment at rcv_nxt
+     * still carries a valid ACK (and RST) that must be processed (RFC 9293
+     * 3.10.7.4): a peer probing a zero window would otherwise never see our
+     * ACKs or window updates. receive_data drops its data and ACKs.
+     */
+    if (!ok && wnd == 0 && seq == t->rcv_nxt)
+        ok = true;
     if (!ok && t->state == TCP_SYN_RCVD && (flags & TCP_SYN) && seq == t->irs) {
         if ((flags & TCP_ACK) && ack == t->iss + 1) {
             /* Simultaneous open: the peer's SYN-ACK acknowledges our SYN.
@@ -985,7 +995,7 @@ void tcp_input(struct netbuf *nb)
         goto out;
     }
     if (!ok) {
-        net_log(5, "tcp %u: segment seq %u len %u outside window [%u, +%u): ACK and drop\n",
+        net_log(LOG_TRACE, "tcp %u: segment seq %u len %u outside window [%u, +%u): ACK and drop\n",
                 t->id, seq, seglen, t->rcv_nxt, wnd);
         /* Say where we are; but not in reply to a bare ACK (no ACK ping-pong). */
         if (!(flags & TCP_RST) && seglen)
@@ -1028,7 +1038,7 @@ void tcp_input(struct netbuf *nb)
         }
     }
     if (SEQ_GT(ack, t->snd_max)) {
-        net_log(5, "tcp %u: ack %u beyond snd_max %u: drop\n", t->id, ack, t->snd_max);
+        net_log(LOG_TRACE, "tcp %u: ack %u beyond snd_max %u: drop\n", t->id, ack, t->snd_max);
         send_ack(t);                            /* acks something we never sent */
         goto out;
     }

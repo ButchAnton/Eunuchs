@@ -80,6 +80,7 @@ u16 l4_cksum(u32 src, u32 dst, u8 proto, const void *seg, u32 len);
 int ip_output(u32 src, u32 dst, u8 proto, struct netbuf *nb);  /* consumes nb */
 u64 net_now_ms(void);
 u32 net_random(void);
+/* level is a kernel log level (LOG_DEBUG, LOG_TRACE: see printk.h), for log=net:LEVEL */
 void net_log(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void *kmalloc(size_t size);
 void *kzalloc(size_t size);

@@ -292,7 +292,7 @@ The order matters; each step relies on the ones before it.
 
 ### 5. Command line (`cmdline.c`)
 
-- `cmdline_init(bootargs)` copies into `raw` and `cmdline_buf`, then splits `cmdline_buf` on whitespace (`kisspace`) into at most 32 words, and up to 32 more after a lone `--` (`init_words`: `cmdline_get` and `cmdline_check` never see them). Words past 32 are dropped without a warning.
+- `cmdline_init(bootargs)` copies into `raw` and `cmdline_buf` (1024 bytes, as `platform.bootargs`), then splits `cmdline_buf` on whitespace (`kisspace`) into at most 64 words, and up to 64 more after a lone `--` (`init_words`: `cmdline_get` and `cmdline_check` never see them). A longer line or more words are cut, and `cmdline_check` warns about it at boot. `cmdline_get` returns the *last* word with the key, so a later option overrides an earlier one (`make test APPEND=...` relies on this).
 - `cmdline_get(key)` returns, for the **first** word that equals `key` or starts with `key=`: `""` for a bare flag, the text after `=` otherwise, or `NULL` if no word matches. Prefixes do not match: `cmdline_has("pan")` is false for `panic=shutdown` (tested in `test_debug.c: cmdline`).
 - `cmdline_check()` looks every word's key (truncated to 31 characters) up in `options[]`. Unknown keys produce `unknown boot option '%s' ignored (boot with 'help' for the list)`. For options with `choices`, a value not in the list produces `boot option %s: '%s' is not one of %s`. Values of options without `choices` (numbers, paths) are not checked here. With `help`, the whole table is printed at `LOG_INFO`.
 

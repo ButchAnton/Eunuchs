@@ -58,6 +58,40 @@ int main(void)
     CHECK(ttyname(s) && !strcmp(ttyname(s), name));
     struct stat st;
     CHECK(stat(name, &st) == 0 && S_ISCHR(st.st_mode));
+    /* The slave is its opener's, mode 0620; chown moves it; fixed nodes refuse. */
+    CHECK(st.st_uid == getuid() && (st.st_mode & 0777) == 0620);
+    CHECK(chown(name, 1000, 1000) == 0 && stat(name, &st) == 0 && st.st_uid == 1000);
+    CHECK(chmod("/dev/null", 0600) < 0 && errno == EPERM);
+
+    /* TIOCSCTTY and TIOCSPGRP check what they are given. */
+    pid_t kid = fork();
+    if (kid == 0) {
+        int bad = 0;
+        setsid();
+        bad |= ioctl(s, TIOCSCTTY, 0) != 0;
+        int pg = -5;
+        bad |= (ioctl(s, TIOCSPGRP, &pg) == 0 || errno != EINVAL) << 1;
+        pg = 99999;
+        bad |= (ioctl(s, TIOCSPGRP, &pg) == 0 || errno != ESRCH) << 2;
+        pg = 1;                         /* init's group: another session */
+        bad |= (ioctl(s, TIOCSPGRP, &pg) == 0 || errno != EPERM) << 3;
+        pg = getpgrp();
+        bad |= (ioctl(s, TIOCSPGRP, &pg) != 0) << 4;
+        pid_t k2 = fork();
+        if (k2 == 0) {                  /* another session may not take it */
+            setsid();
+            _exit(ioctl(s, TIOCSCTTY, 0) == 0 || errno != EPERM);
+        }
+        int st2 = 0;
+        waitpid(k2, &st2, 0);
+        bad |= (st2 != 0) << 5;
+        _exit(bad);
+    }
+    int kst = -1;
+    CHECK(waitpid(kid, &kst, 0) == kid);
+    if (kst != 0)
+        printf("ctty checks: %#x\n", kst);
+    CHECK(kst == 0);
 
     /* the master types a line: the slave reads it, the master sees the echo */
     CHECK(write(m, "hello\r", 6) == 6);

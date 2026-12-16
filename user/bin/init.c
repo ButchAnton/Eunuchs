@@ -76,7 +76,7 @@ static pid_t start(char **argv, int how)
         if (how != SAME_SESSION)
             setsid();                       /* (no controlling terminal) */
         if (how == LOGIN_SESSION) {
-            ioctl(0, TIOCSCTTY, 0);         /* the console is this session's */
+            ioctl(0, TIOCSCTTY, 1);         /* the console is this session's (1: take it from init's) */
             tcsetpgrp(0, getpid());
         }
         if (how == NO_TERMINAL) {

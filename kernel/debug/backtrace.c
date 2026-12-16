@@ -31,11 +31,10 @@ int backtrace_collect(uintptr_t fp, uintptr_t *pcs, int max)
 
 /* A return address follows the call; symbolize ra - 1 so noreturn calls at a
  * function's very end resolve to the caller, then report the offset of ra. */
-static void format_return(char *buf, size_t size, uintptr_t ra)
+static void format_return(char *buf, size_t size, uintptr_t ra, struct proc *p)
 {
     uintptr_t off;
     const char *name = ksym_lookup(ra - 1, &off);
-    struct proc *p = current_proc();
     if (!name && ra < USER_TOP && p && p->image) {
         /* A frame in user space (backtraces through a syscall). */
         name = elf_symbolize(p->image, p->image_size, ra - 1, &off);
@@ -50,8 +49,10 @@ static void format_return(char *buf, size_t size, uintptr_t ra)
         ksnprintf(buf, size, "%#lx", (unsigned long)ra);
 }
 
-void backtrace_print(print_fn print, uintptr_t pc, uintptr_t fp)
+/* t's stack: user frames are looked up in t's program, not the current one. */
+void backtrace_print_thread(print_fn print, uintptr_t pc, uintptr_t fp, struct thread *t)
 {
+    struct proc *p = t ? t->proc : NULL;
     uintptr_t pcs[BACKTRACE_MAX];
     char sym[96];
 
@@ -60,7 +61,7 @@ void backtrace_print(print_fn print, uintptr_t pc, uintptr_t fp)
 
     int n = backtrace_collect(fp, pcs, BACKTRACE_MAX - 1);
     for (int i = 0; i < n; i++) {
-        format_return(sym, sizeof(sym), pcs[i]);
+        format_return(sym, sizeof(sym), pcs[i], p);
         print("  #%-2d %016lx  %s\n", i + 1, (unsigned long)pcs[i], sym);
         /* Collapse runs of identical frames (recursion). */
         int j = i;
@@ -73,6 +74,11 @@ void backtrace_print(print_fn print, uintptr_t pc, uintptr_t fp)
     }
     if (n == BACKTRACE_MAX - 1)
         print("  ... (truncated)\n");
+}
+
+void backtrace_print(print_fn print, uintptr_t pc, uintptr_t fp)
+{
+    backtrace_print_thread(print, pc, fp, current);
 }
 
 void backtrace_here(print_fn print)

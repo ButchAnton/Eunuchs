@@ -34,7 +34,7 @@ struct platform_info {
     } reserved[8];          /* /reserved-memory children and /memreserve/ */
     int nreserved;
     char model[64];
-    char bootargs[256];
+    char bootargs[1024];            /* = CMDLINE_MAX in cmdline.c */
 };
 
 extern struct platform_info platform;

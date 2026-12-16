@@ -397,7 +397,7 @@ This works because `.ksyms` is the last section in `kernel.ld`. Its size changes
 - **`backtrace_print(print, pc, fp)`** prints `#0 pc` and then up to `BACKTRACE_MAX - 1` (31) return addresses. Each return address goes through `format_return`, which:
   - symbolizes `ra - 1`, so a call to a noreturn function at the very end of a function resolves to the caller;
   - prints the offset of `ra` itself;
-  - for an address below `USER_TOP` with no kernel symbol, tries `elf_symbolize` on `current_proc()->image` and prints `[user <name>] func+off`.
+  - for an address below `USER_TOP` with no kernel symbol, tries `elf_symbolize` on the image of the thread being unwound (`backtrace_print_thread`; `backtrace_print` uses the current thread) and prints `[user <name>] func+off`.
 
   Three or more identical consecutive PCs are collapsed into a single `... frame repeated N more times (recursion)` line. If the walk hits the limit, `... (truncated)` is printed.
 - **`backtrace_here(print)`** starts at the *caller* of `backtrace_here`. It reads the caller's fp from `current_fp() - 16` and uses `__builtin_return_address(0) - 2` as the pc. `panic()` uses the same trick for the same reason: `ra` itself may lie past the end of a function that calls a noreturn function.
@@ -662,7 +662,6 @@ How to debug the debugging tools themselves, and the failure modes to expect:
 - **The two trace decoders disagree.** `eutrace.py` lacks the `_ip`, `tcp_*`, `proto`, `cpu` and `ipi` formats that `trace.c: fmt_arg` has, so `net_rx`, `tcp_state`, `ipi_send` and others show raw hex on the host. Its `str` decoding also only resolves strings stored in the kernel ELF.
 - **The profiler cannot see code running with interrupts off.** There is no NMI on this platform. Such time is charged to the instruction where interrupts are re-enabled.
 - **Profile buffers never wrap.** Once 2 MiB per CPU are used, every new sample is dropped. The in-kernel report caps the tables at 256 functions and 64 process names and silently ignores the rest.
-- **User frames in other threads' backtraces are symbolized against the wrong program.** `format_return` symbolizes user addresses using `current_proc()`, not the process of the thread being unwound. `bt <tid>` or `cpu <n>; bt` on another process's thread can show the user pc as hex or with names from the wrong program.
 - **Only one nested panic is tolerated** in a post-mortem session. `panic_depth` never decreases, and depth 3 halts.
 - **The GDB helpers have no tests.** They depend on struct and field names through DWARF (`eu-cpus` also hard-codes 8 held locks, which equals `MAX_HELD_LOCKS` today). A rename shows up only when a command is run. The comment at the end of `eunuchs.py` says it also stops "whenever the kernel ... enters its monitor", but only `panic` and `panic_trap` get breakpoints.
 - **Record/replay** works with one CPU only and has no semihosting. `rr_prepare` writes `APPEND` with `echo '$(1)'`, so boot options containing a single quote break it.

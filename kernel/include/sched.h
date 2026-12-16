@@ -68,6 +68,7 @@ struct thread {
     int fs_op_depth;                /* nesting of filesystem transactions */
     u32 fs_op_blocks;               /* blocks the current one added to the log */
     bool interruptible;             /* in an interruptible sleep: signals wake it */
+    void *free_after_exit;          /* kfree'd with the (detached) thread: a parentless orphan's proc */
 
     void (*fn)(void *);
     void *arg;

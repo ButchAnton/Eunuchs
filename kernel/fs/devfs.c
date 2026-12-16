@@ -193,7 +193,7 @@ static int dev_read_inode(struct inode *ip)
     ip->type = I_CHR;
     ip->nlink = 1;
     if (is_pts(ip->ino)) {
-        ip->mode = 0620;
+        pty_owner((int)(ip->ino - DEV_PTS), &ip->uid, &ip->gid, &ip->mode);
         ip->rdev = ip->ino;
         ip->cops = &pts_ops;
         ip->u.data[0] = ip->ino - DEV_PTS;      /* which pair, for pts_open */
@@ -241,8 +241,24 @@ static int dev_readdir(struct inode *dir, u64 *off, struct kdirent *de)
     return 1;
 }
 
+/*
+ * chown and chmod: a pty slave keeps its owner and mode in the pair (grantpt,
+ * login); the other nodes are fixed, so put them back and refuse.
+ */
+static int dev_write_inode(struct inode *ip)
+{
+    if (is_pts(ip->ino) && pty_in_use((int)(ip->ino - DEV_PTS))) {
+        pty_set_owner((int)(ip->ino - DEV_PTS), ip->uid, ip->gid, ip->mode);
+        return 0;
+    }
+    u16 uid = ip->uid, gid = ip->gid, mode = ip->mode;
+    dev_read_inode(ip);
+    return uid == ip->uid && gid == ip->gid && mode == ip->mode ? 0 : -EPERM;
+}
+
 static const struct fs_ops dev_ops = {
     .read_inode = dev_read_inode,
+    .write_inode = dev_write_inode,
     .lookup = dev_lookup,
     .readdir = dev_readdir,
 };

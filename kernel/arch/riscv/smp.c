@@ -167,7 +167,7 @@ void tlb_shootdown(void)
     if (ncpus_online > 1) {
         u64 g = __atomic_add_fetch(&tlb_gen, 1, __ATOMIC_SEQ_CST);
         me->tlb_done_gen = g;
-        tlb_shootdowns++;
+        STAT_ADD(tlb_shootdowns, 1);
         for (int i = 0; i < ncpus_online; i++)
             if (i != me->id && cpus[i].tlb_done_gen < g)
                 smp_send_ipi(i, IPI_TLB_FLUSH);
@@ -399,6 +399,6 @@ int cpu_backtrace(print_fn print, int id)
               c->cur_thread ? c->cur_thread->name : "?");
         return -1;
     }
-    backtrace_print(print, c->stop_pc, c->stop_fp);
+    backtrace_print_thread(print, c->stop_pc, c->stop_fp, c->cur_thread);
     return 0;
 }

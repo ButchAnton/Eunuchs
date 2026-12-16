@@ -43,7 +43,7 @@ u32 net_random(void) { return (u32)rand(); }
 
 void net_log(int level, const char *fmt, ...)
 {
-    if (!verbose || level > verbose + 3)
+    if (!verbose || level > verbose + 2)   /* -v: LOG_DEBUG, -vv: LOG_TRACE */
         return;
     va_list ap;
     va_start(ap, fmt);

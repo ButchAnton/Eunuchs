@@ -65,7 +65,7 @@ static void panic_other_cpus(void)
         if (c->nheld)
             spin_print_held_cpu(panic_print, i);
         if (c->stopped) {
-            backtrace_print(panic_print, c->stop_pc, c->stop_fp);
+            backtrace_print_thread(panic_print, c->stop_pc, c->stop_fp, t);
         } else {
             panic_print("  did not stop: interrupts off and not spinning on a lock%s\n",
                         panic_unstopped & (1u << i) ? "" : " (yet)");

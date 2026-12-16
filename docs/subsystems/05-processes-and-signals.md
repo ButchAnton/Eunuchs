@@ -165,7 +165,7 @@ Invariants:
 
 ### Process creation from the kernel: `proc_spawn`
 
-`kinit` (`kernel/core/main.c`) calls `proc_spawn("/bin/init", argv)`, or the binary named by the `init=` boot option. With the `utest` option it runs `init -1 /bin/utests [arg]` and then `proc_wait_kernel`.
+`kinit` (`kernel/core/main.c`) calls `proc_spawn("/bin/init", argv, waited)`, or the binary named by the `init=` boot option. With the `utest` option it runs `init -1 /bin/utests [arg]` with `waited` true and then `proc_wait_kernel`; `waited` marks init as kernel-waited (`init_has_kernel_waiter`) before its thread starts, so an init that exits at once is reaped instead of panicking. `proc_alloc` gives a new process its pid but lists it (`proc_link`: `all_procs` and the parent's children) only once it is complete.
 
 1. Copies the path and up to `MAX_SPAWN_ARGS` (32) arguments into a `struct spawn_args` (512 bytes of string space). If no arguments are given, argv[0] is the basename.
 2. `proc_alloc(basename, NULL)`: no parent.
@@ -179,7 +179,7 @@ Invariants:
 1. `proc_alloc(parent->name, parent)`: the child gets a pid and is linked into `all_procs` and the parent's `children` right away, under `proc_lock`.
 2. `mm_fork(parent->mm)` (`uvm.c`, under the parent's `mm->lock`): copies the VMA list (file VMAs take a reference to their file). For every private present page it clears `PTE_W` and sets `PTE_COW` in the parent's PTE (if it was writable or already COW), copies the PTE to the child, and takes a page reference; pages of shared file mappings are shared as they are, writable included; a swapped-out page's PTE is copied and its swap slot's count raised (`swap_dup`). A later write fault in either process copies the page, or just makes it writable again if the other has let go ([02](02-memory.md#user-address-spaces-uvmc)).
 3. Creates a suspended thread running `fork_child_entry`.
-4. Shares the program image (`exe->refcnt++`). Copies `strace` only when it is 2 (follow). Copies all credentials and `umask`. Then `files_fork` (dups every descriptor, copies `fd_flags` and `cwd`) and `signal_fork` (copies `sigactions`, `sig_blocked`, `pgid`, `sid` and `ctty`; clears `sig_pending`).
+4. Shares the program image (`exe->refcnt++`). Copies `strace` only when it is 2 (follow). Copies all credentials and `umask`. Then `files_fork` (dups every descriptor, copies `fd_flags` and `cwd`) and `signal_fork` (copies `sigactions`, `sig_blocked`, `pgid`, `sid` and `ctty`; clears `sig_pending`). Only then, just before the thread starts, does `proc_link` make the child visible, so no signal can reach it, and be lost, in between.
 5. Copies the parent's user trap frame to the child's kernel stack and sets the child's `a0 = 0`. `syscall_dispatch` has already advanced `sepc` past the `ecall`. If the parent has used floating point, it saves its live FP registers (interrupts off) and gives the child a copy with `fp_used` set; the child loads them in `thread_entry` when it first runs. The copied `sstatus` carries the parent's `FS`.
 6. Starts the child and returns the child's pid to the parent.
 
@@ -282,7 +282,7 @@ Loop:
 4. No matching child: `-ECHILD`. With `WNOHANG`: 0.
 5. Otherwise it sleeps with `wait_event_interruptible(&p->child_wq, has_zombie(...))`. `has_zombie` re-scans under `proc_lock`, so a wakeup between the scan and the sleep is not lost. If a signal interrupts the wait, it returns `-ERESTARTSYS`.
 
-`proc_wait_kernel(p)` is the kernel-side version for processes that have no parent. It sets `init_has_kernel_waiter` when waiting for init, waits on `exit_wq` until `P_ZOMBIE`, unlinks and frees the proc, and clears `initproc`.
+`proc_wait_kernel(p)` is the kernel-side version for processes that have no parent. It waits on `exit_wq` until `P_ZOMBIE`, unlinks and frees the proc, and clears `initproc`.
 
 ### Resource use (`getrusage`, `wait4`, `times`)
 
@@ -441,10 +441,10 @@ TTY side (`kernel/drivers/tty.c`; each `struct tty`, the console's or a pty's, h
 | Mechanism | Behaviour |
 |---|---|
 | `tty_set_ctty(p)` | Called by `proc_spawn`. Sets `p->ctty = &console_tty`, `tty.sid = p->sid`, `tty.pgrp = p->pgid`. |
-| `TIOCSCTTY` | Allowed only for a session leader. It takes over the console unconditionally (sets ctty, `tty.sid`, `tty.pgrp`). |
+| `TIOCSCTTY` | Allowed only for a session leader without another controlling terminal. A terminal that is another live session's is refused (`EPERM`) unless root passes 1, which takes it from that session (`proc_drop_ctty`); init does that for login sessions. Sets ctty, `tty.sid`, `tty.pgrp`. |
 | `TIOCNOTTY` | Clears `p->ctty`. |
 | `TIOCGPGRP` / `tcgetpgrp` | Returns `tty.pgrp`. |
-| `TIOCSPGRP` / `tcsetpgrp` | Requires `p->ctty == tty` and `p->sid == tty.sid` (else `-ENOTTY`). It does **not** check that the group exists, and sends no SIGTTOU to background callers. |
+| `TIOCSPGRP` / `tcsetpgrp` | Requires `p->ctty == tty` and `p->sid == tty.sid` (else `-ENOTTY`), and a live process group of that session (`proc_pgrp_check`: `EINVAL` for a group ≤ 0, `ESRCH` if there is none, `EPERM` if it is in another session). It sends no SIGTTOU to background callers. |
 | `^C`, `^\`, `^Z` (with `ISIG`) | `tty_input`, called from the UART interrupt, flushes input (unless `NOFLSH`), echoes, and after dropping `tty->lock` calls `signal_send_pgrp(tty.pgrp, SIGINT/SIGQUIT/SIGTSTP, 0)`. Emits the `tty_signal` trace event. |
 | Background read | `job_control` (from `tty_read`): if the caller's ctty is this tty and its `pgid` differs from `tty.pgrp`, then it returns `-EIO` when SIGTTIN is ignored or blocked; otherwise it sends SIGTTIN to the caller's whole group and returns `-ERESTARTSYS`. After a `fg`, the read restarts transparently. |
 | Background write | Not checked: there is no `TOSTOP` and no SIGTTOU. |
@@ -513,7 +513,7 @@ The cross-CPU readers are `signal_pending`/`thread_signal_pending` (reads `sig_b
 
 ### SMP notes
 
-- Delivery happens only on the target's own CPU, on its way back to user mode. A sender does not IPI a target that is running in user mode on another CPU. The target notices the signal at its next trap, at the latest at the next timer tick (100 Hz).
+- Delivery happens only on the target's own CPU, on its way back to user mode. A sender interrupts a target running on another CPU with `IPI_RESCHED`, so it delivers at once.
 - `fork` flushes only the local TLB after it write-protects the parent's PTEs. This is enough because the scheduler switches `satp` (with `sfence.vma`) whenever a CPU switches to a thread with a different `mm`, or to a kernel thread (`sched.c` → `vm_activate`). A single-threaded process's `mm` is therefore never live in another CPU's TLB.
 - `exe->refcnt` uses atomics, because fork and exit on different CPUs may touch a shared image.
 - `user_fault` and the resulting `proc_exit` run with interrupts **disabled**: `user_exception` calls `intr_off()` after `uvm_fault`, and the hardware disabled them on trap entry for the other causes. `signal_deliver`, by contrast, runs with `intr_on()`.
@@ -624,14 +624,12 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 
 ## Limitations and known issues
 
-- **Lost signal during fork**: the child is visible in `all_procs` (with `pgid == 0` and no thread) before `signal_fork` runs, and `signal_fork` sets `sig_pending = 0`. A `kill(childpid, ...)` that lands in this window is silently lost.
-- **Init race at boot**: in `utest` mode, `init_has_kernel_waiter` is set only when `proc_wait_kernel` starts. If init exits before that (for example `/bin/init` fails to exec), `proc_exit` panics.
-- **Orphans of init**: when init itself exits (utest mode), its children get `parent = NULL` and are never reaped.
+- **Orphans of init** (utest mode, where init exits): its zombie children are freed as it exits; its live ones get `parent = NULL` and `orphan`, and free themselves when they exit (`thread->free_after_exit`, freed with the thread after the switch away). Nobody can `wait4` for them.
 - **No orphaned-process-group rules**: there is no SIGHUP/SIGCONT to orphaned stopped groups, and SIGTTIN is still sent to an orphaned background group. Such a group can stop forever.
 - **No SIGCHLD semantics beyond notification**: `SIG_IGN`/`SA_NOCLDWAIT` do not auto-reap, and there is no `WCONTINUED` and no SIGCHLD on continue.
 - **Signals**: 31 numbers in a `u32` mask, no real-time or queued signals (a second instance of a pending signal is merged), no `siginfo`, no `sigaltstack` (so a SIGSEGV handler cannot run after a stack overflow), signalling a zombie returns `ESRCH` (Linux returns 0).
 - **FP state across handlers is not fully symmetric**: if a handler is the first code in the thread to use floating point, the frame has `fp_valid = 0`, so `rt_sigreturn` leaves the handler's FP register values (and `FS` on) for the interrupted code. That code had never used FP, so it is harmless, but it is not a strict restore. Every frame is 568 bytes, FP area included, even for programs that never use FP.
-- **TTY job control is partial**: only one tty; no SIGTTOU or `TOSTOP` for writes or `tcsetpgrp` from the background; `TIOCSPGRP` accepts any number; `TIOCSCTTY` steals the console from another session; a session leader's exit does not detach the terminal or send SIGHUP; `tty.pgrp` is read and written without a lock.
+- **TTY job control is partial**: only one tty; no SIGTTOU or `TOSTOP` for writes or `tcsetpgrp` from the background; a session leader's exit does not detach the terminal or send SIGHUP; `tty.pgrp` is read and written without a lock.
 - **Credentials**: `u16` ids, at most 16 supplementary groups, no `setreuid`/`setresuid`/`setfsuid`; `access()` checks effective rather than real ids; there is no `nosuid` handling.
 - **Restart corner case**: `nanosleep` restarted after an `SA_RESTART` handler sleeps only for the time left; Linux fails with `EINTR` instead.
 - **Exec costs and limits**:
@@ -646,9 +644,9 @@ The monitor's `kill` sends SIGKILL with `spin_lock_debug`, so it works even if t
 
 1. **Junk-ELF KTESTs** — The ELF loader and symbolizer check every offset and size, but only one junk file is tested. Add a crafted file for each check (overlapping offsets, wrapping sizes, a bad `phentsize`, an unterminated symbol name). Impact: low. Effort: small.
 2. **Close the fork visibility window** — In `sys_fork`, set `pgid`, `sid`, creds and `sig_*` before the child is linked, or link it last under `proc_lock` once it is fully built. Impact: medium. Effort: small.
-3. **Fix init-waiter registration** — Let `proc_spawn` (or a flag argument) mark a process as kernel-waited before its thread starts, and reparent init's orphans to a kernel reaper instead of NULL. This removes the boot panic race and the leak. Impact: medium. Effort: small.
+3. **Fix init-waiter registration** — Done: `proc_spawn`'s `waited` argument, and init's orphans are freed (see Process exit).
 4. **Implement SIGCHLD and orphan semantics** — Auto-reap when SIGCHLD is `SIG_IGN` or `SA_NOCLDWAIT`, add `WCONTINUED` and a SIGCHLD on continue. Send SIGHUP+SIGCONT to newly orphaned stopped groups, and return `EIO` instead of SIGTTIN for orphaned groups in `job_control`. Impact: medium. Effort: medium.
-5. **Complete TTY job control** — Add `TOSTOP`/SIGTTOU on background writes and `tcsetpgrp`. Validate `TIOCSPGRP` against existing groups in the session. Refuse `TIOCSCTTY` while another live session owns the tty. Clear `tty.sid`/`pgrp` and send SIGHUP when the session leader exits. Protect `pgrp`/`sid` with `tty->lock`. Impact: medium. Effort: medium.
+5. **Complete TTY job control** — Add `TOSTOP`/SIGTTOU on background writes and `tcsetpgrp`. Clear `tty.sid`/`pgrp` and send SIGHUP when the session leader exits. Protect `pgrp`/`sid` with `tty->lock`. Impact: medium. Effort: medium.
 6. **Make the restart state explicit** — Keep a per-thread "in syscall" flag (or have handlers request a restart through a flag rather than the return value), so the restart logic does not depend on `-ERESTARTSYS` being a return value. `syscall_dispatch` already skips it for `rt_sigreturn`. Impact: low. Effort: small.
 7. **Interrupt-enabled fatal-fault path** — Call `intr_on()` in `user_fault` before reporting and `proc_exit`, as `return_to_user_checks` does for `signal_deliver`. Address-space teardown and file closing should not run with interrupts masked. Impact: medium. Effort: small.
 8. **Document and enforce owner-only signal fields** — Clarify in `proc.c` and `proc.h` which fields are `proc_lock`-protected and which are owner-only. Use `READ_ONCE`/`WRITE_ONCE`-style accessors for `sig_blocked` and `sigactions[].handler`, which are read across CPUs. Have `rt_sigaction` clear pending bits under `proc_lock`. Impact: low. Effort: small.

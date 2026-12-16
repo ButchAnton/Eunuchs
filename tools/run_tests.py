@@ -164,6 +164,7 @@ def main():
             con = Console(cmd + list(extra) + ["-append", "panic=shutdown lockdep=panic %s %s" %
                                                 (a.append, append)], log)
             problem = None
+            send = None                         # (for the report if login fails)
             try:
                 if single:
                     con.expect("root@eunuchs:/# ", 20)
@@ -1156,7 +1157,8 @@ def main():
     # openpty, the slave's line discipline, the size, locking, EIO and the
     # hangup of forkpty's child; then a telnet login over the loopback
     # (telnetd, telnet with ^X as its escape since ^] is the monitor's): the
-    # session is on /dev/ttyp0 with the console's size, ^C reaches its job,
+    # session is on /dev/ttyp0 (login gives it to the user) with the
+    # console's size, ^C reaches its job,
     # a console resize reaches it, and quitting the client hangs it up,
     # background job included, and frees the pair.
     pty_share = os.path.join(build, "test-pty")
@@ -1172,6 +1174,7 @@ def main():
         (None, "login: ", False),
         ("guest", guest, False),
         ("tty", "/dev/ttyp0", False), (None, guest, False),
+        ("echo owner=$(ls -l /dev/ttyp0 | awk '{print $3}')", "owner=guest", False), (None, guest, False),
         ("stty size", "24 80", False), (None, guest, False),
         ("echo n=$(who | grep -c 'guest *ttyp0 .*(127.0.0.1)')", "n=1", False), (None, guest, False),
         ("sleep 30", None, False),

@@ -94,8 +94,18 @@ bool signal_handled(struct proc *p, int sig)
 static void wake(struct proc *p)
 {
     struct thread *t = p->thread;
-    if (t)
+    if (t) {
         wake_interruptible(t);
+        /*
+         * Running on another CPU: interrupt it, so it delivers on its way
+         * back to user mode instead of at its next trap. (If it has just
+         * left, the IPI stays pending and is taken in user mode.)
+         */
+        struct cpu *me = this_cpu();
+        for (int i = 0; i < ncpus_online; i++)
+            if (&cpus[i] != me && cpus[i].cur_thread == t)
+                smp_send_ipi(i, IPI_RESCHED);
+    }
     wake_up(&p->stop_wq);
 }
 

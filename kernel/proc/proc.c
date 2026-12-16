@@ -49,6 +49,11 @@ void proc_init(void)
             USER_MIN_ADDR, USER_TOP, USER_STACK_SIZE >> 10, USER_STACK_TOP);
 }
 
+/*
+ * A new process with a pid, not yet on any list: proc_link makes it visible
+ * (to kill, wait4, /proc) once it is complete, so no signal can reach it
+ * before signal_fork sets up its signal state, and none is lost.
+ */
 static struct proc *proc_alloc(const char *name, struct proc *parent)
 {
     struct proc *p = kzalloc(sizeof(*p));
@@ -64,12 +69,18 @@ static struct proc *proc_alloc(const char *name, struct proc *parent)
 
     unsigned long flags = spin_lock_irqsave(&proc_lock);
     p->pid = next_pid++;
+    spin_unlock_irqrestore(&proc_lock, flags);
     p->parent = parent;
-    if (parent)
-        list_add_tail(&p->sibling, &parent->children);
+    return p;
+}
+
+static void proc_link(struct proc *p)
+{
+    unsigned long flags = spin_lock_irqsave(&proc_lock);
+    if (p->parent)
+        list_add_tail(&p->sibling, &p->parent->children);
     list_add_tail(&p->all_node, &all_procs);
     spin_unlock_irqrestore(&proc_lock, flags);
-    return p;
 }
 
 /* Remove a zombie from all lists and free it (proc_lock held by caller). */
@@ -78,6 +89,49 @@ static void proc_unlink(struct proc *p)
     if (p->parent)
         list_del(&p->sibling);
     list_del(&p->all_node);
+}
+
+/*
+ * For TIOCSPGRP: 0 if pgid names a live process group in session sid,
+ * -EPERM if it is in another session, -ESRCH if there is no such group.
+ */
+int proc_pgrp_check(int pgid, int sid)
+{
+    int r = -ESRCH;
+    struct proc *q;
+    unsigned long flags = spin_lock_irqsave(&proc_lock);
+    list_for_each_entry(q, &all_procs, all_node) {
+        if (q->state != P_ALIVE || q->pgid != pgid)
+            continue;
+        r = q->sid == sid ? 0 : -EPERM;
+        break;
+    }
+    spin_unlock_irqrestore(&proc_lock, flags);
+    return r;
+}
+
+/* For TIOCSCTTY: does any live process belong to session sid? */
+bool proc_session_alive(int sid)
+{
+    bool alive = false;
+    struct proc *q;
+    unsigned long flags = spin_lock_irqsave(&proc_lock);
+    list_for_each_entry(q, &all_procs, all_node)
+        if (q->state == P_ALIVE && q->sid == sid)
+            alive = true;
+    spin_unlock_irqrestore(&proc_lock, flags);
+    return alive;
+}
+
+/* Root stole tty from session sid: its processes no longer have it. */
+void proc_drop_ctty(struct tty *tty, int sid)
+{
+    struct proc *q;
+    unsigned long flags = spin_lock_irqsave(&proc_lock);
+    list_for_each_entry(q, &all_procs, all_node)
+        if (q->sid == sid && q->ctty == tty)
+            q->ctty = NULL;
+    spin_unlock_irqrestore(&proc_lock, flags);
 }
 
 /* Caller holds proc_lock (or the world is stopped). */
@@ -548,7 +602,7 @@ static void user_entry(void *arg)
     user_return(thread_user_tf(current));
 }
 
-struct proc *proc_spawn(const char *path, char *const argv[])
+struct proc *proc_spawn(const char *path, char *const argv[], bool waited)
 {
     struct spawn_args *sa = kzalloc(sizeof(*sa));
     if (!sa)
@@ -570,17 +624,12 @@ struct proc *proc_spawn(const char *path, char *const argv[])
     struct thread *t = p ? kthread_create_suspended(p->name, user_entry, sa) : NULL;
     if (!t) {
         kfree(sa);
-        if (p) {                        /* proc_alloc listed it: unlist before freeing */
-            unsigned long flags = spin_lock_irqsave(&proc_lock);
-            proc_unlink(p);
-            spin_unlock_irqrestore(&proc_lock, flags);
-            kfree(p);
-        }
+        kfree(p);                       /* not listed yet (proc_link) */
         return NULL;
     }
     if (p->pid == 1) {
         initproc = p;
-        init_has_kernel_waiter = false;
+        init_has_kernel_waiter = waited;   /* before it runs: it may exit at once */
     }
     /* stdin, stdout, stderr on the console; cwd at the root. */
     for (int fd = 0; fd < 3; fd++) {
@@ -596,6 +645,7 @@ struct proc *proc_spawn(const char *path, char *const argv[])
     tty_set_ctty(p);
     t->proc = p;
     p->thread = t;
+    proc_link(p);
     kthread_detach(t);
     kthread_start(t);
     return p;
@@ -618,9 +668,6 @@ long sys_fork(void)
     struct thread *t = child->mm ? kthread_create_suspended(parent->name, fork_child_entry, NULL)
                                  : NULL;
     if (!t) {
-        unsigned long flags = spin_lock_irqsave(&proc_lock);
-        proc_unlink(child);
-        spin_unlock_irqrestore(&proc_lock, flags);
         if (child->mm)
             mm_destroy(child->mm);
         kfree(child);
@@ -656,6 +703,7 @@ long sys_fork(void)
     }
     t->proc = child;
     child->thread = t;
+    proc_link(child);
     kthread_detach(t);
     kthread_start(t);
     return child->pid;
@@ -792,6 +840,8 @@ void proc_exit(int status)
      * p afterwards. The parent itself can't go away meanwhile either.
      */
     bool wake_init = false;
+    struct list_head dead;              /* zombies nobody will wait for now */
+    list_init(&dead);
     flags = spin_lock_irqsave(&proc_lock);
     ptrace_tracer_exit(p);
     struct proc *c, *tmp;
@@ -801,6 +851,11 @@ void proc_exit(int status)
         if (c->parent) {
             list_add_tail(&c->sibling, &c->parent->children);
             wake_init |= c->state == P_ZOMBIE;
+        } else if (c->state == P_ZOMBIE && !c->tracer) {
+            list_del(&c->all_node);     /* init itself is exiting: free it here */
+            list_add_tail(&c->sibling, &dead);
+        } else {
+            c->orphan = true;           /* frees itself when it exits */
         }
     }
     p->exit_status = status;
@@ -820,9 +875,20 @@ void proc_exit(int status)
         signal_send_locked(initproc, SIGCHLD, 0);
         wake_up(&initproc->child_wq);
     }
+    /*
+     * An orphan of an init that has itself exited has no one to wait for
+     * it: unlist it, and let the scheduler free it with this thread (after
+     * the switch away, when nothing touches it any more).
+     */
+    if (!parent && p->orphan && !p->tracer) {
+        list_del(&p->all_node);
+        current->free_after_exit = p;
+    }
     wake_up(&p->exit_wq);
     current->proc = NULL;
     spin_unlock_irqrestore(&proc_lock, flags);
+    list_for_each_entry_safe(c, tmp, &dead, sibling)
+        kfree(c);
     thread_exit(status);
 }
 
@@ -953,8 +1019,6 @@ long sys_wait4(long pid, uintptr_t ustatus, long options, uintptr_t rusage)
 
 int proc_wait_kernel(struct proc *p)
 {
-    if (p == initproc)
-        init_has_kernel_waiter = true;
     wait_event(&p->exit_wq, p->state == P_ZOMBIE);
     int status = p->exit_status;
     unsigned long flags = spin_lock_irqsave(&proc_lock);

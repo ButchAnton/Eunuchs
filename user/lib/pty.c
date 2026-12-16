@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 int posix_openpt(int flags)
@@ -17,11 +18,14 @@ int posix_openpt(int flags)
     return open("/dev/ptmx", flags);
 }
 
-/* The slave is root's, mode 0620, whoever opens the master: nothing to do. */
+/* The slave becomes the caller's (real ids), mode 0620. The kernel already
+   gives it to the opener of /dev/ptmx; this matters after a setuid. */
 int grantpt(int fd)
 {
-    int n;
-    return ioctl(fd, TIOCGPTN, &n) < 0 ? -1 : 0;
+    char path[32];
+    if (ptsname_r(fd, path, sizeof(path)))
+        return -1;
+    return chown(path, (int)getuid(), (int)getgid()) < 0 || chmod(path, 0620) < 0 ? -1 : 0;
 }
 
 int unlockpt(int fd)

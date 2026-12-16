@@ -449,6 +449,12 @@ static int login_main(int argc, char **argv)
     endutent();
     updwtmp(WTMP_FILE, &u);
 
+    if (line && !strncmp(line, "ttyp", 4)) {   /* a pseudo-terminal: the user's now */
+        char tty[32];
+        snprintf(tty, sizeof(tty), "/dev/%s", line);
+        chown(tty, a.uid, a.gid);
+        chmod(tty, 0620);
+    }
     if (become(&a) < 0)
         return 1;
     if (chdir(a.home) < 0) {

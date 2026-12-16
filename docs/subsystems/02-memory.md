@@ -599,7 +599,7 @@ The range check matters because `SUM` would otherwise let the copy loop touch an
 
 **SUM.** The scheduler clears `SSTATUS_SUM` before every context switch (`sched.c`), so user access cannot leak into another thread. `SUM` is part of the saved `sstatus` in the trap frame, so a copy interrupted by preemption resumes with `SUM` set.
 
-**Counters.** Statistics such as `tlb_shootdowns`, `large_allocs`, `large_frees`, `large_active_bytes` and the `vmc` paging counters (`/proc/vmstat`) are updated without locks or atomics. They may be slightly off under SMP.
+**Counters.** Statistics such as `tlb_shootdowns`, `large_allocs`, `large_frees`, `large_active_bytes` and the `vmc` paging counters (`/proc/vmstat`) are updated with `STAT_ADD` (a relaxed atomic add, `types.h`): exact under SMP, though not ordered with anything else.
 
 ## Interfaces
 

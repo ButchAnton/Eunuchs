@@ -420,8 +420,8 @@ void *kmalloc_site(size_t size, uintptr_t site)
     u8 *p = page_to_va(pg);
     memset(p, POISON_UNINIT, size);
     memset(p + size, POISON_REDZONE, (PAGE_SIZE << order) - size);
-    large_allocs++;
-    large_active_bytes += size;
+    STAT_ADD(large_allocs, 1);
+    STAT_ADD(large_active_bytes, size);
     return p;
 }
 
@@ -488,8 +488,8 @@ void kfree(const void *p)
                       "byte +%ld written past the end", p, size,
                       site_str(s, sizeof(s), pg->alloc_site), (long)(bad - (u8 *)p));
     pg->flags &= ~PG_LARGE;
-    large_frees++;
-    large_active_bytes -= size;
+    STAT_ADD(large_frees, 1);
+    STAT_SUB(large_active_bytes, size);
     free_pages(pg, pg->order);
 }
 

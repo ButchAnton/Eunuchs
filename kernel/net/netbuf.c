@@ -30,7 +30,7 @@ struct netbuf *nb_alloc(void)
     nb->src_ip = nb->dst_ip = 0;
     nb->src_port = 0;
     nb->proto = 0;
-    nb_live++;
+    STAT_ADD(nb_live, 1);
     return nb;
 }
 
@@ -38,7 +38,7 @@ void nb_free(struct netbuf *nb)
 {
     if (!nb)
         return;
-    nb_live--;
+    STAT_SUB(nb_live, 1);
     kfree(nb->head);
     kfree(nb);
 }

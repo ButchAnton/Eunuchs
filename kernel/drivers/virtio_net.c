@@ -34,7 +34,7 @@ static bool post_rx(void)
 {
     struct netbuf *nb = nb_alloc();
     if (!nb) {
-        rx_refill_failures++;
+        STAT_ADD(rx_refill_failures, 1);
         return false;
     }
     nb->data = nb->head + NB_HEADROOM - VNET_HDR_LEN;
@@ -90,7 +90,7 @@ static int net_xmit(struct netif *d, struct netbuf *nb)
         while ((done = virtq_get(&txq, NULL)) != NULL)
             nb_free(done);
         if (virtq_add(&txq, &b, 1, nb)) {
-            tx_queue_full++;
+            STAT_ADD(tx_queue_full, 1);
             nb_free(nb);
             return -1;
         }

@@ -344,9 +344,9 @@ With `TOSTOP`, a background writer gets SIGTTOU (`job_control`). While output is
 | `TCFLSH` | Flush input |
 | `TIOCOUTQ` | 0 |
 | `TIOCSTI` | Root only: `tty_input` + `tty_input_end` on one byte |
-| `TIOCGPGRP`, `TIOCSPGRP` | The foreground group; setting needs this TTY as the caller's controlling terminal in the TTY's session. The group id is not validated. |
+| `TIOCGPGRP`, `TIOCSPGRP` | The foreground group; setting needs this TTY as the caller's controlling terminal in the TTY's session, and a live group of that session (`EINVAL`, `ESRCH`, `EPERM` otherwise). |
 | `TIOCGSID` | The session |
-| `TIOCSCTTY` | Caller must be a session leader, else `-EPERM`; makes the console its controlling terminal |
+| `TIOCSCTTY` | Caller must be a session leader without another controlling terminal, else `-EPERM`. A terminal that is another live session's is refused unless root passes 1 (init does, for logins), which takes it from that session. |
 | `TIOCNOTTY` | Clear the caller's controlling terminal if it is this TTY |
 | `TIOCGWINSZ`, `TIOCSWINSZ` | The size; setting a new one sends SIGWINCH to the foreground group |
 | `FIONREAD` | Bytes in `q` (committed input; not the line being edited) |
@@ -538,7 +538,7 @@ There is no entropy estimate and nothing blocks. `/dev/random` and `/dev/urandom
 | `tty0` | 8 | `tty_ops` | 0620 | Same console TTY |
 | `disk1` | 9 | `disk_ops` | 0440 | Read-only whole disk 1; present only when `blk_disk_count() > 1` |
 | `ptmx` | 10 | `ptmx_ops` | 0666 | A new pseudo-terminal pair's master |
-| `ttyp0` … `ttypf` | 11 … 26 | `pts_ops` | 0620 | The slaves of the pairs in use (`pty_in_use`) |
+| `ttyp0` … `ttypf` | 11 … 26 | `pts_ops` | 0620 | The slaves of the pairs in use (`pty_in_use`). Owner and mode live in the pair (`pty_owner`): the opener of `/dev/ptmx` (real ids), mode 0620; `chown`/`chmod` change them (`dev_write_inode`). Other nodes refuse `chown` and `chmod` with `EPERM`. |
 | `disk0p1`, … | 27 + volume | `disk_ops` | 0440 | Read-only partition (`blk_name`); only volumes that are partitions |
 
 `dev_read_inode` marks entries `I_CHR` and sets `ip->cops`; `vfs_open` copies `cops` into the file and calls `cops->open` if present (`kernel/fs/vfs.c`). `read`, `write`, `ioctl`, `poll` and `close` on a file go through `f->cops` (`kernel/fs/file.c`, `do_ioctl`).
@@ -587,7 +587,7 @@ Lock order observed in this code: `tty` → `log_lock` (echo and erase output ha
 
 - Threads on any CPU can call `blk_rw` and `net_xmit` concurrently; the virtqueue lock serializes ring updates against each other and against the handler on cpu0.
 - `net_xmit` and `net_irq` both reap the TX queue; the lock makes that safe.
-- Several counters are updated without locks or atomics from multiple CPUs: `n_reads`, `n_writes`, `n_flushes`, `sectors_*`, `n_errors`, `busy_ticks` in `blk_rw` and `blk_flush`; `tty->sigs`, `tty->out`; `rx_refill_failures`, `tx_queue_full`. They are statistics only and can lose increments.
+- Several counters are updated from multiple CPUs with `STAT_ADD` (relaxed atomics): `n_reads`, `n_writes`, `n_flushes`, `sectors_*`, `n_errors`, `busy_ticks` in `blk_rw` and `blk_flush`; `tty->sigs`, `tty->out`; `rx_refill_failures`, `tx_queue_full`. They are exact but unordered.
 - Some TTY state is read without the lock: `readable()` in `wait_event_interruptible` and `tty_poll` (rechecked under the lock in `tty_read`), `tty->pgrp` and `tty->sid` in `job_control`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCSCTTY`, `FIONREAD`, and `TCGETS`. A concurrent `TCSETS` can make `TCGETS` return a torn struct.
 - `ioremap` updates its region table without a lock. It is called at boot, by `virtio_print` (monitor or `/proc/virtio`), and once lazily by `rtc_time_ns`, which may run concurrently on several CPUs the first time.
 - `irq_register` does a read-modify-write of the PLIC enable register without a lock; all registrations happen during single-threaded init.
@@ -732,10 +732,10 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 
 **TTY**
 
-- Pseudo-terminals: 16 static pairs (about 150 KiB); slaves are always root's with mode 0620 (`grantpt` does nothing); no packet mode, `TIOCSIG` or master-side settings.
+- Pseudo-terminals: 16 static pairs (about 150 KiB); a slave belongs to the opener of `/dev/ptmx`, `grantpt` gives it to the caller, and `login` and `sshd` give it to the user who logs in; no packet mode, `TIOCSIG` or master-side settings.
 - Speed, character size, parity, the delays and `CREAD` change nothing; `IXOFF`, `XCASE`, `ECHOPRT` and `PENDIN` are not implemented.
 - The size is only as good as the terminal's reports: a terminal that answers neither `ESC [ 18 t` nor cursor-position queries stays at 24 × 80 until `stty rows`/`cols`.
-- `TIOCSPGRP` does not check that the group exists in the session; `TIOCSCTTY` takes the terminal from another session without checking. The hangup on session leader exit goes only to the foreground group, not to stopped background jobs.
+- The hangup on session leader exit goes only to the foreground group, not to stopped background jobs.
 - Console output is polled with interrupts off under `log_lock`, 256 bytes per chunk; a large write delays interrupts on that CPU for the time it takes the UART to accept 256 bytes.
 - `Ctrl-]` cannot be passed through to programs.
 
@@ -750,7 +750,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 1. **Expose driver counters** — Print `rx_refill_failures`, `tx_queue_full`, posted RX buffers (`rx_posted`) and TX in-flight in `/proc/net` or the `net` command, so a receive ring starved by allocation failures can be seen. Impact: low. Effort: small.
 2. **Use the config generation counter** — Read 64-bit config fields under ConfigGeneration (0x0fc), and wait for Status to read 0 after reset. Cheap spec compliance that matters on real hardware or other hypervisors. Impact: low. Effort: small.
 3. **Per-request completion for block I/O** — Give each `blk_req` its own wait entry (or wake only the owner thread) instead of waking every waiter on `done_wq`. Reduces wakeups and context switches under concurrent I/O. Impact: medium. Effort: small.
-4. **Validate `TIOCSPGRP`/`TIOCSCTTY`, send `SIGHUP`** — Check the target group belongs to the session; refuse to steal a terminal owned by another session; hang up background jobs too when the leader exits. Impact: medium. Effort: small.
+4. **Send `SIGHUP` to background jobs** — `TIOCSPGRP` and `TIOCSCTTY` are validated now; still to do: hang up background jobs too when the leader exits. Impact: medium. Effort: small.
 5. **Buffered, interrupt-driven UART output for the TTY** — Queue user output and drain it on the THR-empty interrupt, keeping polled output for printk and panics. Removes long interrupts-off windows during large writes. Impact: medium. Effort: medium.
 6. **Unit tests for the line discipline** — `KTEST`s that feed `tty_input` character sequences (erase, kill, word erase, `^D` placement, mode switches, queue overflow) and check `tty_read` results. The line accounting bug fixed earlier (H5 in IMPROVEMENTS.md) is the kind of thing they would catch. Impact: medium. Effort: small.
 7. **Notification suppression and TX batching** — Negotiate `VIRTIO_F_EVENT_IDX` or honor `used->flags`, and avoid a kick per packet; reap TX completions without an interrupt per frame. Fewer VM exits under load. Impact: low. Effort: medium.

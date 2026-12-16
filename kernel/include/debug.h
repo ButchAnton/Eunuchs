@@ -16,6 +16,8 @@ u64 ksym_count(void);
 #define BACKTRACE_MAX 32
 int backtrace_collect(uintptr_t fp, uintptr_t *pcs, int max);
 void backtrace_print(print_fn print, uintptr_t pc, uintptr_t fp);
+struct thread;
+void backtrace_print_thread(print_fn print, uintptr_t pc, uintptr_t fp, struct thread *t);
 void backtrace_here(print_fn print);
 
 /* hexdump.c — fault-tolerant hex+ASCII dump (unreadable bytes show as ??). */

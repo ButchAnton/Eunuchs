@@ -152,9 +152,9 @@ int blk_flush(int vol)
     if (!r)
         return -ENOMEM;
     int err = submit(d, r, VIRTIO_BLK_T_FLUSH, 0, NULL, 0);
-    d->n_flushes++;
+    STAT_ADD(d->n_flushes, 1);
     if (err) {
-        d->n_errors++;
+        STAT_ADD(d->n_errors, 1);
         pr_err("disk%d flush error (status %u)\n", volumes[vol].disk, r->status);
     }
     kfree(r);
@@ -181,18 +181,18 @@ int blk_disk_rw(int disk, u64 sector, void *buf, u32 len, bool write)
         return -ENOMEM;
     int err = submit(d, r, write ? VIRTIO_BLK_T_OUT : VIRTIO_BLK_T_IN, sector, buf, len);
     if (err) {
-        d->n_errors++;
+        STAT_ADD(d->n_errors, 1);
         pr_err("disk%d %s error at sector %lu (status %u)\n", disk, write ? "write" : "read",
                (unsigned long)sector, r->status);
     }
     if (write) {
-        d->n_writes++;
-        d->sectors_written += len / 512;
+        STAT_ADD(d->n_writes, 1);
+        STAT_ADD(d->sectors_written, len / 512);
     } else {
-        d->n_reads++;
-        d->sectors_read += len / 512;
+        STAT_ADD(d->n_reads, 1);
+        STAT_ADD(d->sectors_read, len / 512);
     }
-    d->busy_ticks += rdtime() - r->start;
+    STAT_ADD(d->busy_ticks, rdtime() - r->start);
     kfree(r);
     return err;
 }
