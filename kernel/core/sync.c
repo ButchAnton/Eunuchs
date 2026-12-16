@@ -38,6 +38,8 @@ void prepare_to_wait(struct waitqueue *wq, struct wait_entry *we)
     if (!we->queued) {
         list_add_tail(&we->node, &wq->waiters);
         we->queued = true;
+        if (!t->wait_since)
+            t->wait_since = rdtime();       /* the hung-thread detector's clock */
     }
     unsigned long f2 = spin_lock_irqsave(&sched_lock);
     t->state = T_SLEEPING;
@@ -60,6 +62,13 @@ void finish_wait(struct waitqueue *wq, struct wait_entry *we)
     unsigned long f2 = spin_lock_irqsave(&sched_lock);
     t->state = T_RUNNING;
     spin_unlock_irqrestore(&sched_lock, f2);
+    if (t->hung_reported && !t->blocked_on) {
+        klog(LOG_WARN, SUBSYS_SCHED, "hung thread %d (%s) finally woke from '%s' after %lu ms\n",
+             t->tid, t->name, t->wait_what ? t->wait_what : "?",
+             (unsigned long)((rdtime() - t->wait_since) * 1000 / platform.timebase));
+        t->hung_reported = false;
+    }
+    t->wait_since = 0;
     t->wait_what = NULL;
     t->wait_obj = NULL;
     spin_unlock_irqrestore(&wq->lock, flags);

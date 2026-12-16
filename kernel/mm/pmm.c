@@ -11,6 +11,7 @@
  * with the `nopoison` boot option.
  */
 #define LOG_SUBSYS SUBSYS_MM
+#include <fault.h>
 #include <debug.h>
 #include <fmt.h>
 #include <kstring.h>
@@ -209,6 +210,8 @@ struct page *alloc_pages_site(unsigned order, uintptr_t site)
 {
     if (!pmm_ready)
         panic("alloc_pages before pmm_init");
+    if (fault_should_fail(FAULT_PAGE))
+        return NULL;
 
     unsigned long flags = spin_lock_irqsave(&zone_lock);
     struct page *pg = buddy_alloc(&zone, order);

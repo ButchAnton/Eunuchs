@@ -1,4 +1,5 @@
 #include <debug.h>
+#include <fault.h>
 #include <kstring.h>
 #include <ktest.h>
 #include <mm.h>
@@ -7,6 +8,8 @@
 #include <riscv.h>
 #include <safe.h>
 #include <trap.h>
+#include <virtio.h>
+#include <uapi/errno.h>
 
 void kmain(unsigned long hartid, uintptr_t dtb);
 
@@ -138,4 +141,31 @@ KTEST(log_ring_and_thresholds)
     KT_EXPECT_EQ(log_level_lookup("debug"), LOG_DEBUG);
     KT_EXPECT_EQ(log_level_lookup("3"), LOG_DEBUG);
     KT_EXPECT_EQ(log_level_lookup("bogus"), -1);
+}
+
+KTEST(fault_injection_fails_allocations_and_disk_io)
+{
+    u32 old = fault_set_testing(FAULT_KMALLOC, 100, current);
+    void *p = kmalloc(64);
+    fault_set_testing(FAULT_KMALLOC, old, NULL);
+    KT_EXPECT(p == NULL);
+    p = kmalloc(64);
+    KT_EXPECT(p != NULL);
+    kfree(p);
+
+    old = fault_set_testing(FAULT_PAGE, 100, current);
+    struct page *pg = alloc_pages(0);
+    fault_set_testing(FAULT_PAGE, old, NULL);
+    KT_EXPECT(pg == NULL);
+
+    if (blk_disk_count()) {
+        u8 *buf = page_alloc();
+        KT_ASSERT(buf != NULL);
+        old = fault_set_testing(FAULT_BLK, 100, current);
+        int r = blk_disk_rw(0, 0, buf, 512, false);
+        fault_set_testing(FAULT_BLK, old, NULL);
+        KT_EXPECT_EQ(r, -EIO);
+        KT_EXPECT_EQ(blk_disk_rw(0, 0, buf, 512, false), 0);
+        page_free(buf);
+    }
 }

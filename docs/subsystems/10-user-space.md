@@ -63,7 +63,7 @@ What it does not do:
 | `user/bin/{awk,bc,diff,tar,gzip}.c` | The awk language, the calculator, file comparison, ustar archives, and deflate compression (`gunzip` and `zcat` are links to `gzip`) ([The larger tools](#the-larger-tools-awk-bc-diff-tar-gzip)). |
 | `user/lib/pwd.c`, `user/lib/fnmatch.c` | `getpwnam`/`getpwuid`/`getpwent` and `getgrnam`/`getgrgid`/`getgrent` over `/etc/passwd` and `/etc/group`; shell-pattern matching. |
 | `user/bin/{ls,cat,grep,more,ps,top}.c` | Standalone file, text and process tools (`top` uses curses). |
-| `user/bin/{free,vmstat,pmap,fincore,dropcache,swapon,memhog}.c` | Memory and paging tools ([The memory tools](#the-memory-tools-top-vmstat-free-pmap-fincore-dropcache-swapon)). |
+| `user/bin/{free,vmstat,pmap,fincore,dropcache,swapon,memhog,fault}.c` | Memory and paging tools (and `fault`, fault injection) ([The memory tools](#the-memory-tools-top-vmstat-free-pmap-fincore-dropcache-swapon)). |
 | `user/lib/curses.c`, `user/include/curses.h` | curses on terminfo, for full-screen programs ([curses](#curses-cursesh)). |
 | `user/lib/term.c`, `user/include/term.h`, `user/etc/terminfo` | terminfo and termcap: `setupterm`, `tigetstr`, `tparm`, `tputs`, `tgetent`, `tgoto` ([terminfo](#terminfo-termh)). |
 | `user/bin/termutils.c` | `stty`, `tput`, `clear`, `reset`, `resize` ([termutils](#terminal-commands-termutils)). |
@@ -785,6 +785,7 @@ Standalone programs (each `user/bin/NAME.c` → `/bin/NAME`):
 | `pmap` | `pmap [-q] PID...` | A process's mappings from `/proc/PID/maps`, with RSS, swap and dirty sizes. |
 | `fincore` | `fincore [-v] FILE...` | How much of each file is in the page cache (`mincore`); `-v` draws a strip. |
 | `dropcache` | `dropcache` | Root: write `/proc/drop_caches` and report what was dropped. |
+| `fault` | `fault [off] \| [-k PCT] [-p PCT] [-b PCT] [-a] [COMMAND...]` | Root: fault injection through `/proc/fault`; with a command, marks itself and runs it so the command's kmallocs, page allocations or disk I/O fail at random. |
 | `swapon`, `swapoff` | `swapon [VOLUME\|-a]`, `swapoff [VOLUME]` | Show, enable or disable swap (root); `swapoff` is a hard link to `swapon`. |
 | `ping` | `ping [-c N] [-i SECONDS] [-s SIZE] [-W SECONDS] HOST` | Raw ICMP, root only. Until interrupted without `-c`. |
 | `nc` | `nc [-uv] HOST PORT`, `nc -l [-ukv] PORT` | TCP or UDP netcat. |

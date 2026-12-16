@@ -21,7 +21,9 @@ A snapshot is at most 64 KiB; anything beyond is cut off.
 .PP
 Files are mode 0444 and directories 0555, owned by root;
 .I drop_caches
-is 0644.
+and
+.I fault
+are 0644.
 Writing any other file fails with
 .BR EACCES .
 .SS Processes
@@ -200,6 +202,21 @@ Writing anything (root only) writes dirty file pages back and drops every
 cached page that nobody maps, for timing with a cold cache.
 .B dropcache
 does it.
+.TP
+.I fault
+Fault injection: for each point (kmalloc, page, blk), the percentage of
+calls that fail, how many calls could have failed and how many did; the
+scope; and the total injected.
+Root may write words to it:
+.IR "point percent" ,
+.B self
+(the writing process and its future children may see failures),
+.B all
+(every user process but init may), or
+.B off
+(no more failures; the scope goes back to marked processes).
+.BR fault (8)
+uses it.
 .TP
 .I slabinfo
 The kernel's allocator caches: object size, objects per slab, objects in

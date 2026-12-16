@@ -34,11 +34,14 @@ the console to `/dev/tty` when stdout is piped, so plain `make run` works;
 | `smp=<n>` | Use at most n CPUs (`smp=1`: uniprocessor). `make run CPUS=n` sets how many harts QEMU has (default 4) |
 | `lockdep=off\|warn\|panic` | Lock-order checking: report the first inversion and stop checking (default `warn`), panic on it (`make test`), or off |
 | `watchdog=<seconds>` | Hard-lockup watchdog: panic if a CPU takes no timer interrupt for this long (default 10, `0` = off) |
-| `hung=<seconds>` | Report threads waiting for a mutex longer than this (default 30, `0` = off) |
+| `hung=<seconds>` | Report threads waiting for a mutex, or user processes in an uninterruptible sleep, longer than this (default 30, `0` = off) |
+| `softlockup=<seconds>` | Report a thread that has run this much CPU time in the kernel without sleeping or returning to user mode (default 20, `0` = off) |
+| `ktest.timeout=<seconds>` | Panic if one kernel test runs longer than this (default 30, `0` = off) |
 | `profile[=hz]` | Start the sampling profiler at boot (default 500 Hz): profile the boot, or a test run |
 | `help` | List every boot option. Unknown options and bad values get a warning at boot, so typos don't go unnoticed |
 | `ip=<a.b.c.d>/<bits>[,<gateway>]` | eth0's address (default `10.0.2.15/24,10.0.2.2`, QEMU's user network) |
 | `net.drop=<percent>` | Drop that share of received packets (on `lo` too) at random, to exercise TCP's loss recovery |
+| `kmalloc.fail=`, `page.fail=`, `blk.fail=<percent>` | Fault injection: fail that share of kmallocs, page allocations or disk I/O requests made for user processes other than init (`fault` does it for one command; see Fault injection) |
 | `single` | Boot single-user: init runs a root shell (no login, no `/etc/rc`); exiting it goes multi-user |
 | `term=<type>` | The console's terminal type, which init passes on as `$TERM` (default `xterm-256color`; `make run` passes the Mac's). Unless `dumb`, the kernel asks the terminal its size at boot (`ESC [ 18 t`) |
 
@@ -219,6 +222,10 @@ Every panic also prints the current thread, the spinlocks held, the other CPUs (
 | `mutex_lock` (may sleep) with a spinlock held | `LOCKDEP: mutex_lock at X while holding spinlock 'S'`, even when the mutex was free |
 | a CPU with interrupts off for 10 s | `watchdog: hard lockup on cpu2 ... running thread N (holding 'x')`; the panic report then shows where that CPU is if it is spinning |
 | a thread waiting for a mutex for 30 s | `HUNG THREAD`: waiter, mutex, owner, both backtraces (and a note when the wait finally ends) |
+| a user process in an uninterruptible sleep (disk I/O, the log, a semaphore) for 30 s | `HUNG THREAD: N (name) has slept ... on 'wait queue' (uninterruptible)` and its backtrace. Stopped jobs and kernel threads idling on their queues don't count. |
+| a thread running 20 s of CPU time in the kernel without sleeping or returning to user mode | `SOFT LOCKUP` and the backtrace of where it was interrupted. The kernel is preemptible, so the machine keeps going, but the thread is almost always in a loop that never ends. |
+| a thread exiting, or returning to user mode, while holding a mutex (or a spinlock) | panic naming the thread and the lock: the next locker would wait forever |
+| a kernel test running longer than 30 s | panic `ktest: name (file) has run for N s: hung?` with every CPU's backtrace |
 | a CPU not answering a TLB shootdown | panic naming the CPU and its thread |
 | two CPUs panicking at once | the second one parks; the first report shows it |
 
@@ -381,6 +388,10 @@ QEMU shows each hart as a GDB thread (`info threads`; GDB thread = hart id + 1).
 | `eu-trace-dump [path]` | save the trace as `.bin` + Perfetto `.json` |
 | `eu-procs` | user processes (including zombies) |
 
+## Fault injection
+
+Error paths that normal runs never reach can be forced: `fault -k 5 -p 5 -b 5 COMMAND` (root) runs a command whose kernel calls fail at random. 5% of its kmallocs and slab allocations return NULL, 5% of its page allocations, and 5% of its disk reads, writes and flushes return EIO. Its children inherit the mark, and other processes are unaffected. The kernel must survive; the command may see errors or be killed. `fault` alone shows the counts (`/proc/fault`), and `fault off` stops it. The boot options `kmalloc.fail=`, `page.fail=` and `blk.fail=` do the same for every user process but init from boot. Kernel threads and interrupt handlers never see an injected failure. Injected write errors can damage the filesystem, as real ones would, so use a scratch disk. In the trace (`trace=mark`) each injected failure is a `mark` event naming the point. `make test` runs a stage of these (see Tests), which found getdents64 and rename using `iget` results without checking for NULL.
+
 ## Tests
 
 - `make test`: the whole scenario (`tools/run_tests.py`), on a scratch copy of the disk image:
@@ -393,18 +404,21 @@ QEMU shows each hart as a GDB thread (`info threads`; GDB thread = hart id + 1).
   7. swapping on a 64 MiB machine (`memhog 80`, then `swapoff` refused while the swapped pages cannot fit and accepted once they can), and the memory tools (`top`, `free`, `vmstat`, `ps v`, `pmap`, `fincore`, `dropcache`, `swapon`)
   8. an interactive session typed into the shell on the console: pipelines and redirection, `^C`, `^Z` and job control, quoting and variables, `su guest` and a permission denial, command-not-found, and a segfault message
   9. the native toolchain and the editors: `tcc` compiles and runs a program (to a file and with `-run`), `make` rebuilds `cat` from `/usr/src`, and `vi` and `emacs` each edit and save a file
-  10. networking through QEMU's user network: ping, HTTP requests from the Mac (including a live `/proc/net/tcp`), UDP echo, 1 MiB each way between the Mac and the guest with CRC checks; then 5% induced packet loss: a transfer over loopback (our TCP at both ends) and one from the Mac, checksummed. Each stage leaves a `.pcap` in `build/test-logs/`.
+  10. fault injection (on a disk of its own): a file-and-process workload run under `fault` with kmalloc, page and disk failures, then all three, must not crash or hang the kernel; afterwards the system must still work
+  11. networking through QEMU's user network: ping, HTTP requests from the Mac (including a live `/proc/net/tcp`), UDP echo, 1 MiB each way between the Mac and the guest with CRC checks; then 5% induced packet loss: a transfer over loopback (our TCP at both ends) and one from the Mac, checksummed. Each stage leaves a `.pcap` in `build/test-logs/`.
 
   The user tests include socket tests over loopback: a 200 KB TCP echo driven by `poll`, error cases (refused, address in use, reset, EPIPE, ENOTSOCK), non-blocking connect and accept, UDP, and `poll`/`select` with pipes. The stress run also makes a TCP connection over loopback in every iteration.
 
-  Every boot uses `lockdep=panic` and the lockup watchdog. The kernel tests include SMP tests: bound threads on every CPU, exclusion under contention, IPIs, a TLB shootdown that must invalidate every CPU's TLB, stop-the-world, and lockdep and hung-thread self-tests.
+  Every boot uses `lockdep=panic` and the lockup watchdog. The kernel tests include SMP tests: bound threads on every CPU, exclusion under contention, IPIs, a TLB shootdown that must invalidate every CPU's TLB, stop-the-world, and self-tests of lockdep, the hung-thread detector (mutexes and wait queues), the soft-lockup detector and fault injection. Each kernel test prints its time, and one that runs over `ktest.timeout` (30 s) panics with a report.
 
-  Each stage's console output is in `build/test-logs/`; a failing stage prints its last lines. Hung boots are killed after `TEST_TIMEOUT` seconds (60).
+  Each stage's console output is in `build/test-logs/`; a failing stage prints its last lines. Any stage whose log shows `HUNG THREAD` or `SOFT LOCKUP` fails (except the kernel tests, which provoke both). Hung boots are killed after `TEST_TIMEOUT` seconds (60), and no stage may take longer than 15 minutes in all (`run_tests.py --stage-limit`). The results are also written to `build/test-results.json` and, as JUnit XML for CI tools, `build/test-results.xml`.
+- `make gdb-check`: boots a scratch disk with QEMU's GDB stub, attaches GDB in batch mode and runs every `eu-*` command once; fails on a Python error, or if `eu-help` lists a command the check doesn't exercise (`tools/gdb_check.py`). GDB's output is in `build/test-logs/gdb-check.log`.
 - `make stress [STRESS_SECS=120] [CPUS=4]`: the stress run as a soak test for minutes, with `lockdep=panic`, then fsck. It prints per-CPU statistics and lockdep's totals at the end. Run `stress -j N -t SECS -v` from the shell for interactive experiments.
 - `make ci`: everything, headless, starting from a clean build:
   - the build (with `-Werror`);
   - the host tests;
   - `make test` on 4 CPUs and on 1;
+  - `make gdb-check`;
   - a 60 s SMP soak (`STRESS_SECS`);
   - `make replay-check`.
 
@@ -438,7 +452,7 @@ QEMU shows each hart as a GDB thread (`info threads`; GDB thread = hart id + 1).
 2. `ps` shows every thread's state and what it waits on, e.g. `mutex 'inode' held by 12(sh)`, `wq 'pipe-read'`, `socket`, `poll`.
 3. `locks` lists held spinlocks and mutexes; `bt <tid>` shows a thread's stack.
 
-A deadlock between mutexes is reported automatically when the cycle forms; a lost wakeup shows a thread sleeping on a wait queue whose condition is already true. If the console doesn't respond, `make gdb` and run `eu-ps`, `eu-cpus`, `eu-dmesg` and `eu-trace`. The watchdogs report CPUs stuck with interrupts off (10 s) and mutex waits over 30 s.
+A deadlock between mutexes is reported automatically when the cycle forms; a lost wakeup shows a thread sleeping on a wait queue whose condition is already true. If the console doesn't respond, `make gdb` and run `eu-ps`, `eu-cpus`, `eu-dmesg` and `eu-trace`. The watchdogs report CPUs stuck with interrupts off (10 s), mutex waits and uninterruptible sleeps over 30 s, and threads looping in the kernel for 20 s.
 
 **Slowness.** Run `profile run <command>` for a quick report, or `profile dump` and `make flamegraph` for the whole picture with user code. Then:
 - **A high idle % on a busy system** means threads are waiting: look at `ps` and the `sched` trace (Perfetto).

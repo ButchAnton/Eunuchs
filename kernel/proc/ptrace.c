@@ -73,7 +73,9 @@ int ptrace_stop(struct proc *p, int sig)
              signal_name(sig));
     trace(proc_stop, p->pid, sig, 1);
     current->wait_what = "traced";
+    current->long_wait = true;              /* stopped for as long as it takes: not hung */
     wait_event(&p->stop_wq, !p->ptrace_stopped || (p->sig_pending & SIGBIT(SIGKILL)));
+    current->long_wait = false;
 
     flags = spin_lock_irqsave(&proc_lock);
     p->ptrace_stopped = false;

@@ -1,6 +1,6 @@
 # Threads, scheduling, synchronization and SMP
 
-This subsystem provides kernel threads, a preemptive round-robin scheduler that runs on every CPU, and the locking primitives built on it: spinlocks, wait queues, mutexes and semaphores. It also brings up the secondary harts and provides inter-processor interrupts (IPIs), TLB shootdown and "stop the world" for the debug monitor and panics. A set of debugging aids is built in: lockdep (lock-order checking), a hung-thread detector, a hard-lockup watchdog, and per-CPU state that the monitor, procfs and GDB can display.
+This subsystem provides kernel threads, a preemptive round-robin scheduler that runs on every CPU, and the locking primitives built on it: spinlocks, wait queues, mutexes and semaphores. It also brings up the secondary harts and provides inter-processor interrupts (IPIs), TLB shootdown and "stop the world" for the debug monitor and panics. A set of debugging aids is built in: lockdep (lock-order checking), a hung-thread detector, a soft-lockup detector, a hard-lockup watchdog, a held-lock check at thread exit and on the way back to user mode, and per-CPU state that the monitor, procfs and GDB can display.
 
 ## Responsibilities and scope
 
@@ -13,7 +13,7 @@ This subsystem provides kernel threads, a preemptive round-robin scheduler that 
 - Spinlocks with owner tracking and deadlock timeouts (`kernel/core/spinlock.c`).
 - Sleeping primitives: wait queues, `wait_event`, mutexes, semaphores (`kernel/core/sync.c`, macros in `sched.h`).
 - SMP: secondary hart bring-up, IPIs, TLB shootdown, stop-the-world (`kernel/arch/riscv/smp.c`).
-- Debugging: lockdep (`kernel/debug/lockdep.c`), the hung-thread detector (`sched.c`), the hard-lockup watchdog (`kernel/arch/riscv/timer.c`), and the SMP parts of panic and the monitor.
+- Debugging: lockdep (`kernel/debug/lockdep.c`), the hung-thread and soft-lockup detectors (`sched.c`), the hard-lockup watchdog (`kernel/arch/riscv/timer.c`), and the SMP parts of panic and the monitor.
 
 **Out of scope (owned elsewhere):**
 
@@ -28,7 +28,7 @@ This subsystem provides kernel threads, a preemptive round-robin scheduler that 
 | File | Role |
 |---|---|
 | `kernel/include/sched.h` | `struct thread`, `struct context`, thread states, wait queue, mutex and semaphore types; `wait_event` / `wait_event_interruptible` macros; `can_sleep()` |
-| `kernel/core/sched.c` | Thread creation and exit, run queue and sleep queue, `__schedule`, idle loop, timed sleep, `sched_tick`, hung-thread detector, `ps`/`sched`/`bt` output |
+| `kernel/core/sched.c` | Thread creation and exit, run queue and sleep queue, `__schedule`, idle loop, timed sleep, `sched_tick`, hung-thread and soft-lockup detectors, `ps`/`sched`/`bt` output |
 | `kernel/arch/riscv/switch.S` | `context_switch` (saves and restores `ra`, `sp`, `s0`–`s11`), `thread_start` trampoline |
 | `kernel/include/percpu.h` | `struct cpu`, `MAX_CPUS`, IPI kinds, `this_cpu()`, `current`, `this_cpu_id()`, `in_interrupt()`; `CPU_*` offsets used by assembly |
 | `kernel/include/spinlock.h`, `kernel/core/spinlock.c` | Spinlocks (always irqsave), per-CPU held-lock stack, recursion and timeout detection, debug-path variants |
@@ -39,7 +39,7 @@ This subsystem provides kernel threads, a preemptive round-robin scheduler that 
 | `kernel/core/panic.c` | Panic serialization across CPUs, stopping others, reporting other CPUs |
 | `kernel/debug/monitor.c` | Monitor entry/exit with stop-the-world; `ps`, `sched`, `cpus`, `cpu`, `bt`, `locks`, `lockdep` commands |
 | `kernel/tests/test_sched.c` | KTESTs: join, leaks, semaphores, mutexes, preemption, sleep, wait queues, stack guard, tracing, lost-wakeup regression |
-| `kernel/tests/test_smp.c` | KTESTs: harts online, bound threads, spinlock/mutex contention, IPIs, TLB shootdown, stop-the-world, churn, lockdep, hung detector |
+| `kernel/tests/test_smp.c` | KTESTs: harts online, bound threads, spinlock/mutex contention, IPIs, TLB shootdown, stop-the-world, churn, lockdep, hung detector (mutexes and wait queues), soft-lockup detector |
 
 ## Concepts and data structures
 
@@ -94,6 +94,8 @@ The accessors in `percpu.h` are:
 | `fn`, `arg`, `exit_code`, `exit_wq` | Entry point, exit status, and the wait queue `kthread_join` sleeps on |
 | `wait_what`, `wait_obj` | What a sleeper waits for, shown by `ps` ("mutex", "sem", "sleep", "join", "start", "poll", or a wait queue name) |
 | `blocked_on`, `blocked_since`, `hung_reported` | Mutex wait tracking for deadlock detection and the hung-thread detector |
+| `wait_since`, `long_wait`, `hung_watch` | When the current wait-queue sleep began (set by `prepare_to_wait`, cleared by `finish_wait`); a wait that may last forever (a stopped job); report this kernel thread's waits anyway (tests) |
+| `soft_mark`, `soft_reported` | The thread's `runtime` when it last slept or returned to user mode, and whether this stretch was reported (soft-lockup detector) |
 | `nheld_mutex`, `held_mutex[MAX_HELD_MUTEX]` (8) | Mutexes held, innermost last (lockdep, `locks`) |
 | `cpu`, `bound_cpu`, `migrations` | Where it runs or last ran; pinned CPU or -1; migration count |
 | `wake_time`, `on_sleepq`, `sleep_node` | Timed sleep: deadline in `rdtime` units, linked into `sleepq` |
@@ -122,6 +124,7 @@ The accessors in `percpu.h` are:
 | `name_cache[64]` | `sched_lock` | Names of recently freed threads, for `thread_name()` (trace decoding) |
 | `sched_ready` | — | Set at the end of `sched_init`; `__schedule` is a no-op before that |
 | `hung_ticks` | — | Hung-thread threshold in `rdtime` ticks (0 = off) |
+| `soft_ticks` | — | Soft-lockup threshold in `rdtime` ticks of CPU time (0 = off) |
 | `monitor_entry_time` | — | Non-zero while the monitor runs. It freezes accounting and disables lockdep. |
 
 ### Synchronization objects
@@ -159,7 +162,7 @@ A mutex's internal spinlock and its wait queue's spinlock both take the mutex's 
 ### Boot and bring-up
 
 1. `cpu_early_init` (first thing in `kmain`) sets cpu0's `id = 0`, `hartid` and overflow stack.
-2. `sched_init` turns the boot context into thread 0, "idle/0". It is bound to cpu0, `T_RUNNING`, `on_cpu`, detached, and runs on `boot_stack`. The unused part of the boot stack is poisoned with `STACK_POISON` (0x57) for high-water reporting. `sched_init` sets `cur_thread`/`idle`, sets `sched_ready`, and calls `hung_init` (boot option `hung=`, default 30 s).
+2. `sched_init` turns the boot context into thread 0, "idle/0". It is bound to cpu0, `T_RUNNING`, `on_cpu`, detached, and runs on `boot_stack`. The unused part of the boot stack is poisoned with `STACK_POISON` (0x57) for high-water reporting. `sched_init` sets `cur_thread`/`idle`, sets `sched_ready`, and calls `hung_init` (boot options `hung=`, default 30 s, and `softlockup=`, default 20 s).
 3. `timer_init` (in `kmain` after `sched_init`) computes `interval = timebase / HZ`, reads `watchdog=` (default 10 s), and arms cpu0's timer.
 4. `smp_init`:
    - enables the software interrupt (`SIE_SSIE`) on cpu0 and marks cpu0 online;
@@ -254,7 +257,7 @@ Interrupts must stay off until `post_switch` is done. Otherwise the thread could
 **Timed sleep:**
 
 - `sleep_ms(ms)` loops until `rdtime()` reaches the deadline. Each iteration does the following under `sched_lock`: set `interruptible`, check for a pending signal (and stop if there is one), `sleepq_insert`, set `T_SLEEPING` and `wait_what = "sleep"`. Then it calls `schedule()`. A pending signal ends the sleep early; other early wakeups loop. `sleep_ms(0)` is `yield()`.
-- `sched_tick` (every scheduler tick on every CPU) wakes all `sleepq` entries whose `wake_time <= now`. It sets `need_resched` if this CPU is not idle or the run queue is non-empty. On cpu0, once per `HZ` ticks, it also calls `hung_thread_check`.
+- `sched_tick` (every scheduler tick on every CPU) wakes all `sleepq` entries whose `wake_time <= now`. It sets `need_resched` if this CPU is not idle or the run queue is non-empty. It then calls `softlockup_check` for this CPU. On cpu0, once per `HZ` ticks, it also calls `hung_thread_check` and `ktest_watchdog_check` (which panics if a kernel test has run longer than `ktest.timeout=`, default 30 s).
 
 **Multi-source waits** (`poll`, `netd`):
 
@@ -418,13 +421,19 @@ A CPU spinning on a spinlock parks from `ipi_poll`. A CPU with interrupts off th
 
 ### Hung-thread detector
 
-`hung_thread_check` runs once a second from cpu0's tick, and directly from tests. It only *tries* `sched_lock`; if the lock is busy, it waits for the next second. It looks for the first thread with all of:
-- `blocked_on` set;
-- `T_SLEEPING`;
-- not yet reported;
-- waiting longer than `hung_ticks`.
+`hung_thread_check` runs once a second from cpu0's tick, and directly from tests. It only *tries* `sched_lock`; if the lock is busy, it waits for the next second. It looks for the first `T_SLEEPING` thread, not yet reported, that has waited longer than `hung_ticks` for either:
+- a mutex (`blocked_on` set, timed from `blocked_since`); or
+- a wait queue, uninterruptibly (timed from `wait_since`), when the thread belongs to a user process (or has `hung_watch`), is not in a timed sleep, and the wait is not a `long_wait`. Disk I/O, the log, semaphores and `join` all wait this way. Kernel threads idle on their queues indefinitely, and stopped or traced jobs (`signal.c`, `ptrace.c` set `long_wait`) may stay stopped forever, so neither counts.
 
-It reports "HUNG THREAD: N (name) has waited X ms for mutex 'm'", the owner and its lock site, the waiter's backtrace, and either the owner's backtrace (if it is not on a CPU) or "owner is running on cpuN". All of this is printed while holding `sched_lock`, so neither thread can move. Each wait is reported once (`hung_reported`). Only mutex waits are covered.
+For a mutex it reports "HUNG THREAD: N (name) has waited X ms for mutex 'm'", the owner and its lock site, the waiter's backtrace, and either the owner's backtrace (if it is not on a CPU) or "owner is running on cpuN". For a wait queue it reports "HUNG THREAD: N (name) has slept X ms on 'queue' (uninterruptible)" and the backtrace. All of this is printed while holding `sched_lock`, so the threads can't move. Each wait is reported once (`hung_reported`); `finish_wait` logs "finally woke" when a reported wait-queue sleep ends.
+
+### Soft-lockup detector
+
+The kernel is preemptible, so a kernel thread stuck in a loop with interrupts on doesn't stop the machine, and the hard-lockup watchdog can't see it. `softlockup_check` runs on every tick, on the CPU's own current thread. If the tick interrupted kernel mode (not the idle thread) and the thread has used more than `soft_ticks` of CPU time since `soft_mark`, it reports "SOFT LOCKUP: thread N (name) on cpuC has run X ms in the kernel without sleeping or returning to user mode" with the backtrace from the interrupted trap frame, once per stretch. `soft_mark` is reset when the thread sleeps (`__schedule` with `T_SLEEPING`), on every return to user mode, and by `softlockup_touch()` (`ktest_run` calls it before each test). Being preempted doesn't reset it, so the CPU time counts across preemptions. It works with one CPU.
+
+### Held locks at exit
+
+`thread_exit` panics if the thread still holds a mutex ("exited holding mutex 'm'"), and `return_to_user_checks` panics if a thread is going back to user mode holding a mutex or a spinlock. Either way the lock would never be released, and the next locker would hang.
 
 ### Hard-lockup watchdog
 
@@ -651,8 +660,8 @@ Each CPU records into its own ring, and the Perfetto export has one track per CP
 - **No CPU affinity in placement.** `dequeue` takes the oldest eligible thread regardless of where it last ran, so threads migrate freely (`migrations` counts them). No priorities, no `nice`, no real-time classes. The time slice is fixed at one tick (10 ms).
 - **Preempted sleepers look asleep.** A thread preempted inside `wait_event` stays `T_SLEEPING` while it is on the run queue or even running, so `ps` shows "S" for it. The idle thread shows "r" whenever it is switched out.
 - **The mutex is unfair and has no handoff.** A waker's `wake_up_one` competes with new lockers, so a waiter can starve under heavy contention.
-- **Hung detection covers only mutexes.** Waits on semaphores, wait queues, `join` and `poll` are never reported. Only the first hung thread found per second is reported.
-- **The watchdog needs two CPUs.** With `smp=1`, or if every CPU has interrupts off, no lockup is detected. There is no soft-lockup detection: a thread spinning with interrupts on and never scheduling is preempted normally, but a kernel loop that keeps interrupts on and never sleeps is never flagged.
+- **Hung detection skips kernel threads and interruptible sleeps.** A kernel thread's wait-queue sleep (other than for a mutex) is never reported, since daemons idle that way. Neither is an interruptible one (`poll`, pipes, terminals: a signal ends it). Only the first hung thread found per second is reported.
+- **The hard-lockup watchdog needs two CPUs.** With `smp=1`, or if every CPU has interrupts off, no hard lockup is detected. (The soft-lockup detector works on one CPU, but only sees threads that take timer interrupts.)
 - **Stop-the-world is best-effort.** A CPU with interrupts off that is not spinning on a spinlock (or in another `ipi_poll` loop) cannot be parked. The monitor and panic proceed after 200 ms with that CPU still running.
 - **lockdep is "lite".**
   - Classes are keyed by name, so different locks with the same name merge, and nesting two locks of one class is never checked.
@@ -667,16 +676,15 @@ Each CPU records into its own ring, and the Perfetto export has one track per CP
 - **A failed hart start leaks.** If `start_cpu` fails after `sched_create_idle` succeeded, the idle thread stays in `all_threads` as a `T_RUNNING` "idle/N" that never runs, and the overflow stack is not freed.
 - **A thread that is never joined or detached stays forever** as `T_DEAD`, together with its 16 KiB stack.
 - **Nested waits clobber multi-source sleeps.** If code called after `set_current_sleeping` blocks on a mutex or wait queue, `finish_wait` sets `T_RUNNING` and clears `wait_what`. The following `schedule_until` then returns immediately. This is safe (a spurious wakeup) but costs one extra loop.
-- **Racy statistics.** `tlb_shootdowns++` and `spinlock.contentions++` are non-atomic updates from several CPUs. These counters are approximate.
 - **FP state is switched eagerly.** Once a thread has used floating point, every switch saves and loads all 32 FP registers and `fcsr` (about 66 memory operations) whether or not it touched them; `sstatus.FS` = Clean is never used to skip the save ([03](03-traps-interrupts-syscalls.md#potential-improvements) has the fix). Kernel threads and integer-only processes pay nothing.
 - **The tick runs on idle CPUs.** Every CPU takes 100 timer interrupts per second even when idle (no tickless idle).
 
 ## Potential improvements
 
 1. **Test-and-test-and-set or ticket spinlocks** — `spin_lock_irqsave` does an `amoswap` on every iteration. Spinning on a plain load first cuts coherence traffic; a ticket lock adds FIFO fairness. Keep `ipi_poll` in the loop. Impact: medium. Effort: small.
-2. **Soft-lockup detector** — `last_switch` is already tracked per CPU. In `sched_tick`, warn when a non-idle thread has run for more than N seconds without switching while other work is queued. This catches kernel loops that keep interrupts on, which the hard-lockup watchdog cannot see (and it works with `smp=1`). Impact: medium. Effort: small.
-3. **Extend the hung-thread detector beyond mutexes** — record `blocked_since` in `prepare_to_wait` and `sem_down` as well, and report long uninterruptible waits on wait queues and semaphores (excluding expected long waits such as `join` or idle daemons via a flag). Many real hangs are lost wakeups on wait queues. Impact: high. Effort: medium.
-4. **Check held locks at thread exit** — in `thread_exit`, panic or warn if `nheld_mutex > 0`, naming each mutex and its `owner_pc`. Today the leak only surfaces later as a hung waiter. Impact: medium. Effort: small.
+2. **Soft-lockup detector** — Done: `softlockup=` (see How it works).
+3. **Extend the hung-thread detector beyond mutexes** — Done for uninterruptible wait-queue sleeps of user processes (disk I/O, the log, semaphores), with `long_wait` for stopped jobs. Kernel-thread waits could be added with a per-wait "may idle" flag. Impact: medium. Effort: small.
+4. **Check held locks at thread exit** — Done, and on the return to user mode.
 5. **Fix the `start_cpu` failure path** — on `sbi_hart_start` failure or timeout, remove the idle thread from `all_threads`, free it and the overflow stack, and leave `cpus[id]` clean. Today a phantom "idle/N" appears in `ps`. Impact: low. Effort: small.
 6. **Cache-affine placement** — let `dequeue` prefer a thread whose `cpu` equals this CPU (for example, scan the first few entries), or add per-CPU queues with stealing. This reduces the migrations that `sched` reports. It would require revisiting the single-lock design. Impact: medium. Effort: large.
 7. **Split `sched_lock`** — the sleep queue and `all_threads`/`name_cache` don't need the run-queue lock. Separate locks (with a documented order) would shorten `sched_tick` and `ps` hold times. Impact: medium. Effort: medium.

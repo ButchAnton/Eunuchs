@@ -326,3 +326,64 @@ KTEST(hung_thread_detector_reports_long_mutex_waits)
     kthread_join(t);
     hung_set_threshold_ms(old);
 }
+
+static struct waitqueue hung_wq;
+static volatile int hung_wq_go;
+
+static void hung_wq_sleeper(void *arg)
+{
+    (void)arg;
+    current->hung_watch = true;         /* a kernel thread: report it anyway */
+    __atomic_store_n(&hung_waiting, 1, __ATOMIC_RELEASE);
+    wait_event(&hung_wq, hung_wq_go);
+}
+
+KTEST(hung_thread_detector_reports_uninterruptible_waits)
+{
+    waitqueue_init(&hung_wq, "kt-hung-wq");
+    u64 old = hung_set_threshold_ms(50);
+    hung_waiting = 0;
+    hung_wq_go = 0;
+    struct thread *t = kthread_create("kt-hung-wq", hung_wq_sleeper, NULL);
+    KT_ASSERT(t != NULL);
+    KT_EXPECT(wait_for(&hung_waiting, 1, 1000));
+    sleep_ms(150);
+    for (int i = 0; i < 100 && !t->hung_reported; i++) {
+        hung_thread_check();
+        if (!t->hung_reported)
+            sleep_ms(2);
+    }
+    KT_EXPECT(t->blocked_on == NULL);
+    KT_EXPECT(t->hung_reported);
+    hung_wq_go = 1;
+    wake_up(&hung_wq);
+    kthread_join(t);
+    hung_set_threshold_ms(old);
+}
+
+static volatile int soft_spinning, soft_stop;
+
+static void soft_spinner(void *arg)
+{
+    (void)arg;
+    softlockup_touch();
+    __atomic_store_n(&soft_spinning, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&soft_stop, __ATOMIC_ACQUIRE))
+        __asm__ volatile("nop");        /* interrupts on: preemptible, but never sleeps */
+}
+
+KTEST(softlockup_detector_reports_threads_stuck_in_the_kernel)
+{
+    u64 old = softlockup_set_threshold_ms(50);
+    soft_spinning = 0;
+    soft_stop = 0;
+    struct thread *t = kthread_create("kt-spin", soft_spinner, NULL);
+    KT_ASSERT(t != NULL);
+    KT_EXPECT(wait_for(&soft_spinning, 1, 1000));
+    for (int i = 0; i < 200 && !t->soft_reported; i++)
+        sleep_ms(5);
+    KT_EXPECT(t->soft_reported);
+    __atomic_store_n(&soft_stop, 1, __ATOMIC_RELEASE);
+    kthread_join(t);
+    softlockup_set_threshold_ms(old);
+}

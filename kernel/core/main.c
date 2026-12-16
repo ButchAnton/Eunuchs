@@ -1,4 +1,5 @@
 #define LOG_SUBSYS SUBSYS_BOOT
+#include <fault.h>
 #include <console.h>
 #include <fs.h>
 #include <virtio.h>
@@ -137,6 +138,7 @@ void kmain(unsigned long hartid, uintptr_t dtb)
             (unsigned long)ksym_count());
     pr_info("command line: \"%s\"\n", cmdline_raw());
     cmdline_check();
+    fault_init();
     lockdep_init();
 
     if (cmdline_has("break"))

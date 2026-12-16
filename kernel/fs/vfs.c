@@ -1050,7 +1050,7 @@ static int unlink_locked(struct inode *dp, const char *name, bool want_dir)
     struct inode *ip = ino ? iget(sb, ino) : NULL;
     if (!ip) {
         iunlock(dp);
-        return -ENOENT;
+        return ino ? -ENOMEM : -ENOENT;
     }
     if (vfs_permission(dp, W_OK | X_OK)) {
         iunlock(dp);
@@ -1177,8 +1177,9 @@ int vfs_link(const char *oldpath, const char *newpath, bool follow)
     return err;
 }
 
-/* Is `anc` an ancestor of (or equal to) directory `ip`? (ns_lock held) */
-static bool is_ancestor(struct inode *anc, struct inode *ip)
+/* Is `anc` an ancestor of (or equal to) directory `ip`? 1 or 0, or -ENOMEM.
+   (ns_lock held) */
+static int is_ancestor(struct inode *anc, struct inode *ip)
 {
     struct inode *cur = idup(ip);
     for (int depth = 0; depth < 256; depth++) {
@@ -1195,6 +1196,8 @@ static bool is_ancestor(struct inode *anc, struct inode *ip)
         struct super_block *sb = cur->sb;
         iunlockput(cur);
         cur = iget(sb, up);
+        if (!cur)
+            return -ENOMEM;
     }
     iput(cur);
     return false;
@@ -1247,7 +1250,7 @@ int vfs_rename(const char *oldpath, const char *newpath)
     }
     struct inode *ip = ino ? iget(sb, ino) : NULL;
     if (!ip) {
-        err = -ENOENT;
+        err = ino ? -ENOMEM : -ENOENT;
         goto out;
     }
     ilock(ip);
@@ -1257,8 +1260,9 @@ int vfs_rename(const char *oldpath, const char *newpath)
         err = -ENOTDIR;                 /* "x/" names a directory */
         goto out_ip;
     }
-    if (isdir && is_ancestor(ip, ndp)) {
-        err = -EINVAL;                  /* moving a directory into itself */
+    if (isdir && (err = is_ancestor(ip, ndp)) != 0) {
+        if (err > 0)
+            err = -EINVAL;              /* moving a directory into itself */
         goto out_ip;
     }
     if (sb->ops->rename) {
@@ -1275,6 +1279,10 @@ int vfs_rename(const char *oldpath, const char *newpath)
     }
     if (tino) {
         struct inode *t = iget(sb, tino);
+        if (!t) {
+            err = -ENOMEM;
+            goto out_ip;
+        }
         ilock(t);
         bool tdir = t->type == I_DIR;
         iunlockput(t);

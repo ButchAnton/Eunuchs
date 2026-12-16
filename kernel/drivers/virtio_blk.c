@@ -9,6 +9,7 @@
  * volume number; blk_disk_rw reaches a whole disk (/dev/disk0).
  */
 #define LOG_SUBSYS SUBSYS_BLK
+#include <fault.h>
 #include <debug.h>
 #include <fmt.h>
 #include <gpt_format.h>
@@ -119,6 +120,8 @@ u64 blk_disk_capacity(int disk) { return disk >= 0 && disk < ndisks ? disks[disk
 /* Queue one request and sleep until it completes; 0 or -EIO. */
 static int submit(struct disk *d, struct blk_req *r, u32 type, u64 sector, void *buf, u32 len)
 {
+    if (fault_should_fail(FAULT_BLK))
+        return -EIO;                            /* injected: the request never reaches the disk */
     r->hdr.type = type;
     r->hdr.sector = sector;
     r->status = 0xff;

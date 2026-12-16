@@ -684,6 +684,7 @@ long sys_fork(void)
     memcpy(child->groups, parent->groups, sizeof(child->groups));
     child->ngroups = parent->ngroups;
     child->umask = parent->umask;
+    child->fault_inject = parent->fault_inject;
     memcpy(child->cmdline, parent->cmdline, parent->cmdline_len);
     child->cmdline_len = parent->cmdline_len;
     files_fork(child, parent);

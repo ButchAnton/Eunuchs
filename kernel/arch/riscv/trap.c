@@ -253,7 +253,14 @@ static void return_to_user_checks(struct trap_frame *tf)
     }
     syscall_restart_check(tf);
     intr_off();
-    current->user_entry = rdtime();     /* user time runs from here to the next trap */
+    struct thread *t = current;
+    struct cpu *c = this_cpu();
+    if (unlikely(t->nheld_mutex || c->nheld))
+        panic("thread %d (%s) is returning to user mode holding %s '%s'", t->tid, t->name,
+              t->nheld_mutex ? "mutex" : "spinlock",
+              t->nheld_mutex ? t->held_mutex[t->nheld_mutex - 1]->name : c->held[c->nheld - 1]->name);
+    softlockup_touch();                 /* back to user mode: not stuck in the kernel */
+    t->user_entry = rdtime();           /* user time runs from here to the next trap */
 }
 
 /* Coming in from user mode: the time since it went back out was user time,

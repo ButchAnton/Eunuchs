@@ -15,6 +15,7 @@
  * another CPU.
  */
 #define LOG_SUBSYS SUBSYS_VFS
+#include <fault.h>
 #include <debug.h>
 #include <fmt.h>
 #include <fs.h>
@@ -156,6 +157,7 @@ static const struct {
     { "asids", asid_print },
     { "stat", gen_stat },
     { "drop_caches", gen_drop_caches },
+    { "fault", fault_print },
 };
 #define NROOT ARRAY_SIZE(root_files)
 
@@ -338,6 +340,7 @@ static const struct {
     long (*write)(const char *buf, size_t n);
 } root_writers[] = {
     { "drop_caches", write_drop_caches },
+    { "fault", fault_write },
 };
 
 static long (*writer(u32 ino))(const char *, size_t)

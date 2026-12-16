@@ -225,6 +225,7 @@ struct proc {
     struct tty *ctty;               /* controlling terminal */
     bool did_exec;                  /* has run execve (setpgid by the parent: EACCES) */
     bool orphan;                    /* its init exited: no one will wait for it */
+    bool fault_inject;              /* fault injection may fail its kernel calls (/proc/fault) */
     char strace_buf[192];           /* syscall being traced */
 };
 

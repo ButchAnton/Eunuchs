@@ -1,10 +1,34 @@
 #define LOG_SUBSYS SUBSYS_TEST
+#include <debug.h>
 #include <fmt.h>
 #include <kstring.h>
 #include <ktest.h>
+#include <platform.h>
 #include <printk.h>
+#include <riscv.h>
+#include <sched.h>
 
 extern const struct ktest __ktests_start[], __ktests_end[];
+
+/* The test running now (the watchdog's view), and when it started. */
+static const struct ktest *volatile running;
+static volatile u64 started;
+static u64 timeout_ticks;
+static bool timeout_read;
+
+static u64 ms_since(u64 t0) { return (rdtime() - t0) * 1000 / platform.timebase; }
+
+void ktest_watchdog_check(void)
+{
+    const struct ktest *t = running;
+    if (!t || !timeout_ticks || panic_depth || monitor_entry_time)
+        return;
+    u64 now = rdtime(), t0 = started;
+    if (now > t0 && now - t0 > timeout_ticks)
+        panic("ktest: %s (%s) has run for %lu s: hung? (ktest.timeout=%lu)", t->name, t->file,
+              (unsigned long)((now - t0) / platform.timebase),
+              (unsigned long)(timeout_ticks / platform.timebase));
+}
 
 void ktest_fail(struct ktest_ctx *kt, const char *file, int line, const char *fmt, ...)
 {
@@ -26,6 +50,14 @@ int ktest_run(const char *filter)
     int run = 0, failed = 0;
     size_t flen = filter ? strlen(filter) : 0;
 
+    if (!timeout_read) {
+        u64 secs = 30;
+        const char *o = cmdline_get("ktest.timeout");
+        if (o && *o)
+            secs = kstrtoul(o, NULL, 0);
+        timeout_ticks = secs * platform.timebase;
+        timeout_read = true;
+    }
     klog(LOG_INFO, SUBSYS_TEST, "running kernel tests%s%s\n",
          flen ? " matching " : "", flen ? filter : "");
 
@@ -34,13 +66,19 @@ int ktest_run(const char *filter)
             continue;
         struct ktest_ctx ctx = { .name = t->name, .failures = 0 };
         klog(LOG_INFO, SUBSYS_TEST, "[ RUN      ] %s\n", t->name);
+        softlockup_touch();             /* a new test: the last one's CPU time doesn't count */
+        started = rdtime();
+        running = t;
         t->fn(&ctx);
+        running = NULL;
+        u64 ms = ms_since(started);
         run++;
         if (ctx.failures) {
             failed++;
-            klog(LOG_ERR, SUBSYS_TEST, "[  FAILED  ] %s (%s)\n", t->name, t->file);
+            klog(LOG_ERR, SUBSYS_TEST, "[  FAILED  ] %s (%s, %lu ms)\n", t->name, t->file,
+                 (unsigned long)ms);
         } else {
-            klog(LOG_INFO, SUBSYS_TEST, "[       OK ] %s\n", t->name);
+            klog(LOG_INFO, SUBSYS_TEST, "[       OK ] %s (%lu ms)\n", t->name, (unsigned long)ms);
         }
     }
 

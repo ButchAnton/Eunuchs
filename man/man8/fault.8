@@ -1,0 +1,103 @@
+.TH FAULT 8 2026-12-15 "Eunuchs 0.1"
+.SH NAME
+fault \- run a command with kernel fault injection
+.SH SYNOPSIS
+.B fault
+.br
+.B fault off
+.br
+.B fault
+.RB [ \-k
+.IR percent ]
+.RB [ \-p
+.IR percent ]
+.RB [ \-b
+.IR percent ]
+.RB [ \-a ]
+.RI [ command " [" arg ...]]
+.SH DESCRIPTION
+.B fault
+makes the kernel fail some of its work on purpose, to exercise the error
+paths that normal use never reaches: a memory allocation that returns
+nothing, a disk read or write that reports an I/O error.
+The kernel must survive them; the program may see errors such as
+.BR ENOMEM ,
+.B EIO
+or a failed
+.BR fork ,
+or be killed with
+.B SIGBUS
+if it touches memory that could not be read.
+.PP
+With a
+.IR command ,
+.B fault
+sets the percentages, marks itself so that its kernel calls may fail, and
+runs the command, which inherits the mark (as do its children).
+Other processes are not affected, so the shell that started it keeps
+working.
+Without a command it only changes the percentages.
+With no arguments it shows the settings and counts;
+.B fault off
+stops all failures.
+.SH OPTIONS
+.TP
+.BI \-k " percent"
+Fail that share of kmalloc and slab allocations.
+.TP
+.BI \-p " percent"
+Fail that share of page allocations (which also back large kmallocs,
+page tables and user memory).
+.TP
+.BI \-b " percent"
+Fail that share of disk reads, writes and flushes with
+.BR EIO .
+.TP
+.B \-a
+Let every user process but init see failures, not just marked ones.
+.PP
+Percentages are 0 to 100 and stay set until changed; a point left out
+keeps its percentage.
+.SH OUTPUT
+.EX
+point    percent      calls     failed
+kmalloc       5%       4810        237
+page          0%       1022          0
+blk           5%        388         21
+scope: processes that wrote "self" here, and their children
+injected 258
+.EE
+.PP
+.I calls
+counts the calls that could have failed (made for a marked process while
+the point had a percentage), and
+.I failed
+those that did.
+.SH FILES
+.TP
+.I /proc/fault
+The settings and counts; root writes to it
+.RB ( proc (5)).
+.SH EXIT STATUS
+The command's status; 127 if it cannot be run; 1 if
+.I /proc/fault
+cannot be written (the caller is not root); 2 for a usage error.
+.SH EXAMPLES
+Write and read files while a tenth of the disk I/O fails:
+.PP
+.EX
+fault \-b 10 sh \-c 'cp /etc/passwd /root/p && cmp /etc/passwd /root/p'
+fault off
+.EE
+.SH SEE ALSO
+.BR bootparam (7)
+.RB ( kmalloc.fail= ,
+.BR page.fail= ,
+.BR blk.fail= ,
+which fail the calls of every user process from boot),
+.BR proc (5),
+.BR dmesg (1)
+.SH BUGS
+Injected disk write errors can leave the filesystem damaged, as real ones
+would: use a scratch disk.
+The failures are random, not repeatable.

@@ -25,6 +25,7 @@
  */
 #define LOG_SUBSYS SUBSYS_SCHED
 #include <debug.h>
+#include <ktest.h>
 #include <fmt.h>
 #include <irq.h>
 #include <kstring.h>
@@ -58,6 +59,7 @@ static LIST_HEAD(sleepq);
 static int next_tid = 1;
 static struct thread boot_thread;
 static u64 hung_ticks;          /* hung-thread threshold (boot option hung=<seconds>) */
+static u64 soft_ticks;          /* soft-lockup threshold (boot option softlockup=<seconds>) */
 
 extern void context_switch(struct context *old, struct context *new);
 extern void thread_start(void);         /* switch.S: clears ra, jumps to thread_entry */
@@ -381,8 +383,11 @@ static void __schedule(bool preempt)
     prev->runtime += now - c->last_switch;
     if (prev != c->idle)
         c->busy_ticks += now - c->last_switch;
-    if (prev->state == T_SLEEPING)
+    if (prev->state == T_SLEEPING) {
         prev->nvcsw++;
+        prev->soft_mark = prev->runtime;    /* sleeping is progress (soft lockups) */
+        prev->soft_reported = false;
+    }
     else if (prev != c->idle)
         prev->nivcsw++;
     c->last_switch = now;
@@ -540,6 +545,9 @@ void thread_exit(int code)
         panic("the idle thread cannot exit");
 
     intr_off();                 /* no preemption between DEAD and the final switch */
+    if (unlikely(t->nheld_mutex))
+        panic("thread %d (%s) exited holding mutex '%s'", t->tid, t->name,
+              t->held_mutex[t->nheld_mutex - 1]->name);
     trace(thread_exit, t->tid, code, 0);
     t->exit_code = code;
     unsigned long flags = spin_lock_irqsave(&sched_lock);
@@ -781,8 +789,12 @@ void sched_tick(void)
         c->need_resched = true;
     spin_unlock_irqrestore(&sched_lock, flags);
 
-    if (c->id == 0 && hung_ticks && c->ticks % HZ == 0)
-        hung_thread_check();
+    softlockup_check();
+    if (c->id == 0 && c->ticks % HZ == 0) {
+        if (hung_ticks)
+            hung_thread_check();
+        ktest_watchdog_check();
+    }
 }
 
 /* ---- hung-thread detector ---- */
@@ -794,6 +806,11 @@ static void hung_init(void)
     if (h && *h)
         secs = kstrtoul(h, NULL, 0);
     hung_ticks = secs * tb();
+    secs = 20;
+    h = cmdline_get("softlockup");
+    if (h && *h)
+        secs = kstrtoul(h, NULL, 0);
+    soft_ticks = secs * tb();
 }
 
 u64 hung_set_threshold_ms(u64 ms)
@@ -804,11 +821,27 @@ u64 hung_set_threshold_ms(u64 ms)
 }
 
 /*
- * Once a second (cpu0's tick): report threads that have waited for a mutex
- * longer than hung=<seconds> (default 30, 0 = off). That is almost always a
- * lost unlock or a deadlock the cycle check can't see (e.g. through a wait
- * queue). Each wait is reported once, with both backtraces.
+ * Once a second (cpu0's tick): report threads that have waited longer than
+ * hung=<seconds> (default 30, 0 = off) for a mutex, or in an uninterruptible
+ * wait-queue sleep (disk I/O, the log, a semaphore) of a user process. That
+ * is almost always a lost unlock or wakeup, or a deadlock the cycle check
+ * can't see (e.g. through a wait queue). Kernel threads idle on their wait
+ * queues and stopped jobs wait as long as they like, so they don't count.
+ * Each wait is reported once, with the waiter's backtrace (and the mutex
+ * owner's).
  */
+static bool hung_wait(struct thread *t, u64 now)
+{
+    if (t->state != T_SLEEPING || t->hung_reported)
+        return false;
+    /* blocked_since and wait_since are set without sched_lock: they may be newer than `now`. */
+    u64 since = t->blocked_on ? t->blocked_since : t->wait_since;
+    if (!t->blocked_on && (!since || t->interruptible || t->on_sleepq || t->long_wait ||
+                           !(t->proc || t->hung_watch)))
+        return false;
+    return now > since && now - since > hung_ticks;
+}
+
 void hung_thread_check(void)
 {
     struct thread *t, *hung = NULL;
@@ -817,10 +850,7 @@ void hung_thread_check(void)
         return;                     /* busy: next second */
     u64 now = rdtime();
     list_for_each_entry(t, &all_threads, all_node) {
-        /* blocked_since is set without sched_lock: it may be newer than `now`. */
-        u64 since = t->blocked_since;
-        if (t->blocked_on && t->state == T_SLEEPING && !t->hung_reported && now > since &&
-            now - since > hung_ticks) {
+        if (hung_wait(t, now)) {
             t->hung_reported = true;
             hung = t;
             break;
@@ -832,6 +862,14 @@ void hung_thread_check(void)
     }
     /* Report with sched_lock held: neither thread can run, exit or move meanwhile. */
     struct mutex *m = hung->blocked_on;
+    if (!m) {
+        pr_warn("HUNG THREAD: %d (%s) has slept %lu ms on '%s' (uninterruptible)\n", hung->tid,
+                hung->name, (unsigned long)((now - hung->wait_since) * 1000 / tb()),
+                hung->wait_what ? hung->wait_what : "?");
+        backtrace_print_thread(log_warn_print, hung->ctx.ra, hung->ctx.s[0], hung);
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return;
+    }
     struct thread *o = m->owner;
     char site[96];
     ksym_format(site, sizeof(site), m->owner_pc);
@@ -849,6 +887,57 @@ void hung_thread_check(void)
         pr_warn("  owner is running on cpu%d\n", o->cpu);
     }
     spin_unlock_irqrestore(&sched_lock, flags);
+}
+
+/* ---- soft-lockup detector ---- */
+
+u64 softlockup_set_threshold_ms(u64 ms)
+{
+    u64 old = soft_ticks * 1000 / tb();
+    soft_ticks = ms * tb() / 1000;
+    return old;
+}
+
+/* CPU time of the current thread so far (interrupts off). */
+static u64 cur_runtime(void)
+{
+    return current->runtime + (rdtime() - this_cpu()->last_switch);
+}
+
+void softlockup_touch(void)
+{
+    bool on = intr_enabled();
+    intr_off();
+    current->soft_mark = cur_runtime();
+    current->soft_reported = false;
+    if (on)
+        intr_on();
+}
+
+/*
+ * Every tick, for the thread this CPU interrupted in the kernel: has it run
+ * for softlockup=<seconds> (default 20, 0 = off) of CPU time since it last
+ * slept or went back to user mode? The kernel is preemptible, so such a
+ * thread isn't stopping the machine, but it is almost always stuck in a loop
+ * (spinning on a flag nobody sets, a trylock retry loop, a corrupted list).
+ * Reported once per stretch, with the backtrace of where it was interrupted.
+ */
+void softlockup_check(void)
+{
+    struct cpu *c = this_cpu();
+    struct thread *t = c->cur_thread;
+    struct trap_frame *tf = c->irq_tf;
+    if (!soft_ticks || t == c->idle || t->soft_reported || !tf || !(tf->sstatus & SSTATUS_SPP) ||
+        monitor_entry_time || panic_depth)
+        return;
+    u64 ran = cur_runtime() - t->soft_mark;
+    if (ran <= soft_ticks)
+        return;
+    t->soft_reported = true;
+    pr_warn("SOFT LOCKUP: thread %d (%s) on cpu%d has run %lu ms in the kernel without sleeping "
+            "or returning to user mode\n", t->tid, t->name, c->id,
+            (unsigned long)(ran * 1000 / tb()));
+    backtrace_print_thread(log_warn_print, tf->sepc, TF_FP(tf), t);
 }
 
 /* Is anything on the run queue allowed on this CPU? (Interrupts off.) */

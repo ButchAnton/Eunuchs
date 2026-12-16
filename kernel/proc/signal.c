@@ -223,7 +223,9 @@ static void do_stop(struct proc *p, int sig, u32 cont_seq)
     pr_debug("pid %d (%s) stopped by %s\n", p->pid, p->name, signal_name(sig));
     trace(proc_stop, p->pid, sig, 0);
     current->wait_what = "stopped";
+    current->long_wait = true;              /* stopped for as long as it takes: not hung */
     wait_event(&p->stop_wq, !p->stopped || (p->sig_pending & SIGBIT(SIGKILL)));
+    current->long_wait = false;
 }
 
 static bool setup_frame(struct trap_frame *tf, int sig, struct ksigaction *act, u32 old_blocked,

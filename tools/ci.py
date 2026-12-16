@@ -7,6 +7,7 @@ Steps (each one's output is in build/ci/<step>.log):
   test (4 CPUs) the full scenario: kernel+user tests, crash recovery, SMP
                 stress, shell, networking (tools/run_tests.py)
   test (1 CPU)  the same on a uniprocessor
+  gdb check     every eu-* GDB helper against a booted system (make gdb-check)
   soak          SMP stress for STRESS_SECS (default 60) with lockdep=panic
   replay        record a boot, replay it, require identical output
   selfhost      Eunuchs builds its own user space with tcc, twice (identical),
@@ -42,6 +43,7 @@ def main():
         ("host tests", make + ["test-host"]),
         ("test (4 CPUs)", make + ["test", "CPUS=4"]),
         ("test (1 CPU)", make + ["test", "CPUS=1"]),
+        ("gdb check", make + ["gdb-check"]),
         ("soak", make + ["stress", "CPUS=4", "STRESS_SECS=%s" % a.stress_secs]),
         ("replay", make + ["replay-check"]),
         ("selfhost", make + ["selfhost"]),

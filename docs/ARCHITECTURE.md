@@ -114,7 +114,7 @@ Watch: `strace`, `traps` and `irq` in the monitor, `/proc/interrupts`, and the `
 **Synchronization:**
 - **Spinlocks** disable interrupts and record their owner and site. While spinning they also answer stop and TLB-flush IPIs.
 - **Mutexes**, **semaphores** and **wait queues** handle sleeping (`sync.c`). `wait_event`/`wait_event_interruptible` re-check their condition after every wakeup. Multi-source waits (`poll`, `netd`) mark the thread sleeping *before* checking anything (`set_current_sleeping`, `schedule_until`).
-- **lockdep** (`debug/lockdep.c`) records the order in which lock classes are taken and reports any cycle the first time it becomes possible. A hung-thread detector reports mutex waits over 30 s, and a watchdog panics if a CPU stops taking timer interrupts.
+- **lockdep** (`debug/lockdep.c`) records the order in which lock classes are taken and reports any cycle the first time it becomes possible. A hung-thread detector reports mutex waits and uninterruptible sleeps over 30 s, a soft-lockup detector reports threads looping in the kernel for 20 s, a thread may not exit or return to user mode holding a lock, and a watchdog panics if a CPU stops taking timer interrupts. Fault injection (`debug/fault.c`, the `fault` command) makes allocations and disk I/O fail at random to exercise error paths.
 
 **IPIs** (`arch/riscv/smp.c`): resched, TLB flush, stop. "Stop the world" parks every other CPU (from an interrupt, or from inside a spin loop) for the monitor and for panics, recording where each one was.
 

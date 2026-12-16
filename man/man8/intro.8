@@ -42,6 +42,10 @@ See \fBswapon\fR(8).
 .B dropcache
 Empty the page cache.
 .TP
+.B fault
+Run a command whose kernel allocations and disk I/O fail at random, to
+test error paths.
+.TP
 .B vmstat
 Report paging, memory and CPU activity.
 .SS Networking

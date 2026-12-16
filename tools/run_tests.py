@@ -3,9 +3,15 @@
 
 Stages run against a scratch copy of the disk image, so build/fs.img is
 untouched. Each stage's console output goes to build/test-logs/<stage>.log;
-on failure the tail of the log is shown.
+on failure the tail of the log is shown. Results also go to
+build/test-results.json and build/test-results.xml (JUnit, for CI tools).
+
+Every stage fails if the kernel reported a hung thread or a soft lockup
+(the kernel tests provoke both on purpose, so not theirs), and no stage
+may run longer than --stage-limit seconds.
 """
 import argparse
+import json
 import os
 import re
 import shlex
@@ -21,6 +27,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # movement, OSC 133 prompt marks): dropped from what tests match against.
 ESCAPES = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[78=>]")
 
+# Kernel reports that fail any stage: the detectors found a stuck thread.
+KERNEL_PROBLEMS = ["HUNG THREAD", "SOFT LOCKUP"]
+# How long one stage may take in all (--stage-limit sets it).
+STAGE_LIMIT = [900.0]
+
 
 class Console:
     """Minimal expect: drive the guest's serial console."""
@@ -32,6 +43,7 @@ class Console:
         self.buf = b""
         self.raw = b""          # undecoded tail: possibly the start of an escape sequence
         self.log = log
+        self.deadline = time.time() + STAGE_LIMIT[0]
 
     def _add(self, d):
         self.raw += d
@@ -46,11 +58,14 @@ class Console:
 
     def expect(self, text, timeout=10):
         import select
-        end = time.time() + timeout
+        end = min(time.time() + timeout, self.deadline)
         want = text.encode()
         while want not in self.buf:
             left = end - time.time()
             if left <= 0:
+                if time.time() >= self.deadline:
+                    raise TimeoutError("stage time limit (%d s) reached, expecting %r" %
+                                       (STAGE_LIMIT[0], text))
                 raise TimeoutError("expected %r" % text)
             r, _, _ = select.select([self.p.stdout], [], [], min(left, 0.2))
             if r:
@@ -88,12 +103,14 @@ def main():
     ap.add_argument("--qemu", required=True, help="QEMU command without the disk")
     ap.add_argument("--image", required=True)
     ap.add_argument("--mkfs", required=True)
-    ap.add_argument("--timeout", type=float, default=60)
+    ap.add_argument("--timeout", type=float, default=60, help="seconds a non-interactive boot may take")
+    ap.add_argument("--stage-limit", type=float, default=900, help="seconds any one stage may take")
     ap.add_argument("--append", default="", help="extra kernel options for every boot")
     ap.add_argument("--only", default="", help="run just these stages (comma-separated names)")
     ap.add_argument("--programs", default=os.path.join(ROOT, "build", "user", "stripped"),
                     help="the programs in the image (to compare files copied out of it)")
     a = ap.parse_args()
+    STAGE_LIMIT[0] = a.stage_limit
 
     build = os.path.join(ROOT, "build")
     logs = os.path.join(build, "test-logs")
@@ -103,19 +120,35 @@ def main():
     disk = ["-global", "virtio-mmio.force-legacy=false",
             "-drive", "file=%s,if=none,format=raw,id=hd0" % img,
             "-device", "virtio-blk-device,drive=hd0"]
-    results = []
+    results = []        # (name, ok, seconds, problem, log path)
+
+    def finish(name, t0, problems, logpath, tail=30, check_kernel=True):
+        """Record a stage's result, print it, and on failure the end of its log."""
+        out = open(logpath, errors="replace").read() if logpath and os.path.exists(logpath) else ""
+        if check_kernel:
+            problems = problems + ["kernel reported %r" % m for m in KERNEL_PROBLEMS if m in out]
+        ok = not problems
+        secs = time.time() - t0
+        results.append((name, ok, secs, "; ".join(problems), logpath))
+        print("  %-22s %s  (%.1fs)" % (name, "ok" if ok else "FAILED: " + "; ".join(problems), secs),
+              flush=True)
+        if not ok and out:
+            print("    --- last lines of %s ---" % os.path.relpath(logpath, ROOT))
+            for line in out.splitlines()[-tail:]:
+                print("    " + line)
+        return ok
 
     def skipped(name):
         return a.only and name not in a.only.split(",")
 
-    def stage(name, cmd, expect_rc=0, expect=(), forbid=()):
+    def stage(name, cmd, expect_rc=0, expect=(), forbid=(), check_kernel=True):
         if skipped(name):
             return True
         t0 = time.time()
         log = os.path.join(logs, name + ".log")
         try:
             p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, timeout=a.timeout)
+                               stderr=subprocess.STDOUT, timeout=min(a.timeout, a.stage_limit))
             out, rc = p.stdout.decode("utf-8", "replace"), p.returncode
         except subprocess.TimeoutExpired as e:
             out = (e.stdout or b"").decode("utf-8", "replace") + "\n*** TIMEOUT\n"
@@ -128,15 +161,7 @@ def main():
             problems.append("exit status %s, expected %s" % (rc, expect_rc))
         problems += ["missing: %r" % m for m in expect if m not in out]
         problems += ["unexpected: %r" % m for m in forbid if m in out]
-        ok = not problems
-        results.append((name, ok, time.time() - t0))
-        print("  %-22s %s  (%.1fs)" % (name, "ok" if ok else "FAILED: " + "; ".join(problems),
-                                       time.time() - t0), flush=True)
-        if not ok:
-            print("    --- last lines of %s ---" % os.path.relpath(log, ROOT))
-            for line in out.splitlines()[-30:]:
-                print("    " + line)
-        return ok
+        return finish(name, t0, problems, log, check_kernel=check_kernel)
 
     qemu = shlex.split(a.qemu) + disk
 
@@ -187,14 +212,7 @@ def main():
             except Exception as e:
                 problem = "%s (after sending %r)" % (e, send)
             con.close()
-        ok = problem is None
-        results.append((name, ok, time.time() - t0))
-        print("  %-22s %s  (%.1fs)" % (name, "ok" if ok else "FAILED: " + problem, time.time() - t0),
-              flush=True)
-        if not ok:
-            print("    --- last lines of %s ---" % os.path.relpath(logpath, ROOT))
-            for line in open(logpath).read().splitlines()[-25:]:
-                print("    " + line)
+        finish(name, t0, [problem] if problem else [], logpath, tail=25)
 
     def free_port():
         import socket
@@ -233,14 +251,7 @@ def main():
             except Exception as e:
                 problem = "%s: %s" % (type(e).__name__, e)
             con.close()
-        ok = problem is None
-        results.append((name, ok, time.time() - t0))
-        print("  %-22s %s  (%.1fs)" % (name, "ok" if ok else "FAILED: " + problem, time.time() - t0),
-              flush=True)
-        if not ok:
-            print("    --- last lines of %s ---" % os.path.relpath(logpath, ROOT))
-            for line in open(logpath).read().splitlines()[-25:]:
-                print("    " + line)
+        finish(name, t0, [problem] if problem else [], logpath, tail=25)
 
     def cmd(con, line, want=None, timeout=10):
         if line.endswith("&"):                  # its output comes after the next prompt
@@ -430,7 +441,8 @@ def main():
 
     print("Eunuchs test scenario (logs in build/test-logs):")
     boot("kernel+user tests", "ktest utest tracedump=build/ktest-trace.bin",
-         expect=["KTEST RESULT: PASS", "UTEST RESULT: PASS"], forbid=["filesystem error"])
+         expect=["KTEST RESULT: PASS", "UTEST RESULT: PASS"], forbid=["filesystem error"],
+         check_kernel=False)    # (its detector tests report a hung thread and a soft lockup)
     fsck("fsck after tests", expect=["clean"], forbid=["note: log holds"])
     boot("persistence", "utest=persist-check", expect=["UTEST RESULT: PASS"])
     # Power failure just after the commit point: recovery must replay it.
@@ -1065,6 +1077,37 @@ def main():
         ("kill $(pgrep sleep); sleep 0.2; pgrep -c sleep", "0"),
     ])
 
+    # Fault injection: workloads whose kernel calls fail at random (kmalloc,
+    # page allocations, disk I/O, then all three) must not crash or hang the
+    # kernel, the counts must show failures, and afterwards the system must
+    # work. Only the marked workload fails: the shell driving the test never
+    # does. On a disk of its own: injected write errors may damage the
+    # filesystem on purpose.
+    faultimg = os.path.join(build, "test-fault.img")
+    shutil.copyfile(img, faultimg)
+    work = ("i=0; while [ $i -lt 30 ]; do echo data$i > /root/ft$i; cat /root/ft$i /etc/passwd > /dev/null;"
+            " ls -l /bin > /dev/null; i=$((i+1)); done; rm -f /root/ft*")
+    def rounds(opts, name):
+        """Six runs of the workload under fault with these options (a run
+        whose shell cannot even start ends at once: the others get going)."""
+        return ("for r in 1 2 3 4 5 6; do fault %s sh -c '%s'; done > /dev/null 2>&1; "
+                "echo %s' 'rounds' 'done" % (opts, work, name))
+
+    interactive("fault injection", [
+        ("fault -k 1 true; fault | grep '^kmalloc'", " 1%"),
+        (rounds("-k 3", "kmalloc"), "kmalloc rounds done", True, 300),
+        (rounds("-k 0 -p 5", "page"), "page rounds done", True, 300),
+        (rounds("-p 0 -b 10", "disk"), "disk rounds done", True, 300),
+        (rounds("-k 2 -p 2 -b 5", "mixed"), "mixed rounds done", True, 300),
+        ("fault | awk '$1 != \"point\" && $1 != \"scope:\" && $1 != \"injected\" && $4 > 0 {n++} END {print n \" points failed\"}'",
+         "3 points failed"),
+        ("fault off; fault | grep -c ' 0%'", "3"),
+        ("echo after > /root/after; cat /root/after; rm /root/after", "after"),
+        ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
+        ("fault -k 1 true", "root only"),
+        ("exit", None),
+    ], image=faultimg)
+
     interactive("toolchain and editors", [
         ("echo '#include <stdio.h>' > /tmp/h.c", None),
         ("echo 'int main(void) { printf(\"tcc says %d\", 6 * 7); puts(\"\"); return 0; }' >> /tmp/h.c",
@@ -1394,9 +1437,7 @@ def main():
     if not os.path.exists(os.path.join(share, "hello")) or open(os.path.join(share, "hello"), "rb").read(4) != b"\x7fELF":
         problems.append("the program tcc built is missing")
     if not skipped("host share, Mac side"):
-        results.append(("host share, Mac side", not problems, time.time() - t0))
-        print("  %-22s %s  (%.1fs)" % ("host share, Mac side", "ok" if not problems else "FAILED: " + "; ".join(problems),
-                                       time.time() - t0), flush=True)
+        finish("host share, Mac side", t0, problems, None)
 
     # Networking through QEMU's user-mode network: ping, HTTP from the Mac,
     # UDP, 1 MiB each way with CRC checks; then with 5% packet loss (over
@@ -1422,10 +1463,36 @@ def main():
         subprocess.run([sys.executable, os.path.join(ROOT, "tools/trace/eutrace.py"), "perfetto",
                         trace, os.path.join(build, "ktest-trace.json")])
 
-    failed = [n for n, ok, _ in results if not ok]
+    write_results(build, results)
+    failed = [r[0] for r in results if not r[1]]
     print("%d stages, %d passed, %d failed%s" % (len(results), len(results) - len(failed),
                                                  len(failed), ": " + ", ".join(failed) if failed else ""))
     return 1 if failed else 0
+
+
+def write_results(build, results):
+    """build/test-results.json, and the same as JUnit XML for CI tools."""
+    from xml.sax.saxutils import escape, quoteattr
+    rows = [{"name": n, "ok": ok, "seconds": round(secs, 1), "problem": prob,
+             "log": os.path.relpath(log, ROOT) if log else None}
+            for n, ok, secs, prob, log in results]
+    with open(os.path.join(build, "test-results.json"), "w") as f:
+        json.dump({"stages": rows, "passed": sum(r["ok"] for r in rows),
+                   "failed": sum(not r["ok"] for r in rows)}, f, indent=1)
+        f.write("\n")
+    with open(os.path.join(build, "test-results.xml"), "w") as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+        f.write('<testsuite name="eunuchs" tests="%d" failures="%d" time="%.1f">\n' %
+                (len(rows), sum(not r["ok"] for r in rows), sum(r["seconds"] for r in rows)))
+        for r in rows:
+            f.write('  <testcase classname="make test" name=%s time="%.1f"' %
+                    (quoteattr(r["name"]), r["seconds"]))
+            if r["ok"]:
+                f.write("/>\n")
+                continue
+            f.write(">\n    <failure message=%s>%s</failure>\n  </testcase>\n" %
+                    (quoteattr(r["problem"]), escape("log: %s" % r["log"])))
+        f.write("</testsuite>\n")
 
 
 if __name__ == "__main__":

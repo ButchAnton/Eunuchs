@@ -30,6 +30,10 @@ struct ktest {
 void ktest_fail(struct ktest_ctx *kt, const char *file, int line, const char *fmt, ...)
     __printf_like(4, 5);
 int ktest_run(const char *filter);   /* returns number of failing tests */
+/* cpu0's tick, once a second: panic if a test has run longer than
+   ktest.timeout=<seconds> (default 30, 0 = off): a hang fails with a report
+   before the harness (60 s a boot) gives up on the whole run. */
+void ktest_watchdog_check(void);
 
 #define KTEST(tname)                                                         \
     static void ktest_fn_##tname(struct ktest_ctx *__kt);                    \

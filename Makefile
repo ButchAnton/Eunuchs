@@ -180,8 +180,9 @@ SHAREOPTS = $(if $(HOSTDIR),-fsdev local$(comma)id=hostfs$(comma)path=$(HOSTDIR)
             -device virtio-9p-device$(comma)fsdev=hostfs$(comma)mount_tag=host)
 QEMUOPTS = $(QEMUBASE) $(call DISKOPTS,$(DISK_IMG)) $(SHAREOPTS) $(NETOPTS)
 
+.DEFAULT_GOAL := all      # (FORCE below is the first rule)
 FORCE:
-.PHONY: FORCE all user fsck gui run debug gdb test selfhost tcc-kernel stress test-host trace-json flamegraph record replay replay-debug replay-gdb replay-check ci qemu-log disasm clean sysroot
+.PHONY: FORCE all user fsck gui run debug gdb gdb-check test selfhost tcc-kernel stress test-host trace-json flamegraph record replay replay-debug replay-gdb replay-check ci qemu-log disasm clean sysroot
 
 # Written on Apple Silicon. A different host (Intel Mac) or Homebrew GCC
 # can change RISC-V ELF ABI tags; .S files have no header deps, so they
@@ -492,6 +493,11 @@ debug: $(KERNEL) $(EBOOT) $(DISK_IMG)
 
 gdb: $(KERNEL)
 	$(GDB) -q -x tools/gdb/init.gdb $(KERNEL)
+
+# Smoke test of the GDB helpers: boot, attach GDB in batch mode, run every
+# eu-* command, fail on a Python error. See tools/gdb_check.py.
+gdb-check: $(KERNEL) $(EBOOT) $(FSIMG)
+	@$(PYTHON) tools/gdb_check.py --qemu "$(QEMU) $(QEMUBASE)" --image $(FSIMG) --gdb $(GDB) --kernel $(KERNEL)
 
 # --- Deterministic record/replay (QEMU -icount rr) ---
 # `make record` runs like `make run`, but QEMU logs every nondeterministic

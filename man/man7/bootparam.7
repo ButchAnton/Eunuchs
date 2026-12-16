@@ -125,6 +125,11 @@ Run the kernel's unit tests (those whose names start with
 .IR prefix ),
 then power off: QEMU exits with status 0 if they all passed, 1 if not.
 .TP
+.BI ktest.timeout= seconds
+Panic if one kernel test runs longer than this (default 30; 0 turns it
+off), so that a test that hangs fails with a report of where every CPU
+is, before the test harness gives up on the whole boot.
+.TP
 .BR utest [\fB=\fImode\fR]
 Run the user-space tests,
 .B init \-1 /bin/utests
@@ -201,7 +206,14 @@ it off).
 .TP
 .BI hung= seconds
 Report a thread that has waited for a mutex longer than this (default 30;
-0 turns it off).
+0 turns it off), and a user process that has slept that long in an
+uninterruptible wait (disk I/O, the filesystem log, a semaphore).
+Stopped jobs and kernel threads waiting for work are not reported.
+.TP
+.BI softlockup= seconds
+Report a thread that has run in the kernel for this much CPU time without
+sleeping or returning to user mode (default 20; 0 turns it off): almost
+always a loop that never ends.
 .TP
 .BR fs.crash= { after\-log | after\-commit | mid\-install }
 Simulate a power failure during the next commit of the root filesystem's
@@ -221,6 +233,19 @@ QEMU's user network).
 Throw away that share of received packets at random, on
 .B lo
 too, to exercise TCP's recovery from loss.
+.TP
+.BI kmalloc.fail= percent
+.TQ
+.BI page.fail= percent
+.TQ
+.BI blk.fail= percent
+Fault injection: fail that share of the kernel's memory allocations
+(kmalloc and the slab caches, or whole pages) or disk reads and writes,
+at random, to exercise error paths.
+Only calls made for user processes other than init fail; kernel threads
+never see an injected failure.
+.BR fault (8)
+injects failures into one command instead.
 .TP
 .BI term= type
 The console's terminal type, which init passes on as

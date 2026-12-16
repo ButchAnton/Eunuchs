@@ -21,6 +21,7 @@
  * eu-slab in GDB show the state.
  */
 #define LOG_SUBSYS SUBSYS_MM
+#include <fault.h>
 #include <debug.h>
 #include <fmt.h>
 #include <kstring.h>
@@ -239,6 +240,8 @@ static u8 *take_slot(struct kmem_cache *c)
 
 void *kmem_cache_alloc_site(struct kmem_cache *c, uintptr_t site)
 {
+    if (fault_should_fail(FAULT_KMALLOC))
+        return NULL;
     u8 *slot = take_slot(c);
     if (!slot)
         return NULL;

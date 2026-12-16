@@ -81,6 +81,13 @@ struct thread {
     struct mutex *blocked_on;
     u64 blocked_since;              /* rdtime when it started waiting for blocked_on */
     bool hung_reported;             /* the hung-thread detector reported this wait */
+    u64 wait_since;                 /* rdtime when its current wait-queue sleep began (0: none) */
+    bool long_wait;                 /* a wait that may last forever (a stopped job): not "hung" */
+    bool hung_watch;                /* report its wait-queue sleeps although it is a kernel thread (tests) */
+
+    /* Soft-lockup detector: CPU time (runtime) when it last slept or went to user mode. */
+    u64 soft_mark;
+    bool soft_reported;
 
     /* Mutexes held now, innermost last (lockdep, `locks`). */
     int nheld_mutex;
@@ -118,6 +125,11 @@ void cpu_idle_loop(void) __noreturn;
 struct thread *sched_create_idle(int cpu);  /* for a secondary CPU (smp.c) */
 void hung_thread_check(void);               /* mutex waits that never end */
 u64 hung_set_threshold_ms(u64 ms);          /* returns the old one (tests) */
+/* Soft lockups: a thread running in the kernel for softlockup=<seconds> of
+   CPU time without sleeping or going back to user mode. */
+void softlockup_touch(void);                /* the current thread is making progress */
+void softlockup_check(void);                /* this CPU's tick (interrupts off) */
+u64 softlockup_set_threshold_ms(u64 ms);    /* returns the old one (tests) */
 
 struct thread *kthread_create(const char *name, void (*fn)(void *), void *arg);
 /* Like kthread_create, but not runnable until kthread_start(). */

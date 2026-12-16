@@ -482,10 +482,12 @@ long do_getdents64(const u64 *a)
         }
         if (kd.type == DT_UNKNOWN) {
             struct inode *ip = iget(dp->sb, kd.ino);
-            ilock(ip);
-            kd.type = ip->type == I_DIR ? DT_DIR : ip->type == I_CHR ? DT_CHR
-                        : ip->type == I_LNK ? DT_LNK : DT_REG;
-            iunlockput(ip);
+            if (ip) {                   /* (out of memory: the type stays DT_UNKNOWN) */
+                ilock(ip);
+                kd.type = ip->type == I_DIR ? DT_DIR : ip->type == I_CHR ? DT_CHR
+                            : ip->type == I_LNK ? DT_LNK : DT_REG;
+                iunlockput(ip);
+            }
         }
         struct dirent ud = { .d_ino = kd.ino, .d_type = kd.type };
         strlcpy(ud.d_name, kd.name, sizeof(ud.d_name));
