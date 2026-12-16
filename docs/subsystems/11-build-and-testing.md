@@ -327,7 +327,7 @@ Network (`NETOPTS`, used by `run`, `debug`, `qemu-log`):
 | `stress` | `timeout.py $((STRESS_SECS+60)) QEMU QEMUBASE DISKOPTS(build/stress.img) -append "panic=shutdown lockdep=panic utest=stress:$(STRESS_SECS) $(APPEND)"`, then `mkfs --check build/stress.img` |
 | `record` / `replay` / `replay-debug` | `RROPTS` (below) |
 
-`run`, `debug`, `qemu-log` and `record` start with `check_tty`: if stdin is a terminal but stdout is not, make prints a warning that something (for example grc) is piping its output and that console echo will be line-buffered.
+`run`, `debug`, `qemu-log` and `record` run QEMU under `tools/console.py` (`$(CONSOLE)`): it puts the Mac's terminal in raw mode, reports window size changes, and, when stdin is a terminal but stdout is not (make wrapped by grc or a pager), writes the console to `/dev/tty` so it is neither buffered nor left in cooked mode, where the Mac would take ^O, ^C and the like itself.
 
 ### Record and replay (`RROPTS`)
 
@@ -819,7 +819,7 @@ build/tools/mkfs --check /tmp/t.img
 
 **Environment gotchas**
 
-- **grc wraps `make`** in a zsh shell function that pipes its output, so the guest console is line-buffered (typed characters appear after Return). Use `command make run` (also for `debug`, `record`, `qemu-log`). `\make` does not help, because grc uses a function, not an alias. `check_tty` warns when it detects this.
+- **grc wraps `make`** in a zsh shell function that pipes its output. Before `console.py` wrote to `/dev/tty`, that left the Mac's terminal cooked: typed characters appeared after Return, and macOS itself ate ^O (VDISCARD, so the console looked hung). The interactive targets now handle it; `command make run` is no longer needed.
 - **`cp` aliased to `cp -i`** in interactive shells: copying over an existing image by hand prompts. The Makefile recipes use `cp -f` and run under `sh`, so they are not affected.
 - Ports 8080/2323/5555 in use → `make run` fails to start QEMU; use `HTTP_PORT=...` or `HOSTFWD=`.
 - **`can't link soft-float modules with double-float modules`**: leftover kernel `.S` objects from another host or GCC (the tree was first built on Apple Silicon). `build/.cc-id` records `uname -m` and the compiler so the next `make` rebuilds them; `make clean` also clears it.

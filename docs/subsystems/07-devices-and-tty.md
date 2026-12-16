@@ -294,7 +294,7 @@ Then `process_char`, with `tty->lock` held, in this order:
 3. CR and NL: `IGNCR` drops CR, `ICRNL` reads CR as NL, `INLCR` NL as CR.
 4. **Flow control** (`IXON`): `VSTOP` stops output, `VSTART` (or any character with `IXANY`) starts it and wakes `owait`.
 5. **Signals** (`ISIG`): `VINTR` → SIGINT, `VQUIT` → SIGQUIT, `VSUSP` → SIGTSTP. Unless `NOFLSH`, pending input is flushed (`flush_input`); stopped output starts again. The character is echoed (`^C`) with a newline.
-6. **`IEXTEN`**: `VLNEXT` echoes `^` and backspace and sets `lnext`; `VDISCARD` toggles `FLUSHO` (output is thrown away).
+6. **`IEXTEN`**: `VLNEXT` echoes `^` and backspace and sets `lnext`; `VDISCARD` toggles `FLUSHO` (output is thrown away). Any other character clears `FLUSHO` first (as System V's line discipline does), so a stray `^O` can't silence the terminal, prompts included, until a second `^O`.
 7. **Canonical mode** (`ICANON`):
    - `VERASE` or `'\b'`: `erase_one`. With `ECHOE`, the character is rubbed out on the screen: its display width (with `IUTF8`, a whole UTF-8 sequence; `^X` takes two columns), worked out by replaying the line from `canon_column`, so a tab rubs out exactly the columns it took.
    - `VKILL`: `kill_line`: with `ECHOKE` each character is rubbed out; else, with `ECHOK`, the kill character and a newline are echoed.

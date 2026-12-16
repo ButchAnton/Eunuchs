@@ -192,8 +192,17 @@ int term_peekkey(int ms)
 int term_getkey(void)
 {
     for (;;) {
+        /* A resume or resize is reported before reading, never after: the
+         * byte a read returns is a key and must not be dropped for it (it
+         * was: the first key after fg or a resize vanished). A signal that
+         * lands during the read makes it return -2 instead. */
+        if (resumed) {
+            resumed = 0;
+            get_size();
+            return K_RESIZE;
+        }
         int c = readbyte(-1);
-        if (c == -2 || resumed) {
+        if (c == -2) {
             resumed = 0;
             get_size();
             return K_RESIZE;

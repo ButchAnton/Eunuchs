@@ -4,11 +4,13 @@ Quick reference for the kernel's debugging facilities. If you came here because 
 
 ## Console gotcha: output wrappers
 
-If typed characters appear only after pressing Return, something is piping
-make's output. A common culprit is **grc**, whose zsh integration wraps `make` in a shell function.
-Run `command make run` to bypass it (`\make` is not enough: grc uses a shell
-function, not an alias). `make run` warns
-when it detects this.
+Wrappers that pipe make's output, such as **grc**'s zsh `make` function, used
+to leave QEMU with the Mac's terminal in cooked mode: typed characters arrived
+only after Return, and the Mac itself took keys like ^O (discard output, so
+the console seemed to hang). `run`, `debug`, `record` and `qemu-log` now run
+QEMU under `tools/console.py`, which puts the terminal in raw mode and writes
+the console to `/dev/tty` when stdout is piped, so `make run` and
+`command make run` behave the same.
 
 ## Boot options (`make run APPEND="..."`)
 
@@ -233,6 +235,8 @@ Every panic also prints the current thread, the spinlocks held, the other CPUs (
 | `localhost:2323` (`SHELL_PORT`) | tcp 23 | `telnetd &` or `daemons="telnetd"` in `/etc/rc.conf` (a login on a pseudo-terminal: `telnet localhost 2323`, after `brew install telnet`; `nc localhost 2323` works roughly) |
 | `localhost:2222` (`SSH_PORT`) | tcp 22 | `sshd &` or `daemons="sshd"` in `/etc/rc.conf`, then `ssh -p 2222 root@localhost` from the Mac: put your Mac's public key in the guest's `/.ssh/authorized_keys`, or give root a password with `passwd` (an empty password is refused) |
 | `localhost:5555` (`UDP_PORT`) | udp 7 | `echod &` (TCP and UDP echo) |
+
+**macOS telnet and ^O.** The Mac's `telnet` leaves `IEXTEN` on in the Mac terminal and keeps ^O as its local *flushoutput* character, so macOS takes ^O as VDISCARD: the key never reaches Eunuchs (emacs `C-o` does nothing) and the Mac hides the session's output until the next ^O. Put `DEFAULT set flushoutput off` in `~/.telnetrc` on the Mac; ^O is then sent as an ordinary byte. (`ssh -p 2222 localhost` is not affected.)
 
 If a port is taken on the Mac, QEMU refuses to start: use `make run HTTP_PORT=8081`, or `HOSTFWD=` for no forwarding. Programs: `ping`, `nc` (client, `-l` server, `-u` UDP), `ifconfig` (show/set), `netstat` (`-t -u -s -i -a`), `httpd`, `telnetd`/`telnet`, `sshd`/`ssh`, `rshd`, `echod`, and `crc32` to check transfers.
 

@@ -472,15 +472,11 @@ $(BUILD)/%.o: %.S $(KFLAGS_STAMP)
 
 # --- Running ---
 
-# The console needs a raw terminal on stdout. Wrappers that pipe make's output
-# (e.g. grc's `make` shell function) line-buffer it: typed characters and prompts then
-# appear only after Return. Bypass with `command make run`.
-define check_tty
-	@if [ -t 0 ] && [ ! -t 1 ]; then \
-		echo "warning: stdout is not a terminal (is make wrapped by grc or a pager?)." >&2; \
-		echo "warning: console echo will be line-buffered; use 'command make $@'." >&2; \
-	fi
-endef
+# Interactive QEMU runs under tools/console.py, which puts the Mac's terminal
+# in raw mode and passes window sizes on. It writes the console to /dev/tty
+# when make's output is piped (e.g. grc's `make` shell function), so keys
+# reach Eunuchs one at a time and the Mac doesn't take ^O, ^C and the like.
+CONSOLE = $(PYTHON) tools/console.py
 
 # The console's terminal type and size follow the Mac's: term= passes $TERM
 # (unless APPEND sets one), and tools/console.py tells Eunuchs when the
@@ -488,13 +484,11 @@ endef
 RUN_APPEND = $(strip $(if $(findstring term=,$(APPEND)),,$(if $(TERM),term=$(TERM))) $(APPEND))
 
 run: $(KERNEL) $(EBOOT) $(DISK_IMG)
-	$(check_tty)
-	$(PYTHON) tools/console.py $(QEMU) $(QEMUOPTS) -append "$(RUN_APPEND)"
+	$(CONSOLE) $(QEMU) $(QEMUOPTS) -append "$(RUN_APPEND)"
 
 debug: $(KERNEL) $(EBOOT) $(DISK_IMG)
-	$(check_tty)
 	@echo "QEMU halted; run 'make gdb' in another terminal."
-	$(QEMU) $(QEMUOPTS) -append "$(APPEND)" -s -S
+	$(CONSOLE) $(QEMU) $(QEMUOPTS) -append "$(APPEND)" -s -S
 
 gdb: $(KERNEL)
 	$(GDB) -q -x tools/gdb/init.gdb $(KERNEL)
@@ -534,10 +528,9 @@ define rr_check
 endef
 
 record: $(KERNEL) $(FSIMG)
-	$(check_tty)
 	$(call rr_prepare,$(APPEND))
 	@echo "recording to $(RRDIR) (one CPU); replay with 'make replay'"
-	$(QEMU) $(call RROPTS,record) -append "$(APPEND)"
+	$(CONSOLE) $(QEMU) $(call RROPTS,record) -append "$(APPEND)"
 
 replay:
 	$(rr_check)
@@ -566,8 +559,7 @@ replay-check: $(KERNEL) $(FSIMG)
 		{ echo "replay-check: replay DIVERGED from the recording:"; diff $(RRDIR)/record.log $(RRDIR)/replay.log | head -20; exit 1; }
 
 qemu-log: $(KERNEL) $(DISK_IMG)
-	$(check_tty)
-	$(QEMU) $(QEMUOPTS) -append "$(APPEND)" -d int,guest_errors,unimp -D $(BUILD)/qemu.log
+	$(CONSOLE) $(QEMU) $(QEMUOPTS) -append "$(APPEND)" -d int,guest_errors,unimp -D $(BUILD)/qemu.log
 
 disasm: $(KERNEL)
 	$(OBJDUMP) -dS $(KERNEL) > $(BUILD)/kernel.asm

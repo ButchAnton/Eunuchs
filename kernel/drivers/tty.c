@@ -9,7 +9,8 @@
  *   - ISIG: VINTR (^C) SIGINT, VQUIT (^\) SIGQUIT and VSUSP (^Z) SIGTSTP go to
  *     the foreground process group, flushing the input unless NOFLSH.
  *   - IEXTEN: VLNEXT (^V) takes the next character literally, VDISCARD (^O)
- *     toggles FLUSHO (output thrown away), VREPRINT (^R) retypes the line.
+ *     toggles FLUSHO (output thrown away until another ^O or any other key),
+ *     VREPRINT (^R) retypes the line.
  *   - ICANON: a line is edited (VERASE, VKILL, VWERASE; a UTF-8 character as
  *     one with IUTF8) and becomes readable at NL, VEOL or VEOL2; VEOF ends it
  *     without a delimiter (on an empty line, a read of 0: end of file). A full
@@ -543,6 +544,12 @@ static int process_char(struct tty *tty, char c)
 
     if (t->c_iflag & ISTRIP)
         c &= 0x7f;
+
+    /* Output thrown away by VDISCARD comes back with the next other key
+     * typed (as in System V), not only with a second VDISCARD: otherwise a
+     * stray ^O silences the terminal, prompts included, for good. */
+    if ((t->c_lflag & FLUSHO) && !((t->c_lflag & IEXTEN) && is_cc(tty, VDISCARD, c)))
+        t->c_lflag &= ~FLUSHO;
 
     if (tty->lnext) {                   /* after VLNEXT: just the character */
         tty->lnext = false;

@@ -1087,12 +1087,35 @@ def main():
         (b"\x07\x0e\x15\x32\x1b[Z", None, False),
         (b"\x18\x13", None, False), (b"\x18\x03", None),
         ("tr ' \\t' '.T' < /tmp/o.c", "....a;\r\nb;\r\n........c;\r\n..d;"),
+        # Tab with the region showing indents its lines (not blank ones, not
+        # a last line the region only reaches the start of) and keeps the
+        # region: Tab, C-u 2 Tab, Shift-Tab; then C-g and a plain Tab
+        # indents just the line, like the one above
+        ("printf 'a;\\n\\n  b;\\nc;\\n' > /tmp/i.c", None),
+        ("emacs /tmp/i.c", None, False), (b"\x00\x0e\x0e\x0e\t", None, False),
+        (b"\x15\x32\t", None, False), (b"\x1b[Z", None, False), (b"\x07\t", None, False),
+        (b"\x18\x13", None, False), (b"\x18\x03", None),
+        ("tr ' ' . < /tmp/i.c", "........a;\r\n\r\n..........b;\r\n..........c;"),
         # a lone ESC is a Meta prefix: ESC (sent alone, long before the
         # next key) then < is M-<, the start of the buffer
         ("printf 'one\\ntwo\\n' > /tmp/m.txt", None),
         ("emacs /tmp/m.txt", None, False), (b"\x1b", None, False), (b"<", None, False),
         (b"zero.", None, False), (b"\x18\x13", None, False), (b"\x18\x03", None),
         ("tr '\\n' . < /tmp/m.txt", "zero.one.two."),
+        # a stray ^O (VDISCARD) throws output away only until the next key:
+        # cat's echo and output of the line typed after it both show
+        ("cat", None, False), (b"\x0fback\r", "back\r\nback", False), (b"\x04", None),
+        # C-o opens a line: the newline goes in after point, point stays put
+        ("printf 'ab\\n' > /tmp/co.txt", None),
+        ("emacs /tmp/co.txt", None, False), (b"\x06\x0fX", None, False),
+        (b"\x18\x13", None, False), (b"\x18\x03", None),
+        ("tr '\\n' . < /tmp/co.txt", "aX.b."),
+        # the first key after C-z and fg is a key, not swallowed by the
+        # redraw for the resume: C-o right away still opens the line
+        ("emacs /tmp/co.txt", None, False), (b"\x1a", "suspended"),
+        ("fg", None, False), (b"\x0fY", None, False),
+        (b"\x18\x13", None, False), (b"\x18\x03", None),
+        ("tr '\\n' . < /tmp/co.txt", "Y.aX.b."),
         # line numbers: on in a programming mode, off in Fundamental, and
         # M-x display-line-numbers-mode toggles them per buffer
         ("printf 'int x;\\n' > /tmp/n.c", None),

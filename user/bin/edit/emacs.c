@@ -837,6 +837,7 @@ static void outdent(int n)
         if (x2 == 0 && y2 > y1)
             y2--;                       /* ends at a line's start: not that line */
     }
+    undo_begin(b);
     int step = 4 * (n > 0 ? n : 1);
     for (int y = y1; y <= y2; y++) {
         int k = 0, col = 0;
@@ -851,6 +852,47 @@ static void outdent(int n)
             b->cx = b->cx > k ? b->cx - k : 0;
         if (b->mark_set && y == b->mark_y)
             b->mark_x = b->mark_x > k ? b->mark_x - k : 0;
+    }
+}
+
+/* Is the region showing (the mark set somewhere other than point)? */
+static int region_active(void)
+{
+    struct buffer *b = cur;
+    return b->mark_set && b->mark_y < b->nlines && (b->mark_y != b->cy || b->mark_x != b->cx);
+}
+
+static void indent_region(int n)
+{
+    /* Tab with the region showing: put n indent steps (4 columns) in front
+     * of every line the region touches, as Shift-Tab takes them off. Blank
+     * lines get nothing (no trailing whitespace). The region stays, so Tab
+     * and Shift-Tab can be pressed again. */
+    struct buffer *b = cur;
+    int y1, x1, y2, x2;
+    if (!region(&y1, &x1, &y2, &x2))
+        return;
+    undo_begin(b);
+    if (x2 == 0 && y2 > y1)
+        y2--;                           /* ends at a line's start: not that line */
+    int step = 4 * (n > 0 ? n : 1);
+    char sp[256];
+    if (step > (int)sizeof(sp))
+        step = sizeof(sp);
+    memset(sp, ' ', step);
+    for (int y = y1; y <= y2; y++) {
+        int k = 0;
+        while (k < L(y)->len && (L(y)->s[k] == ' ' || L(y)->s[k] == '\t'))
+            k++;
+        if (k == L(y)->len)
+            continue;
+        buf_insert(b, y, 0, sp, step, 0, 0);
+        /* a position at the line's start stays there, so the whole line
+         * stays in the region; one inside the line moves with its text */
+        if (y == b->cy && b->cx > 0)
+            b->cx += step;
+        if (y == b->mark_y && b->mark_x > 0)
+            b->mark_x += step;
     }
 }
 
@@ -991,7 +1033,7 @@ static void help(void)
         "Movement:  C-f C-b C-n C-p  C-a C-e  M-f M-b  C-v M-v  M-< M->  M-g g line",
         "Editing:   C-d DEL  M-d M-DEL  C-k kill line  C-y yank  M-y cycle  C-o C-t M-u M-l M-c",
         "Region:    C-SPC mark  C-w kill  M-w copy  C-x C-x swap  C-x h all  C-x C-u/C-l case",
-        "Indent:    Tab indent  S-Tab outdent (the line, or the region's lines)",
+        "Indent:    Tab / S-Tab indent / outdent the line, or each line of the region",
         "Search:    C-s C-r incremental  M-% query-replace  M-x replace-regexp",
         "Files:     C-x C-f open  C-x C-s save  C-x C-w save as  C-x i insert  C-x C-c quit",
         "Buffers:   C-x b switch  C-x k kill  C-x C-b list  C-x <left>/<right>",
@@ -1505,7 +1547,10 @@ static void edit_key(int k, int n)
         break;
     }
     case '\t':
-        indent_line();
+        if (region_active())
+            indent_region(n);
+        else
+            indent_line();
         break;
     case K_STAB:
         outdent(n);
