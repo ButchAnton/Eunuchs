@@ -24,8 +24,20 @@
  * write to the log area means the transaction cannot be committed safely,
  * so its blocks are written home without it (and the filesystem error is
  * counted); a failed write home leaves the header in place, so the next
- * mount replays the transaction. The device's write cache is flushed after
- * the log blocks, after the header and after installing.
+ * mount replays the transaction. A block whose write home failed stays
+ * pinned in the cache (so it is never re-read stale from home) and is carried
+ * into the next transaction, which logs and installs it again; that commit
+ * clears the kept header first, since it overwrites the log area. With no
+ * operation running, log_sync commits carried blocks itself (sync, remount,
+ * unmount). The device's write cache is flushed after
+ * the log blocks, after the header and after installing. Each of these
+ * failures, and a change dropped because its block could not be read, goes
+ * through fs_io_error: fsync reports it, and by default (fs.errors=) the
+ * filesystem turns read-only so a failing disk is not written further.
+ *
+ * fsync waits only for the transaction that last changed the file
+ * (ip->dirty_seq, set by efs while the transaction is open): a file whose
+ * changes are already committed returns at once.
  *
  * Testing recovery: boot with fs.crash=after-log, after-commit or mid-install
  * to stop the machine (as if the power failed) at that point of the next
@@ -57,6 +69,7 @@ struct efs_log {
     bool committing;
     int syncing;                /* log_sync callers: new operations wait for the commit */
     u32 n;                      /* blocks in the current transaction */
+    bool head_kept;             /* the header on disk still names a transaction (failed install) */
     u32 blocks[EFS_LOGSIZE];
     u64 seq;
     const char *crash_at;
@@ -94,23 +107,33 @@ static void crash_point(struct efs_log *log, const char *where)
 }
 
 /* Copy committed blocks from the log to their home locations; the number
-   of writes that failed. */
-static int install(struct efs_log *log, u32 n, const u32 *blocks, bool recovering)
+   of writes that failed. Blocks whose cached copy is right but could not be
+   written home go into keep[] (still pinned) to be carried over. */
+static int install(struct efs_log *log, u32 n, const u32 *blocks, bool recovering, u32 *keep,
+                   u32 *nkeep)
 {
     int failed = 0;
     for (u32 i = 0; i < n; i++) {
         struct buf *from = bread(log->disk, log->start + 1 + i);
         struct buf *to = bread(log->disk, blocks[i]);
-        if (from->error)
-            failed++;                   /* the log block is unreadable: keep home as it is */
-        else {
+        bool ok = false, have = !recovering;    /* committing: the pinned cache copy is right */
+        if (!from->error) {
             memcpy(to->data, from->data, EFS_BSIZE);
             to->valid = true;
             to->error = false;
-            failed += bwrite(to) != 0;
+            have = true;
+            ok = bwrite(to) == 0;
         }
-        if (!recovering)
+        if (!ok) {
+            failed++;
+            if (have) {
+                if (recovering)
+                    bpin(to);
+                keep[(*nkeep)++] = blocks[i];
+            }
+        } else if (!recovering) {
             bunpin(to);
+        }
         brelse(from);
         brelse(to);
         if (i == n / 2)
@@ -121,13 +144,17 @@ static int install(struct efs_log *log, u32 n, const u32 *blocks, bool recoverin
 
 /* Install straight from the cache, without the log (it could not be
    written): not atomic, but the changes are not lost. */
-static int install_cached(struct efs_log *log)
+static int install_cached(struct efs_log *log, u32 *keep, u32 *nkeep)
 {
     int failed = 0;
     for (u32 i = 0; i < log->n; i++) {
         struct buf *b = bread(log->disk, log->blocks[i]);
-        failed += bwrite(b) != 0;
-        bunpin(b);
+        if (bwrite(b) != 0) {
+            failed++;
+            keep[(*nkeep)++] = log->blocks[i];
+        } else {
+            bunpin(b);
+        }
         brelse(b);
     }
     return failed;
@@ -139,6 +166,14 @@ static void commit(struct efs_log *log)
         return;
     u64 t0 = rdtime();
     int err = 0;
+    u32 keep[EFS_LOGSIZE], nkeep = 0;
+    if (log->head_kept) {
+        /* the log area is about to be overwritten: the old transaction's
+           blocks that never got home are in this one (carried) */
+        write_head(log, 0);
+        blk_flush((int)log->disk);
+        log->head_kept = false;
+    }
     for (u32 i = 0; i < log->n; i++) {             /* 1. blocks into the log */
         struct buf *to = bread(log->disk, log->start + 1 + i);
         struct buf *from = bread(log->disk, log->blocks[i]);
@@ -155,25 +190,28 @@ static void commit(struct efs_log *log)
         err = write_head(log, log->n) | blk_flush((int)log->disk);   /* 2. commit point */
     u32 n = log->n;
     if (err) {
-        fs_error(log->sb, "commit %lu: writing the log failed; installing %u blocks without it",
-                 (unsigned long)log->seq, n);
-        if (install_cached(log))
-            fs_error(log->sb, "commit %lu: some blocks could not be written home",
-                     (unsigned long)log->seq);
+        fs_io_error(log->sb, "commit %lu: writing the log failed; installing %u blocks without it",
+                    (unsigned long)log->seq, n);
+        if (install_cached(log, keep, &nkeep))
+            fs_io_error(log->sb, "commit %lu: %u blocks could not be written home; "
+                        "the next commit tries again", (unsigned long)log->seq, nkeep);
         blk_flush((int)log->disk);
         write_head(log, 0);
     } else {
         crash_point(log, "after-commit");
-        if (install(log, n, log->blocks, false)) {  /* 3. home locations */
-            /* the header stays: the next mount replays the transaction */
-            fs_error(log->sb, "commit %lu: some blocks could not be written home; "
-                     "the log keeps them for the next mount", (unsigned long)log->seq);
+        if (install(log, n, log->blocks, false, keep, &nkeep)) {  /* 3. home locations */
+            /* the header stays (a mount replays it) until the next commit,
+               which carries the blocks that did not get home */
+            log->head_kept = true;
+            fs_io_error(log->sb, "commit %lu: %u blocks could not be written home; "
+                        "the next commit tries again", (unsigned long)log->seq, nkeep);
         } else {
             blk_flush((int)log->disk);
             write_head(log, 0);                     /* 4. done */
         }
     }
-    log->n = 0;
+    memcpy(log->blocks, keep, nkeep * sizeof(u32));    /* carried over, still pinned */
+    log->n = nkeep;
     u64 dt = rdtime() - t0;
     log->commits++;
     log->logged += n;
@@ -226,10 +264,15 @@ struct efs_log *log_create(struct super_block *sb, const struct efs_super *esb)
                 (unsigned long)lh.seq, lh.n);
         log->recovered = lh.n;
         log->seq = lh.seq;
-        if (install(log, lh.n, lh.blocks, true) == 0 && blk_flush((int)log->disk) == 0)
+        u32 nkeep = 0;
+        if (install(log, lh.n, lh.blocks, true, log->blocks, &nkeep) == 0 &&
+            blk_flush((int)log->disk) == 0) {
             write_head(log, 0);
-        else
-            pr_err("recovery: some blocks could not be written home\n");
+        } else {
+            log->n = nkeep;                 /* carried into the first commit */
+            log->head_kept = true;
+            fs_io_error(sb, "recovery: some blocks could not be written home");
+        }
     }
     log->seq = lh.seq + 1;
     if (log->crash_at)
@@ -296,11 +339,38 @@ void log_end(struct efs_log *log)
  */
 void log_sync(struct efs_log *log)
 {
+    log_sync_seq(log, ~0ULL);
+}
+
+/* The transaction operations join now (stable while one is running). */
+u64 log_seq(struct efs_log *log)
+{
+    return __atomic_load_n(&log->seq, __ATOMIC_RELAXED);
+}
+
+/*
+ * log_sync for one file: wait only if transaction `seq` (the one that last
+ * changed it) is still open or committing; ~0 means whatever is pending.
+ */
+void log_sync_seq(struct efs_log *log, u64 seq)
+{
     if (current->fs_op_depth)
         panic("log_sync inside a transaction: it would wait for its own commit");
     unsigned long flags = spin_lock_irqsave(&log->lock);
-    bool pending = log->n > 0 || log->committing;
+    bool pending = (log->n > 0 || log->committing) && seq >= log->seq;
     u64 target = log->seq + 1;
+    if (pending && !log->committing && log->outstanding == 0) {
+        /* blocks carried over from a failed install, and no operation to
+           commit them: do it here */
+        log->committing = true;
+        spin_unlock_irqrestore(&log->lock, flags);
+        commit(log);
+        flags = spin_lock_irqsave(&log->lock);
+        log->committing = false;
+        spin_unlock_irqrestore(&log->lock, flags);
+        wake_up(&log->wq);
+        return;
+    }
     if (pending)
         log->syncing++;
     spin_unlock_irqrestore(&log->lock, flags);
@@ -319,7 +389,8 @@ void log_write(struct efs_log *log, struct buf *b)
     if (current->fs_op_depth <= 0)
         panic("log_write of block %u outside a transaction (missing fs_begin_op?)", b->blockno);
     if (b->error) {                         /* zeros from a failed read: never write them */
-        fs_error(log->sb, "not logging block %u: it could not be read", b->blockno);
+        fs_io_error(log->sb, "not logging block %u: it could not be read; the change is lost",
+                    b->blockno);
         return;
     }
     unsigned long flags = spin_lock_irqsave(&log->lock);

@@ -222,6 +222,17 @@ log, at that point
 the machine stops at once and QEMU exits with status 3.
 Boot again to watch the recovery.
 .TP
+.BR fs.errors= { remount\-ro | continue | panic }
+What a disk write error in a filesystem does (default
+.BR remount\-ro ):
+make it read-only until
+.B "mount \-o remount,rw"
+.RB ( mount (8)),
+carry on writing, or panic.
+In every case the error is logged and
+.BR fsync (2)
+reports it.
+.TP
 .BI ip= a.b.c.d / bits\fR[\fB,\fIgateway\fR]
 The address of
 .B eth0
@@ -239,9 +250,11 @@ too, to exercise TCP's recovery from loss.
 .BI page.fail= percent
 .TQ
 .BI blk.fail= percent
+.TQ
+.BI blkw.fail= percent
 Fault injection: fail that share of the kernel's memory allocations
-(kmalloc and the slab caches, or whole pages) or disk reads and writes,
-at random, to exercise error paths.
+(kmalloc and the slab caches, or whole pages), disk reads and writes, or
+disk writes only, at random, to exercise error paths.
 Only calls made for user processes other than init fail; kernel threads
 never see an injected failure.
 .BR fault (8)

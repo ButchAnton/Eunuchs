@@ -204,7 +204,7 @@ cached page that nobody maps, for timing with a cold cache.
 does it.
 .TP
 .I fault
-Fault injection: for each point (kmalloc, page, blk), the percentage of
+Fault injection: for each point (kmalloc, page, blk, blkw), the percentage of
 calls that fail, how many calls could have failed and how many did; the
 scope; and the total injected.
 Root may write words to it:
@@ -312,6 +312,14 @@ devfs /dev devfs rw 0 0
 proc /proc proc rw 0 0
 .EE
 .RE
+.IP
+The fourth field is
+.BR rw ,
+.B ro
+(mounted or remounted read-only), or
+.B ro,errors
+(made read-only by a disk write error;
+.BR mount (8)).
 .IP
 .BR mount (8)
 and

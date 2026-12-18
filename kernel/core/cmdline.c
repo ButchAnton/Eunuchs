@@ -126,8 +126,11 @@ static const struct {
     { "kmalloc.fail", "=percent", NULL, "fail kmalloc in user processes at random (fault injection)" },
     { "page.fail", "=percent", NULL, "fail page allocations in user processes at random" },
     { "blk.fail", "=percent", NULL, "fail disk reads and writes of user processes at random" },
+    { "blkw.fail", "=percent", NULL, "fail disk writes (not reads) of user processes at random" },
     { "fs.crash", "=point", "after-log|after-commit|mid-install",
       "simulate a power failure in the next commit" },
+    { "fs.errors", "=action", "remount-ro|continue|panic",
+      "what a write error on a filesystem does (default remount-ro)" },
     { "ip", "=a.b.c.d/bits[,gw]", NULL, "eth0 address" },
     { "net.drop", "=percent", NULL, "drop received packets at random" },
 };

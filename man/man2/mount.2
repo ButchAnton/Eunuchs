@@ -66,9 +66,28 @@ The mounts are listed in
 .I /proc/mounts
 .RB ( proc (5)).
 .I flags
+may hold
+.BR MS_RDONLY ,
+to mount read-only (changes then fail with
+.BR EROFS ),
 and
+.BR MS_REMOUNT ,
+which mounts nothing: it makes the filesystem mounted on
+.I target
+read-only or read-write, as
+.B MS_RDONLY
+says, and
+.I source
+and
+.I fstype
+are ignored
+.RB ( "mount \-o remount" ,
+.BR mount (8)).
+Going read-only first puts everything finished on the disk; going
+read-write also ends a read-only state left by a disk write error, and
+retries what did not reach the disk.
 .I data
-are ignored.
+is ignored.
 .SH RETURN VALUE
 0, or \-1 with
 .I errno
@@ -122,12 +141,18 @@ The kernel is out of memory.
 .TP
 .B EIO
 The filesystem could not be read.
+.TP
+.B EINVAL
+.RB ( MS_REMOUNT )
+.I target
+is not a mount point.
 .SH NOTES
 This is system call 40, as on Linux for RISC-V.
 .PP
-All mounts are read-write;
-.B MS_RDONLY
-is defined but has no effect.
+The other Linux flags
+.RB ( MS_NOSUID ,
+.BR MS_BIND ,
+and so on) are ignored.
 .SH SEE ALSO
 .BR umount2 (2),
 .BR statfs (2),

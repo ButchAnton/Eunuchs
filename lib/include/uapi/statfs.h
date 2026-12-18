@@ -25,8 +25,9 @@ struct statfs {
 #define ST_RDONLY 1
 #define ST_NOSUID 2
 
-/* mount(2) flags (accepted; Eunuchs has no read-only mounts yet) */
-#define MS_RDONLY 1
+/* mount(2) flags: MS_REMOUNT changes only MS_RDONLY of a mounted filesystem */
+#define MS_RDONLY  1
+#define MS_REMOUNT 32
 /* umount2(2) flags */
 #define MNT_FORCE  1
 #define MNT_DETACH 2

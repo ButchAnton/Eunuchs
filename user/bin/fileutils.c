@@ -879,7 +879,7 @@ static int file_main(int argc, char **argv)
 /* ================================================================ df, mount, umount */
 
 struct mnt {
-    char source[64], dir[256], type[32];
+    char source[64], dir[256], type[32], opts[32];
 };
 
 /* /proc/mounts */
@@ -895,7 +895,7 @@ static int read_mounts(struct mnt **out)
     char line[512];
     while (fgets(line, sizeof(line), f)) {
         v = realloc(v, (n + 1) * sizeof(*v));
-        if (sscanf(line, "%63s %255s %31s", v[n].source, v[n].dir, v[n].type) == 3)
+        if (sscanf(line, "%63s %255s %31s %31s", v[n].source, v[n].dir, v[n].type, v[n].opts) >= 3)
             n++;
     }
     fclose(f);
@@ -1008,55 +1008,102 @@ static int df_main(int argc, char **argv)
     return rc;
 }
 
-/* mount's -o: the kernel has no mount options, so only those that ask for
-   what it does anyway (rw, defaults) are accepted; others are refused */
-static int mount_options(const char *opts)
+/* mount's -o: ro, rw, remount and defaults (the kernel has no others) */
+static int mount_options(const char *opts, unsigned long *flags)
 {
     char *copy = strdup(opts), *save, *t;
     int ok = 1;
-    for (t = strtok_r(copy, ",", &save); t; t = strtok_r(0, ",", &save))
-        if (strcmp(t, "rw") && strcmp(t, "defaults")) {
+    for (t = strtok_r(copy, ",", &save); t; t = strtok_r(0, ",", &save)) {
+        if (!strcmp(t, "ro"))
+            *flags |= MS_RDONLY;
+        else if (!strcmp(t, "rw"))
+            *flags &= ~MS_RDONLY;
+        else if (!strcmp(t, "remount"))
+            *flags |= MS_REMOUNT;
+        else if (strcmp(t, "defaults")) {
             eprintf("mount: unsupported option '%s'\n", t);
             ok = 0;
         }
+    }
     free(copy);
     return ok;
 }
+
+#define MOUNT_USAGE "[-rw] [-t TYPE] [-o ro|rw] SOURCE DIR  |  -o remount,ro|rw DIR  |  mount"
 
 static int mount_main(int argc, char **argv)
 {
     int c;
     const char *type = 0;
-    while ((c = getopt(argc, argv, "t:o:")) != -1) {
+    unsigned long flags = 0;
+    while ((c = getopt(argc, argv, "t:o:rw")) != -1) {
         if (c == 't')
             type = optarg;
         else if (c == 'o') {
-            if (!mount_options(optarg))
+            if (!mount_options(optarg, &flags))
                 return 1;
-        } else
-            die_usage("[-t TYPE] [-o rw] SOURCE DIR  |  mount");
+        } else if (c == 'r')
+            flags |= MS_RDONLY;
+        else if (c == 'w')
+            flags &= ~MS_RDONLY;
+        else
+            die_usage(MOUNT_USAGE);
     }
-    if (optind == argc) {
+    if (optind == argc && !(flags & MS_REMOUNT)) {
         struct mnt *m;
         int n = read_mounts(&m);
         if (n < 0)
             return 1;
         for (int k = 0; k < n; k++)
-            printf("%s on %s type %s (rw)\n", m[k].source, m[k].dir, m[k].type);
+            printf("%s on %s type %s (%s)\n", m[k].source, m[k].dir, m[k].type,
+                   m[k].opts[0] ? m[k].opts : "rw");
         free(m);
         return 0;
     }
+    if (flags & MS_REMOUNT) {
+        if (argc - optind != 1)
+            die_usage(MOUNT_USAGE);
+        if (mount(0, argv[optind], 0, flags, 0) < 0) {
+            eprintf("mount: %s: %s\n", argv[optind],
+                    errno == EINVAL ? "not a mount point" : strerror(errno));
+            return 1;
+        }
+        return 0;
+    }
     if (argc - optind != 2)
-        die_usage("[-t TYPE] [-o rw] SOURCE DIR  |  mount");
+        die_usage(MOUNT_USAGE);
     const char *src = argv[optind], *dir = argv[optind + 1];
     if (!type)
         type = !strcmp(src, "proc") ? "proc" : !strcmp(src, "devfs") ? "devfs" : "efs";
-    if (mount(src, dir, type, 0, 0) < 0) {
+    if (mount(src, dir, type, flags, 0) < 0) {
         eprintf("mount: %s on %s: %s\n", src, dir,
                 errno == ENODEV ? "no such volume or filesystem type" : strerror(errno));
         return 1;
     }
     return 0;
+}
+
+/* sync [FILE...]: everything, or just these files (fsync, which reports
+   writes the kernel lost to disk errors) */
+static int sync_main(int argc, char **argv)
+{
+    int rc = 0;
+    if (argc > 1 && !strcmp(argv[1], "--"))
+        argv++, argc--;
+    if (argc < 2) {
+        sync();
+        return 0;
+    }
+    for (int i = 1; i < argc; i++) {
+        int fd = open(argv[i], O_RDONLY | O_NONBLOCK);
+        if (fd < 0 || fsync(fd) < 0) {
+            eprintf("sync: error syncing '%s': %s\n", argv[i], strerror(errno));
+            rc = 1;
+        }
+        if (fd >= 0)
+            close(fd);
+    }
+    return rc;
 }
 
 static int umount_main(int argc, char **argv)
@@ -1940,7 +1987,7 @@ int main(int argc, char **argv)
     if (!strcmp(prog, "mktemp")) return mktemp_main(argc, argv);
     if (!strcmp(prog, "chgrp")) return chgrp_main(argc, argv);
     if (!strcmp(prog, "file")) return file_main(argc, argv);
-    if (!strcmp(prog, "sync")) { sync(); return 0; }
+    if (!strcmp(prog, "sync")) return sync_main(argc, argv);
     if (!strcmp(prog, "truncate")) return truncate_main(argc, argv);
     if (!strcmp(prog, "df")) return df_main(argc, argv);
     if (!strcmp(prog, "mount")) return mount_main(argc, argv);

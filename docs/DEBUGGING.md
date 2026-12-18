@@ -31,6 +31,7 @@ the console to `/dev/tty` when stdout is piped, so plain `make run` works;
 | `init=<path>` | Program to run as pid 1 (default `/bin/init`, which runs `/etc/rc` and a login on the console). Words after a lone `--` are its arguments: `init=/bin/init -- -1 /bin/hello` |
 | `utest=<mode>` | Run one `utests` scenario (`persist-check`, `crash-commit-write`, ...) instead of the suite |
 | `fs.crash=<point>` | Stop the machine at `after-log`, `after-commit` or `mid-install` of the next filesystem commit (power-failure testing) |
+| `fs.errors=remount-ro\|continue\|panic` | What a disk write error in a filesystem does: make it read-only until `mount -o remount,rw` (the default), carry on, or panic |
 | `smp=<n>` | Use at most n CPUs (`smp=1`: uniprocessor). `make run CPUS=n` sets how many harts QEMU has (default 4) |
 | `lockdep=off\|warn\|panic` | Lock-order checking: report the first inversion and stop checking (default `warn`), panic on it (`make test`), or off |
 | `watchdog=<seconds>` | Hard-lockup watchdog: panic if a CPU takes no timer interrupt for this long (default 10, `0` = off) |
@@ -41,7 +42,7 @@ the console to `/dev/tty` when stdout is piped, so plain `make run` works;
 | `help` | List every boot option. Unknown options and bad values get a warning at boot, so typos don't go unnoticed |
 | `ip=<a.b.c.d>/<bits>[,<gateway>]` | eth0's address (default `10.0.2.15/24,10.0.2.2`, QEMU's user network) |
 | `net.drop=<percent>` | Drop that share of received packets (on `lo` too) at random, to exercise TCP's loss recovery |
-| `kmalloc.fail=`, `page.fail=`, `blk.fail=<percent>` | Fault injection: fail that share of kmallocs, page allocations or disk I/O requests made for user processes other than init (`fault` does it for one command; see Fault injection) |
+| `kmalloc.fail=`, `page.fail=`, `blk.fail=`, `blkw.fail=<percent>` | Fault injection: fail that share of kmallocs, page allocations, disk I/O requests or disk writes made for user processes other than init (`fault` does it for one command; see Fault injection) |
 | `single` | Boot single-user: init runs a root shell (no login, no `/etc/rc`); exiting it goes multi-user |
 | `term=<type>` | The console's terminal type, which init passes on as `$TERM` (default `xterm-256color`; `make run` passes the Mac's). Unless `dumb`, the kernel asks the terminal its size at boot (`ESC [ 18 t`) |
 
@@ -390,7 +391,7 @@ QEMU shows each hart as a GDB thread (`info threads`; GDB thread = hart id + 1).
 
 ## Fault injection
 
-Error paths that normal runs never reach can be forced: `fault -k 5 -p 5 -b 5 COMMAND` (root) runs a command whose kernel calls fail at random. 5% of its kmallocs and slab allocations return NULL, 5% of its page allocations, and 5% of its disk reads, writes and flushes return EIO. Its children inherit the mark, and other processes are unaffected. The kernel must survive; the command may see errors or be killed. `fault` alone shows the counts (`/proc/fault`), and `fault off` stops it. The boot options `kmalloc.fail=`, `page.fail=` and `blk.fail=` do the same for every user process but init from boot. Kernel threads and interrupt handlers never see an injected failure. Injected write errors can damage the filesystem, as real ones would, so use a scratch disk. In the trace (`trace=mark`) each injected failure is a `mark` event naming the point. `make test` runs a stage of these (see Tests), which found getdents64 and rename using `iget` results without checking for NULL.
+Error paths that normal runs never reach can be forced: `fault -k 5 -p 5 -b 5 COMMAND` (root) runs a command whose kernel calls fail at random. 5% of its kmallocs and slab allocations return NULL, 5% of its page allocations, and 5% of its disk reads, writes and flushes return EIO (`-w` fails only writes and flushes). Its children inherit the mark, and other processes are unaffected. The kernel must survive; the command may see errors or be killed. `fault` alone shows the counts (`/proc/fault`), and `fault off` stops it. The boot options `kmalloc.fail=`, `page.fail=`, `blk.fail=` and `blkw.fail=` do the same for every user process but init from boot. Kernel threads and interrupt handlers never see an injected failure. A write error during a commit makes the filesystem read-only (`ro,errors` in `mount`), as a real one would; the blocks that did not reach the disk stay cached and are retried by the next commit, and `mount -o remount,rw /` makes it writable again. `fault -w 100 sh -c 'echo x > /tmp/x'` shows the whole sequence. A crash in that state can still damage the filesystem, so use a scratch disk. In the trace (`trace=mark`) each injected failure is a `mark` event naming the point. `make test` runs a stage of these (see Tests), which found getdents64 and rename using `iget` results without checking for NULL, `efs_alloc_inode` leaking an inode when `iget` failed, and a commit whose failed home writes were lost when the next commit reused the log.
 
 ## Tests
 
@@ -404,7 +405,7 @@ Error paths that normal runs never reach can be forced: `fault -k 5 -p 5 -b 5 CO
   7. swapping on a 64 MiB machine (`memhog 80`, then `swapoff` refused while the swapped pages cannot fit and accepted once they can), and the memory tools (`top`, `free`, `vmstat`, `ps v`, `pmap`, `fincore`, `dropcache`, `swapon`)
   8. an interactive session typed into the shell on the console: pipelines and redirection, `^C`, `^Z` and job control, quoting and variables, `su guest` and a permission denial, command-not-found, and a segfault message
   9. the native toolchain and the editors: `tcc` compiles and runs a program (to a file and with `-run`), `make` rebuilds `cat` from `/usr/src`, and `vi` and `emacs` each edit and save a file
-  10. fault injection (on a disk of its own): a file-and-process workload run under `fault` with kmalloc, page and disk failures, then all three, must not crash or hang the kernel; afterwards the system must still work
+  10. fault injection (on a disk of its own): a file-and-process workload run under `fault` with kmalloc, page and disk failures, then all three, must not crash or hang the kernel; afterwards the system must still work; then the root filesystem made read-only by `mount -o remount,ro` and by a commit under `fault -w 100`, and writable again with `remount,rw`
   11. networking through QEMU's user network: ping, HTTP requests from the Mac (including a live `/proc/net/tcp`), UDP echo, 1 MiB each way between the Mac and the guest with CRC checks; then 5% induced packet loss: a transfer over loopback (our TCP at both ends) and one from the Mac, checksummed. Each stage leaves a `.pcap` in `build/test-logs/`.
 
   The user tests include socket tests over loopback: a 200 KB TCP echo driven by `poll`, error cases (refused, address in use, reset, EPIPE, ENOTSOCK), non-blocking connect and accept, UDP, and `poll`/`select` with pipes. The stress run also makes a TCP connection over loopback in every iteration.

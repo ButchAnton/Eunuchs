@@ -120,7 +120,7 @@ u64 blk_disk_capacity(int disk) { return disk >= 0 && disk < ndisks ? disks[disk
 /* Queue one request and sleep until it completes; 0 or -EIO. */
 static int submit(struct disk *d, struct blk_req *r, u32 type, u64 sector, void *buf, u32 len)
 {
-    if (fault_should_fail(FAULT_BLK))
+    if (fault_should_fail(FAULT_BLK) || (type != VIRTIO_BLK_T_IN && fault_should_fail(FAULT_BLKW)))
         return -EIO;                            /* injected: the request never reaches the disk */
     r->hdr.type = type;
     r->hdr.sector = sector;

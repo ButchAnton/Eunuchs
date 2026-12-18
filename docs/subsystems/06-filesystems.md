@@ -145,7 +145,7 @@ file block bn            where
   - `root`: the root inode of this filesystem.
   - `covered`: the directory it is mounted on, `NULL` for `/`.
   - `ns_lock`: a mutex that serializes all namespace changes.
-  - `path[PATH_MAX]` (where it is mounted; `mount(2)` takes targets up to `PATH_MAX`), `source[32]` (what: `disk0p4`, a 9P tag, `devfs`, `proc`), `priv` (efs: `struct efs_info`), and `errors`, which counts `fs_error` reports.
+  - `path[PATH_MAX]` (where it is mounted; `mount(2)` takes targets up to `PATH_MAX`), `source[32]` (what: `disk0p4`, a 9P tag, `devfs`, `proc`), `priv` (efs: `struct efs_info`), `errors`, which counts `fs_error` and `fs_io_error` reports, `wb_errors`, which counts lost writes (for `fsync`), `flags` (`SB_RDONLY`, `SB_ERRORS_RO`), and `evicted_seq` (the newest `dirty_seq` of an inode dropped from the cache).
   - `dev`: the mount's number, 1, 2, … in the order `vfs_mount_disk` is called (`/` is 1, then `/home`, `/boot` and `/boot.old` when those volumes exist, `/dev`, `/proc`, and the 9P shares), reported as `st_dev`.
 - **`struct inode`**: one in-memory copy per (sb, ino) while referenced.
   - `refcnt` is protected by `icache_lock`. Everything else is protected by `lock`, a mutex.
@@ -297,27 +297,41 @@ Every efs modification happens between `fs_begin_op(sb)` and `fs_end_op(sb)`, wh
 `commit` (`kernel/fs/log.c`), when `n > 0`:
 
 ```
+0. if head_kept (an earlier install failed): write_head(0); blk_flush
 1. for i in 0..n-1: copy cached home block blocks[i] -> log data block start+1+i; bwrite it
    blk_flush
    crash_point("after-log")
 2. if nothing failed:
        write_head(n); blk_flush   header: magic, n, seq, blocks[0..n-1]   <- COMMIT POINT
 3. if a log write, the header or a flush failed:
-       fs_error("commit S: writing the log failed; installing N blocks without it")
+       fs_io_error("commit S: writing the log failed; installing N blocks without it")
        install_cached: bwrite each cached home block; bunpin     (not atomic)
+                       a block whose write fails stays pinned and goes into keep[]
        blk_flush; write_head(0)
    else:
        crash_point("after-commit")
        install(n, blocks):  for each i: copy log block i -> home block; bwrite; bunpin
                             crash_point("mid-install") after block n/2
-       if an install write failed: fs_error; keep the header (the next mount replays it)
+       failed home writes: kept pinned, into keep[]
+       if an install write failed: fs_io_error; head_kept (a mount before the
+                                   next commit replays the transaction)
        else: blk_flush; write_head(0)                              log empty
-4. n = 0; statistics; trace(log_commit, seq, blocks, us); seq++
+4. blocks = keep[], n = |keep| (carried into the next transaction, still pinned);
+   statistics; trace(log_commit, seq, blocks, us); seq++
 ```
 
 The header is one block, and the transaction counts as committed exactly when the header write with `n > 0` reaches the disk. If the power fails before that point, the log data blocks are garbage and are ignored. If it fails after, the transaction is replayed. `blk_flush` (a virtio-blk `FLUSH` request, [07](07-devices-and-tty.md)) makes the log blocks durable before the header is written, the header before the blocks go home, and the home blocks before the header is cleared. On a disk without a write cache it does nothing.
 
-Every `bwrite` result is checked. If the log blocks or the header cannot be written, the transaction cannot be committed safely, so its blocks are written home straight from the cache instead: not atomic, but the changes are not lost. If a home block cannot be written, the header stays, so the next mount replays the transaction.
+Every `bwrite` result is checked. If the log blocks or the header cannot be written, the transaction cannot be committed safely, so its blocks are written home straight from the cache instead: not atomic, but the changes are not lost. If a home block cannot be written, the header stays, so a mount before the next commit replays the transaction.
+
+**Carried blocks.** A block that did not get home stays pinned, so its cached copy, the newest, is never dropped and re-read stale from home. It becomes the first entry of the next transaction (`log->n` starts at the number carried, which `log_begin`'s space check counts), and that commit logs and installs it again, along with whatever the new operations changed. Before overwriting the log area, that commit clears a kept header (step 0): a crash between there and its own commit point loses the carried blocks, a double fault the log does not cover. With no operation running nothing would commit them, so `log_sync_seq` commits itself when the log holds blocks, nothing is outstanding and no commit is running (`sync`, `fsync`, `mount -o remount,rw`, unmount). Recovery at mount carries blocks it could not install in the same way.
+
+Each of these failures, and a change `log_write` drops because its block could not be read, goes through **`fs_io_error`** (`vfs.c`): it logs `efs I/O error on /: ...`, increments `sb->errors` and `sb->wb_errors`, and does what the `fs.errors=` boot option says (read each time):
+- `remount-ro`, the default: sets `SB_RDONLY | SB_ERRORS_RO` in `sb->flags` and logs, the first time, `efs on /: remounting read-only after an I/O error (mount -o remount,rw / to allow changes again)`;
+- `continue`: nothing more;
+- `panic`: panics.
+
+A read error alone (a lookup or `read` that fails with `EIO`) changes nothing on disk and does not make the filesystem read-only.
 
 Every block is written twice, once to the log and once home. **Data blocks are journaled as well as metadata**: `efs_write` calls `log_write` on file data blocks.
 
@@ -536,7 +550,11 @@ All of these take `sb->ns_lock` and run as one transaction, so each is atomic ac
 - **`getcwd`**: returns the length including the NUL. `vfs_getcwd` climbs `..` to the root however deep (each level adds at least two bytes to a `PATH_MAX` buffer, so the climb ends with `-ERANGE` if the path does not fit), and gives `-ENOENT` when a parent does not list the directory (it was removed).
 - **`symlinkat`**: `strncpy_from_user` already fails with `-ENAMETOOLONG` for a target of `PATH_MAX` bytes or more.
 - **`mount`**: `vfs_mount_named` refuses `/` as the target (`-EBUSY`; the boot mounts `/` with `vfs_mount_disk`).
-- **`sync` and `fsync`**: both first write back file pages dirtied through shared mappings (`pc_writeback`: all files for `sync`, the file for `fsync`). `sync` then calls `vfs_sync_all`, which calls the optional `fs_ops.sync` of every mount (the mount list only grows at boot, so it is walked without a lock); `fsync(fd)` calls `vfs_sync` on the file's filesystem (pipes and sockets: nothing). For efs, `efs_sync` is `log_sync`: if the log holds blocks or is committing, it increments `syncing` (which stops `log_begin` from starting new top-level operations), sleeps on the log's wait queue (`wait_what = "log commit"`) until `seq` passes its current value + 1, that is, until the next commit has finished, or until the log is idle and empty, then decrements `syncing` and wakes the queue. The wait is therefore bounded by the operations already running, not by a stream of new ones: with a shell loop appending to a file nonstop, `sync` takes about 44 ms. Calling `log_sync` inside a transaction panics (it would wait for its own commit). So every write that had returned before the call is on disk when it returns. (They used to do nothing, on the claim that every transaction is already on disk, which is false when an operation ends while others run: its blocks wait in the log until the last of them ends.) `reboot(2)` calls `vfs_sync_all` before restarting or powering off. 9pfs has no `sync`.
+- **Read-only filesystems**: `sb->flags` holds `SB_RDONLY` (changes refused) and `SB_ERRORS_RO` (set with it by `fs_io_error`; shown as `ro,errors` in `/proc/mounts`). `fs_writable(sb)` (`fs.h`) gives `-EROFS` when `SB_RDONLY` is set; it is checked before the transaction in `open` of a non-directory, non-device inode for writing or `O_TRUNC`, `O_CREAT` of a new name, `write` (before each chunk, so a write in progress stops when the filesystem turns read-only), `truncate`, `mkdir`, `symlink`, `link`, `unlink`/`rmdir`, `rename`, `chmod`, `chown`, `utimensat`, and the page cache's `write_page` (a dirty mapped page stays dirty, to be written after `remount,rw`). Operations already running finish, and the last close of an unlinked file still frees it. `mount(2)` with `MS_RDONLY` mounts and then remounts read-only; `MS_REMOUNT` calls `vfs_remount(target, rdonly)`: going read-only writes back mapped pages, sets the flag, then syncs (so what was running meanwhile is committed); going read-write clears both flags and, after an I/O error, logs `efs on / is read-write again after I/O errors; check it (eudisk fsck)` and syncs, which commits carried blocks (and makes the filesystem read-only again if the disk still fails). `statfs` reports `ST_RDONLY`.
+- **`sync` and `fsync`**: both first write back file pages dirtied through shared mappings (`pc_writeback`: all files for `sync`, the file for `fsync`). `sync` then calls `vfs_sync_all`, which calls the optional `fs_ops.sync` of every mount (the mount list only grows at boot, so it is walked without a lock); `fsync(fd)` is `vfs_fsync` (below; pipes and sockets: nothing). For efs, `efs_sync` is `log_sync`: if the log holds blocks or is committing, it increments `syncing` (which stops `log_begin` from starting new top-level operations), sleeps on the log's wait queue (`wait_what = "log commit"`) until `seq` passes its current value + 1, that is, until the next commit has finished, or until the log is idle and empty, then decrements `syncing` and wakes the queue. The wait is therefore bounded by the operations already running, not by a stream of new ones: with a shell loop appending to a file nonstop, `sync` takes about 44 ms. Calling `log_sync` inside a transaction panics (it would wait for its own commit). So every write that had returned before the call is on disk when it returns. (They used to do nothing, on the claim that every transaction is already on disk, which is false when an operation ends while others run: its blocks wait in the log until the last of them ends.) `reboot(2)` calls `vfs_sync_all` before restarting or powering off. 9pfs has no `sync`.
+
+- **`fsync` per file** (`vfs_fsync`): the file's mapped pages (`pc_writeback`), then `fs_ops.fsync` if the filesystem has one, else `vfs_sync`. efs keeps in each inode `dirty_seq`, the transaction that last changed it: `efs_write`, `efs_write_inode` and `efs_truncate` set it to `log_seq` (the open transaction, stable while an operation runs). An inode dropped from the cache passes its `dirty_seq` to `sb->evicted_seq` (a maximum), and `efs_read_inode` starts from that, since the dropped copy may have changed in a transaction still open. `efs_fsync` is `log_sync_seq(log, dirty_seq)`: it returns at once if that transaction has committed (`dirty_seq < seq`), and otherwise waits as `log_sync` does (which is `log_sync_seq(log, ~0)`). A transaction holds every operation that ran with it, so other files' changes in it are committed too. 9pfs's `p9_fsync` sends `Tfsync` (datasync 0) on the node's I/O fid; a node never opened for I/O has nothing to flush.
+- **Lost writes and `fsync`**: `struct file` records `sb->wb_errors` at open (`wb_seen`). When `vfs_fsync` finds the counter has moved, it updates `wb_seen` and returns `-EIO` (unless it already failed), so each file open when writes were lost hears about it once, as with Linux's errseq. A file opened afterwards does not.
 
 ### Pipes
 
@@ -786,6 +804,9 @@ ns_lock  ->  fs_begin_op (log space)  ->  inode lock(s) (dir, then entry)  ->  b
 | `bcache_print`, `icache_print`, `vfs_mounts_print`, `pipes_print`, `files_print`, `files_print_fds` | monitor, procfs |
 | `seq_print` | procfs generators (also declared for `/dev/kmsg`) |
 | `fs_error(sb, fmt, ...)` | efs consistency reports |
+| `fs_io_error(sb, fmt, ...)`, `fs_writable(sb)` | lost writes (the log); `EROFS` checks in the VFS, `cred.c`, `file_write` and the page cache |
+| `vfs_fsync(f)`, `vfs_remount(target, rdonly)` | `fsync(2)`; `mount(2)` with `MS_RDONLY`/`MS_REMOUNT` |
+| `log_seq`, `log_sync_seq` | efs's `dirty_seq` and `efs_fsync` |
 
 ### System calls
 
@@ -814,7 +835,7 @@ Numbers are Linux RISC-V (`lib/include/uapi/syscall.h`).
 | 62 / 63 / 64 | lseek / read / write | | |
 | 73 | ppoll | `do_ppoll` | sigmask ignored |
 | 79 / 80 | fstatat / fstat | | `AT_SYMLINK_NOFOLLOW`: about a link itself (`lstat`); `S_IFLNK`, `st_size` = the target's length |
-| 81 / 82 | sync / fsync | `do_sync`, `do_fsync` | wait for the next log commit (`log_sync`) of every filesystem / the file's |
+| 81 / 82 | sync / fsync | `do_sync`, `do_fsync` | wait for the next log commit (`log_sync`) of every filesystem / for the commit of the file's last transaction (`vfs_fsync`); `fsync` gives `EIO` once per file after lost writes |
 | 502 | debug(`DBG_FSCRASH`, point) | `kernel/proc/syscall.c` | arms a crash point; also `DBG_FILES` prints the caller's table |
 
 ### Files
@@ -881,8 +902,11 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 | Message | Meaning |
 |---|---|
 | `efs filesystem error on /: ...` with a backtrace (`fs_error`) | an on-disk inconsistency or I/O error found at run time; `sb->errors` is incremented. The variants are: freeing a block outside the data area, a double free, a block pointer outside the data area, an inode number out of range, "inode N is free but referenced (a stale directory entry?)", a directory short read, "not logging block N: it could not be read", "inode N: indirect block N unreadable; its blocks stay allocated", "an operation logged more than the N blocks it reserved", and the commit failures below. `make test` fails if this appears. |
-| `commit S: writing the log failed; installing N blocks without it` | a log or header write (or flush) failed; the blocks were written home without the log (not atomic) |
-| `commit S: some blocks could not be written home; the log keeps them for the next mount` | an install write failed; the next mount replays the transaction |
+| `efs I/O error on /: commit S: writing the log failed; installing N blocks without it` | a log or header write (or flush) failed; the blocks were written home without the log (not atomic) |
+| `efs I/O error on /: commit S: N blocks could not be written home; the next commit tries again` | install writes failed; the blocks stay pinned and are carried into the next transaction (a mount before that replays the kept header) |
+| `efs I/O error on /: not logging block N: it could not be read; the change is lost` | an operation changed a block whose read had failed |
+| `efs on /: remounting read-only after an I/O error (...)` | the first lost write with `fs.errors=remount-ro`: changes now fail with `EROFS` |
+| `efs on / is read-write again after I/O errors; check it (eudisk fsck)` | `mount -o remount,rw /` after an I/O error; carried blocks are committed now |
 | `efs: N bitmap blocks; deleting a file spread over all of them may not fit the 64-block log` | at mount, on a filesystem larger than about 6 GiB: `opmax` is capped at 64 |
 | `buffer cache exhausted ...` then panic `bcache: no free buffers (a missing brelse?)` | all 128 buffers are referenced or pinned; the held list says who took them |
 | panic `bwrite/brelse of block N by a thread that does not hold the buffer` | a buffer used without `bread`, or released twice |
@@ -911,9 +935,9 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 
 **Durability and the log:**
 - Full data journaling: every modified block, file data included, reaches the disk twice (into the log, then home). On allocation, the zeroing and the data write absorb into one log entry, so a new block is not written a third time.
-- Commits are synchronous and happen only when no operation is outstanding. A steady stream of overlapping operations delays the commit, and under concurrency `write()` can return before its data is durable; `sync`/`fsync` close that gap: they hold new operations back until the running ones finish and the commit happens. `fsync` waits for the whole filesystem's next commit, not just the file's.
+- Commits are synchronous and happen only when no operation is outstanding. A steady stream of overlapping operations delays the commit, and under concurrency `write()` can return before its data is durable; `sync`/`fsync` close that gap: they hold new operations back until the running ones finish and the commit happens. `fsync` waits only for the transaction that last changed the file, which also commits whatever else ran in it.
 - A `write()` larger than 16 KiB is split into several transactions and is not atomic as a whole.
-- I/O errors are handled, not recovered from: a block that cannot be read is skipped or fails the call with `EIO` (an unreadable bitmap or indirect block leaks the blocks it covers until fsck), and a commit whose log cannot be written goes home without the log, so a crash in the middle of that install can leave the transaction half applied. The filesystem is never made read-only.
+- I/O errors are handled, not recovered from: a block that cannot be read is skipped or fails the call with `EIO` (an unreadable bitmap or indirect block leaks the blocks it covers until fsck), and a commit whose log cannot be written goes home without the log, so a crash in the middle of that install can leave the transaction half applied. Blocks that never got home are retried by the next commit, but a crash before then (or between that commit's clearing of the kept header and its commit point) loses them. After a write error the filesystem turns read-only (`fs.errors=remount-ro`) until root remounts it read-write; there is no fsck in the guest to check it first, only `eudisk fsck` on the Mac.
 - `opmax` is a reservation, not a limit: an operation that logs more is reported once (`fs_error`) and carries on, and only the 64-block log size panics. On a filesystem larger than about 6 GiB (more than 48 bitmap blocks) `opmax` is capped at 64, so one operation holds the whole log, and deleting a file spread over every bitmap block may not fit.
 
 **Inode cache:**
@@ -921,7 +945,7 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 - `iget` scans a linear list, and directory lookup is a linear scan of the directory.
 
 **Missing features:**
-- No `*at` system calls relative to a directory fd, no read-only or remount mounts (`mount(2)` ignores its flags), no forced or lazy unmount (`umount2` ignores `MNT_FORCE` and `MNT_DETACH`), no atime.
+- No `*at` system calls relative to a directory fd, no mount flags but `MS_RDONLY` and `MS_REMOUNT` (going read-only does not refuse while files are open for writing, as Linux does: their writes get `EROFS`; mounting an efs volume read-only still replays its log), no forced or lazy unmount (`umount2` ignores `MNT_FORCE` and `MNT_DETACH`), no atime.
 - Symbolic links are efs only (9pfs shows the host's as regular files; devfs and procfs have none). `open(O_CREAT)` of a dangling link fails with `ENOENT` instead of creating the target. A link's own mode is always 0777 and `chmod`/`chown` follow it (there is no `lchown`).
 - No access time: `utimensat` ignores `times[0]` and `stat` reports the modification time as `st_atime`.
 - `utimensat` accepts only `AT_FDCWD` (or a NULL path with an fd) and ignores its flags, so `AT_SYMLINK_NOFOLLOW` sets the target's time, not the link's.
@@ -949,7 +973,7 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 - **Nothing is reclaimed**: nodes, and the fids they hold on the server, live until the mount goes away (never), so walking a huge tree uses kernel memory and server fids without bound. Every file seen in a listing gets a node.
 - **No caching**: every path component is a `Twalk` and every `stat` and `open` a `Tgetattr`, so a long path costs one round trip per component. A file deleted on the Mac fails `open` with ENOENT (or ESTALE); `stat` keeps showing its last attributes. A directory's buffered `Treaddir` batch is dropped whenever a listing restarts at offset 0 and after every create, remove, link and rename in it.
 - **Host types and names**: symbolic links, devices, FIFOs and sockets appear as regular files (the type is only "directory or not"); names longer than 59 bytes are skipped in listings (and cannot be looked up through a listing's name); uids and gids above 65535 are truncated.
-- **No `Tfsync`**: 9pfs has no `sync` operation, so `fsync` on the share does nothing; writes reach the Mac's page cache, not necessarily its disk.
+- **`fsync` only**: `fsync` sends `Tfsync`, but 9pfs has no `sync` operation, so `sync(2)` does not reach the share; a node never opened for I/O sends nothing.
 - At boot, only tags whose `/mnt/TAG` exists in the image (`host`) are mounted; `mount -t 9p TAG DIR` mounts one elsewhere, and `umount` lets it go (its fids are not clunked).
 
 **procfs:**
@@ -970,11 +994,11 @@ Export them to Perfetto as described in `DEBUGGING.md`.
 
 ## Potential improvements
 
-1. **Read-only on I/O errors**: after a failed commit or install, mark the filesystem read-only (new operations fail with `EROFS`) instead of carrying on, so a failing disk is not written further. Impact: medium. Effort: small.
+1. **Read-only on I/O errors**: done; `fs_io_error` makes the filesystem read-only (`fs.errors=`), `mount -o remount,rw` undoes it, and blocks that did not get home are carried into the next commit (see Commit, install and crash points).
 2. **Restore a single lock order for transactions**: done; `vfs_open` (`O_TRUNC`), `chmod_inode`, `do_fchownat` and `do_utimensat` now call `fs_begin_op` before `ilock` (see Concurrency).
 3. **Fix the use after free in `vfs_read_all`**: done; it reads `ip->type` before `iunlockput`.
 4. **Free large files in several transactions**: truncate in steps, or keep an orphan list as ext3 does, so deleting a huge file on a very large filesystem cannot outgrow the log. Impact: low. Effort: medium.
-5. **Finer `fsync`**: record the transaction `seq` each operation joined so `fsync` waits only for its file's transaction; `Tfsync` for 9pfs. Impact: medium. Effort: medium.
+5. **Finer `fsync`**: done; `dirty_seq` per inode and `log_sync_seq`, `EIO` after lost writes, and `Tfsync` for 9pfs.
 6. **Ordered-mode journaling for file data**: write data blocks to their home locations before the commit instead of logging them. Only metadata (bitmap, inodes, indirect blocks, directories) would go through the log. This halves write traffic for bulk writes, lets one transaction carry much more file data than 16 KiB, and stops large writes from consuming log space. Impact: high. Effort: large.
 7. **Keep unreferenced inodes cached and hash lookups**:
    - Retain inodes with `refcnt == 0` on an LRU instead of `kfree`ing them in `iput`.
@@ -994,7 +1018,7 @@ Export them to Perfetto as described in `DEBUGGING.md`.
     Programs like shells and `select` loops depend on these. Impact: medium. Effort: small.
 10. **Fix the `getdents64` name truncation**: done; `struct dirent.d_name` is 60 bytes.
 11. **Harden `vfs_getcwd`**: done; it climbs to the root however deep and does not touch `de` unless an entry was found.
-12. **9pfs follow-ups**: reclaim nodes and clunk their fids when their inodes are freed; a short-lived attribute and dentry cache to cut the round trips; map host uids to guest uids (or present the share as owned by one guest user); symbolic links (`Treadlink`, `Tsymlink`); `Tfsync` for `fsync`; names longer than 59 bytes. Impact: medium. Effort: medium.
+12. **9pfs follow-ups**: reclaim nodes and clunk their fids when their inodes are freed; a short-lived attribute and dentry cache to cut the round trips; map host uids to guest uids (or present the share as owned by one guest user); symbolic links (`Treadlink`, `Tsymlink`); names longer than 59 bytes. Impact: medium. Effort: medium.
 13. **A mount table instead of fixed names**: read `/etc/fstab` (label → path) from the root filesystem in `vfs_init`, or add a `mount` system call taking a disk number or label; and give every disk a `/dev/diskN` node. Impact: medium. Effort: medium.
 14. **Better observability for the log**:
     - Expose the per-transaction block high-water mark per operation type, and the time threads spend in `"log space"`.

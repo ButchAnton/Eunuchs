@@ -268,7 +268,11 @@ static int write_page(struct page *pg, bool lock_wait)
     struct inode *ip = iget(sb, pg->cache.ino);
     if (!ip)
         return -ENOMEM;
-    int r = 0;
+    int r = fs_writable(sb);
+    if (r) {
+        iput(ip);
+        return r;                       /* kept dirty: written after remount,rw */
+    }
     fs_begin_op(sb);
     if (lock_wait)
         ilock(ip);

@@ -527,6 +527,27 @@ static int p9_truncate(struct inode *ip, u64 size)
     return e;
 }
 
+/* fsync: ask the host to put the file on its disk (Tfsync on the I/O fid;
+   a node never opened for I/O has nothing of ours to flush). */
+static int p9_fsync(struct inode *ip)
+{
+    ilock(ip);
+    struct node *n = node_by_ino(ip->sb, ip->ino);
+    int e = 0;
+    struct msg m;
+    if (n && n->ofid) {
+        if (!start(&m, 32, Tfsync))
+            e = -ENOMEM;
+        else {
+            put(&m, n->ofid, 4);
+            put(&m, 0, 4);              /* datasync: no, metadata too */
+            e = rpc_simple(ip->sb, &m);
+        }
+    }
+    iunlock(ip);
+    return e;
+}
+
 static long p9_read(struct inode *ip, void *dst, u64 off, size_t n, bool user)
 {
     struct node *nd = node_by_ino(ip->sb, ip->ino);
@@ -893,6 +914,7 @@ static const struct fs_ops p9_ops = {
     .rename = p9_rename,
     .refresh = p9_refresh,
     .stat_fs = p9_stat_fs,
+    .fsync = p9_fsync,
 };
 
 /* sb->disk is the 9P device number. */

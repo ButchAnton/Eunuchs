@@ -24,11 +24,32 @@ in its log.
 When it returns, every write that had returned before it is on the disk.
 .PP
 .B fsync
-does the same for the filesystem that holds the open file
+does the same for the open file
 .IR fd :
 it writes back the file's pages changed through mappings, then waits for
-that filesystem's commit.
+the commit of the transaction that last changed the file, and no other.
+A file whose changes are committed already returns at once, even while
+other calls are writing.
+On a 9P share
+.B fsync
+asks the host to put the file on its own disk
+.RB ( Tfsync ).
 For a pipe, socket or device it does nothing.
+.PP
+When a commit cannot be written to the disk, the changes it held are lost
+or only partly written, and the filesystem is made read-only
+.RB ( mount (8);
+the boot option
+.B fs.errors=
+in
+.BR bootparam (7)
+can change that).
+The next
+.B fsync
+of every file that was open at the time fails with
+.BR EIO ,
+once per open file, so a program that checks it learns that writes it
+believed done did not reach the disk.
 .PP
 .BR reboot (2)
 and
@@ -50,16 +71,27 @@ is not an open descriptor.
 .TP
 .B EIO
 .RB ( fsync )
-A page of the file could not be written.
+A page of the file could not be written, or writes to its filesystem were
+lost to disk errors since
+.I fd
+was opened or since the last
+.B fsync
+on it reported them.
+.TP
+.B EROFS
+.RB ( fsync )
+The file has pages changed through a mapping, and its filesystem is
+read-only.
 .SH NOTES
 .B sync
 is system call 81 and
 .B fsync
 system call 82, as on Linux for RISC-V.
 There is no
-.BR fdatasync ;
+.BR fdatasync .
+A transaction holds the changes of every call that ran with it, so
 .B fsync
-commits every change on the filesystem, not only the file's.
+also commits other files' changes made in the same transaction.
 .SH SEE ALSO
 .BR write (2),
 .BR msync (2),

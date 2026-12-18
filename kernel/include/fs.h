@@ -23,6 +23,7 @@
 #include <sched.h>
 #include <types.h>
 #include <uapi/fs.h>
+#include <uapi/errno.h>
 #include <uapi/statfs.h>
 
 /* ---- buffer cache ---- */
@@ -106,6 +107,8 @@ struct fs_ops {
     void (*unmount)(struct super_block *sb);
     /* optional: put everything that has finished on disk */
     void (*sync)(struct super_block *sb);
+    /* optional: put one file's finished changes on disk (else sync) */
+    int (*fsync)(struct inode *ip);
     /*
      * For filesystems that work by name (9pfs), where alloc_inode + link and
      * the nlink bookkeeping of unlink and rename don't apply. When present,
@@ -136,8 +139,14 @@ struct super_block {
     int disk;                   /* the disk a disk-based filesystem lives on */
     u32 dev;                    /* st_dev: 1, 2, ... in mount order */
     u64 errors;                 /* inconsistencies detected while running */
+    u64 wb_errors;              /* writes lost to I/O errors (fsync reports them) */
+    u64 evicted_seq;            /* newest dirty_seq of an inode dropped from the cache */
+    u32 flags;                  /* SB_* */
     struct list_head node;
 };
+
+#define SB_RDONLY     1         /* mounted read-only: changes fail with EROFS */
+#define SB_ERRORS_RO  2         /* made read-only by an I/O error (fs.errors=remount-ro) */
 
 struct inode {
     struct super_block *sb;
@@ -152,6 +161,7 @@ struct inode {
     u64 size;
     u64 mtime, ctime;
     u32 rdev;
+    u64 dirty_seq;              /* efs: the last transaction that changed it (fsync) */
     const struct chr_ops *cops; /* devices and synthetic files */
     struct super_block *mounted;    /* a filesystem mounted on this directory */
     struct list_head cache_node;
@@ -167,6 +177,7 @@ struct file {
     u64 off;
     int flags;
     bool readable, writable;
+    u64 wb_seen;                /* sb->wb_errors when fsync last reported */
     const struct chr_ops *cops;
     void *priv;                 /* procfs snapshot etc. */
     size_t priv_len;
@@ -214,6 +225,15 @@ void fs_end_op(struct super_block *sb);
 void vfs_mounts_print(int (*print)(const char *fmt, ...));
 void vfs_sync_all(void);
 void vfs_sync(struct super_block *sb);
+int vfs_fsync(struct file *f);                 /* fsync(2): -EIO once per file after lost writes */
+int vfs_remount(const char *target, bool rdonly);
+/* -EROFS if changes to this filesystem are refused */
+static inline int fs_writable(struct super_block *sb)
+{
+    return __atomic_load_n(&sb->flags, __ATOMIC_RELAXED) & SB_RDONLY ? -EROFS : 0;
+}
+/* Writes were lost: count them for fsync and act on fs.errors= */
+void fs_io_error(struct super_block *sb, const char *fmt, ...) __printf_like(2, 3);
 void icache_print(int (*print)(const char *fmt, ...));
 void fs_error(struct super_block *sb, const char *fmt, ...) __printf_like(2, 3);
 
@@ -272,6 +292,8 @@ struct efs_log *log_create(struct super_block *sb, const struct efs_super *esb);
 void log_begin(struct efs_log *log);
 void log_end(struct efs_log *log);
 void log_sync(struct efs_log *log);
+void log_sync_seq(struct efs_log *log, u64 seq);   /* wait for transaction seq's commit */
+u64 log_seq(struct efs_log *log);           /* the open transaction */
 void log_destroy(struct efs_log *log);      /* umount: after the last commit */
 void log_write(struct efs_log *log, struct buf *b);
 void log_print(struct efs_log *log, int (*print)(const char *fmt, ...));

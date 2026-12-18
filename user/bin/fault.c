@@ -3,10 +3,10 @@
  *
  *   fault                                    show the settings and counts
  *   fault off                                stop injecting failures
- *   fault [-k pct] [-p pct] [-b pct] [-a] [command [arg...]]
+ *   fault [-k pct] [-p pct] [-b pct] [-w pct] [-a] [command [arg...]]
  *
- * -k, -p and -b set the percentage of kmalloc, page allocation and disk
- * I/O calls that fail. With a command, fault marks itself so that the
+ * -k, -p, -b and -w set the percentage of kmalloc, page allocation, disk
+ * I/O and disk write (and flush) calls that fail. With a command, fault marks itself so that the
  * kernel calls of the command (and its children) may fail, then runs it;
  * other processes are not affected. -a extends the failures to every user
  * process but init. Root only: writes /proc/fault.
@@ -20,7 +20,7 @@
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: fault [off] | [-k pct] [-p pct] [-b pct] [-a] [command [arg...]]\n");
+    fprintf(stderr, "usage: fault [off] | [-k pct] [-p pct] [-b pct] [-w pct] [-a] [command [arg...]]\n");
     exit(2);
 }
 
@@ -85,7 +85,7 @@ int main(int argc, char **argv)
             continue;
         }
         const char *point = !strcmp(o, "-k") ? "kmalloc" : !strcmp(o, "-p") ? "page"
-                          : !strcmp(o, "-b") ? "blk" : NULL;
+                          : !strcmp(o, "-b") ? "blk" : !strcmp(o, "-w") ? "blkw" : NULL;
         if (!point || i + 1 >= argc)
             usage();
         size_t l = strlen(cmd);

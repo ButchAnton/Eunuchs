@@ -13,6 +13,8 @@ fault \- run a command with kernel fault injection
 .IR percent ]
 .RB [ \-b
 .IR percent ]
+.RB [ \-w
+.IR percent ]
 .RB [ \-a ]
 .RI [ command " [" arg ...]]
 .SH DESCRIPTION
@@ -53,6 +55,15 @@ page tables and user memory).
 Fail that share of disk reads, writes and flushes with
 .BR EIO .
 .TP
+.BI \-w " percent"
+Fail that share of disk writes and flushes only; reads succeed.
+A write error in a commit makes the filesystem read-only
+.RB ( mount (8)),
+so
+.B "fault \-w 100"
+.I command
+is a sure way to watch that happen.
+.TP
 .B \-a
 Let every user process but init see failures, not just marked ones.
 .PP
@@ -64,6 +75,7 @@ point    percent      calls     failed
 kmalloc       5%       4810        237
 page          0%       1022          0
 blk           5%        388         21
+blkw          0%          0          0
 scope: processes that wrote "self" here, and their children
 injected 258
 .EE
@@ -86,18 +98,27 @@ cannot be written (the caller is not root); 2 for a usage error.
 Write and read files while a tenth of the disk I/O fails:
 .PP
 .EX
-fault \-b 10 sh \-c 'cp /etc/passwd /root/p && cmp /etc/passwd /root/p'
+fault \-b 10 sh \-c 'cp /etc/passwd /tmp/p && cmp /etc/passwd /tmp/p'
 fault off
+.EE
+.PP
+Make the root filesystem read-only with a write error, then recover:
+.PP
+.EX
+fault \-w 100 sh \-c 'echo x > /tmp/x'
+mount -o remount,rw /
 .EE
 .SH SEE ALSO
 .BR bootparam (7)
 .RB ( kmalloc.fail= ,
 .BR page.fail= ,
 .BR blk.fail= ,
+.BR blkw.fail= ,
 which fail the calls of every user process from boot),
 .BR proc (5),
 .BR dmesg (1)
 .SH BUGS
-Injected disk write errors can leave the filesystem damaged, as real ones
-would: use a scratch disk.
+Injected disk write errors make the filesystem read-only, and a crash
+while it is in that state can leave it damaged, as real errors would: use
+a scratch disk.
 The failures are random, not repeatable.

@@ -12,11 +12,12 @@
  *   kmalloc.fail=<percent>   kmalloc, kzalloc and the slab caches return NULL
  *   page.fail=<percent>      page allocations return NULL
  *   blk.fail=<percent>       disk reads, writes and flushes return -EIO
+ *   blkw.fail=<percent>      disk writes and flushes only (reads succeed)
  */
 
 #include <types.h>
 
-enum fault_point { FAULT_KMALLOC, FAULT_PAGE, FAULT_BLK, FAULT_NPOINTS };
+enum fault_point { FAULT_KMALLOC, FAULT_PAGE, FAULT_BLK, FAULT_BLKW, FAULT_NPOINTS };
 
 void fault_init(void);
 bool fault_should_fail(enum fault_point p);

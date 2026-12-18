@@ -23,6 +23,7 @@ static struct {
     [FAULT_KMALLOC] = { "kmalloc" },
     [FAULT_PAGE] = { "page" },
     [FAULT_BLK] = { "blk" },
+    [FAULT_BLKW] = { "blkw" },
 };
 static bool any;                    /* some percentage is set */
 static bool every_proc;              /* every user process but init, not just marked ones */
@@ -50,7 +51,8 @@ static u32 next_random(void)
 
 void fault_init(void)
 {
-    static const char *const opts[FAULT_NPOINTS] = { "kmalloc.fail", "page.fail", "blk.fail" };
+    static const char *const opts[FAULT_NPOINTS] = { "kmalloc.fail", "page.fail", "blk.fail",
+                                                      "blkw.fail" };
     seed ^= rdtime();
     for (int i = 0; i < FAULT_NPOINTS; i++) {
         const char *v = cmdline_get(opts[i]);
@@ -110,7 +112,7 @@ void fault_print(int (*print)(const char *fmt, ...))
 
 /*
  * Writes (root): words separated by spaces or newlines.
- *   kmalloc N | page N | blk N   set a percentage (0-100)
+ *   kmalloc N | page N | blk N | blkw N   set a percentage (0-100)
  *   self                         the writing process (and its future children) may fail
  *   all                          every user process but init may fail
  *   off                          all percentages 0, scope back to marked processes
@@ -158,8 +160,9 @@ long fault_write(const char *buf, size_t n)
         }
     }
     update_any();
-    pr_info("fault injection: kmalloc %u%%, page %u%%, blk %u%% (%s)\n",
+    pr_info("fault injection: kmalloc %u%%, page %u%%, blk %u%%, blkw %u%% (%s)\n",
             points[FAULT_KMALLOC].percent, points[FAULT_PAGE].percent, points[FAULT_BLK].percent,
+            points[FAULT_BLKW].percent,
             every_proc ? "every user process" : "marked processes");
     return (long)n;
 }

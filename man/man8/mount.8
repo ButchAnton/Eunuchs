@@ -5,11 +5,16 @@ mount \- mount a filesystem, or list the mounted ones
 .B mount
 .br
 .B mount
+.RB [ \-rw ]
 .RB [ \-t
 .IR type ]
 .RB [ \-o
 .IR options ]
 .I source directory
+.br
+.B mount \-o remount,ro
+.RB | " remount,rw"
+.I directory
 .SH DESCRIPTION
 Without arguments,
 .B mount
@@ -27,6 +32,15 @@ devfs on /dev type devfs (rw)
 proc on /proc type proc (rw)
 host on /mnt/host type 9p (rw)
 .EE
+.PP
+The options in parentheses are
+.B rw
+or
+.BR ro ,
+and
+.B ro,errors
+for a filesystem the kernel made read-only after a disk write failed (see
+below).
 .PP
 With a
 .I source
@@ -122,13 +136,80 @@ The filesystem type:
 or
 .BR 9p .
 .TP
+.B \-r
+Read-only, as
+.BR "\-o ro" .
+.TP
+.B \-w
+Read-write (the default), as
+.BR "\-o rw" .
+.TP
 .BI \-o " options"
-A comma-separated list; only
+A comma-separated list of:
+.RS
+.TP
+.B ro
+Mount read-only: every change to the filesystem (creating, writing,
+removing, renaming, changing modes, owners or times) fails with
+.BR EROFS ,
+\(lqRead-only file system\(rq.
+Reading works as usual.
+.TP
 .B rw
-and
+Mount read-write (the default).
+.TP
+.B remount
+Change a mounted filesystem instead of mounting one: give just its
+.IR directory ,
+with
+.B ro
+or
+.BR rw .
+Going read-only first writes everything finished to the disk; files
+already open for writing then get
+.B EROFS
+from
+.BR write (2).
+Going read-write also ends the read-only state a disk error left behind.
+.TP
 .B defaults
-are accepted, as every filesystem is mounted read-write.
+Nothing (read-write).
+.RE
+.IP
 Any other option is refused with a message.
+.SH DISK ERRORS
+When a write to the disk fails while efs commits its log, the changes may
+not all have reached the disk.
+The kernel keeps them in its cache and tries them again with the next
+commit, reports the error on the console, and makes the filesystem
+read-only, so that a failing disk is not written further:
+.PP
+.EX
+efs I/O error on /: commit 20: writing the log failed; installing
+  3 blocks without it
+efs on /: remounting read-only after an I/O error (mount -o
+  remount,rw / to allow changes again)
+.EE
+.PP
+.B mount
+then shows it as
+.BR ro,errors ,
+and
+.BR fsync (2)
+reports the lost writes with
+.B EIO
+to programs that had files open.
+.B "mount \-o remount,rw"
+.I directory
+makes it writable again and retries what did not reach the disk; check
+the filesystem afterwards on the Mac with
+.BR "eudisk fsck" .
+The boot option
+.B fs.errors=continue
+keeps the filesystem writable instead, and
+.B fs.errors=panic
+stops the machine
+.RB ( bootparam (7)).
 .SH FILES
 .TP
 .I /proc/mounts
@@ -139,6 +220,8 @@ unsupported option, or for a usage error.
 .SH EXAMPLES
 .EX
 mount
+mount \-o remount,ro /boot
+mount \-o remount,rw /
 umount /boot.old
 mount boot.old /mnt
 mkdir /tmp/p; mount proc /tmp/p
@@ -182,8 +265,18 @@ There is no
 and no
 .BR \-a :
 filesystems mounted by hand are not mounted again after a reboot.
-There are no mount options: no read-only mounts, no
-.BR nosuid .
+The only mount options are
+.B ro
+and
+.BR rw :
+there is no
+.B nosuid
+or
+.BR noatime .
+Mounting an efs volume read-only still replays a committed log, which
+writes to it.
+Going read-only does not wait for files open for writing to be closed, as
+Linux does.
 .PP
 A
 .I directory

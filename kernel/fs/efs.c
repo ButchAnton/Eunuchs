@@ -28,6 +28,9 @@ struct efs_info {
 };
 
 static struct efs_info *info(struct super_block *sb) { return sb->priv; }
+
+/* ip changes in the open transaction: fsync(ip) waits for its commit. */
+static void touched(struct inode *ip) { ip->dirty_seq = log_seq(info(ip->sb)->log); }
 #define BREAD(...) bread(sb->disk, __VA_ARGS__)   /* every caller has its sb */
 
 u64 rtc_time_ns(void);
@@ -151,6 +154,9 @@ static int efs_read_inode(struct inode *ip)
         fs_error(ip->sb, "inode %u is free but referenced (a stale directory entry?)", ip->ino);
         return -EIO;
     }
+    /* it may have changed in a transaction still open before it was dropped
+       from the cache: fsync waits for the newest such transaction */
+    ip->dirty_seq = __atomic_load_n(&ip->sb->evicted_seq, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -162,6 +168,7 @@ static int efs_read_inode(struct inode *ip)
 static int efs_write_inode(struct inode *ip)
 {
     struct efs_dinode *d;
+    touched(ip);
     if (ip->type != I_FREE && (ip->mode != ip->u.efs.mode || ip->uid != ip->u.efs.uid ||
                                ip->gid != ip->u.efs.gid || ip->nlink != ip->u.efs.nlink))
         ip->ctime = rtc_time_ns();
@@ -196,7 +203,20 @@ static struct inode *efs_alloc_inode(struct super_block *sb, enum itype type)
             unsigned long flags = spin_lock_irqsave(&fi->alloc_lock);
             fi->nfree_inodes--;
             spin_unlock_irqrestore(&fi->alloc_lock, flags);
-            return iget(sb, ino);
+            struct inode *ip = iget(sb, ino);
+            if (!ip) {
+                /* out of memory: give the inode back rather than leave it
+                   allocated with no directory entry (the block is pinned
+                   in this transaction, so it is still cached) */
+                b = BREAD(fi->s.inodestart + ino / EFS_IPB);
+                ((struct efs_dinode *)b->data + ino % EFS_IPB)->type = EFS_T_FREE;
+                log_write(fi->log, b);
+                brelse(b);
+                flags = spin_lock_irqsave(&fi->alloc_lock);
+                fi->nfree_inodes++;
+                spin_unlock_irqrestore(&fi->alloc_lock, flags);
+            }
+            return ip;
         }
         brelse(b);
     }
@@ -299,6 +319,7 @@ static void free_ind(struct super_block *sb, u32 bno, u64 from, int depth, struc
 static int efs_truncate(struct inode *ip, u64 size)
 {
     struct super_block *sb = ip->sb;
+    touched(ip);
     u32 *addrs = ip->u.efs.addrs;
     /* the block where the data now ends: zero it past the end, so that
        growing the file again shows zeros, not what was cut off */
@@ -389,6 +410,7 @@ static long efs_read(struct inode *ip, void *dst, u64 off, size_t n, bool user)
 static long efs_write(struct inode *ip, const void *src, u64 off, size_t n, bool user)
 {
     struct super_block *sb = ip->sb;
+    touched(ip);
     bool eio = false;
     if (off + n > EFS_MAXFILE)
         return -EFBIG;
@@ -506,6 +528,11 @@ static int efs_readdir(struct inode *dir, u64 *off, struct kdirent *out)
 static void efs_begin_op(struct super_block *sb) { log_begin(info(sb)->log); }
 static void efs_end_op(struct super_block *sb) { log_end(info(sb)->log); }
 static void efs_sync(struct super_block *sb) { log_sync(info(sb)->log); }
+static int efs_fsync(struct inode *ip)
+{
+    log_sync_seq(info(ip->sb)->log, __atomic_load_n(&ip->dirty_seq, __ATOMIC_RELAXED));
+    return 0;
+}
 
 /* Free blocks counted from the on-disk bitmap (tests compare with the counter). */
 u32 efs_free_blocks(struct super_block *sb)
@@ -577,6 +604,7 @@ static const struct fs_ops efs_ops = {
     .end_op = efs_end_op,
     .stat_fs = efs_stat_fs,
     .sync = efs_sync,
+    .fsync = efs_fsync,
 };
 
 static int efs_mount(struct super_block *sb)

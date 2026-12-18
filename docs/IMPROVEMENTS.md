@@ -108,6 +108,12 @@ The stale statements in `docs/` were fixed during the review; the comments in th
   - Fault injection: `kmalloc.fail=`, `page.fail=` and `blk.fail=` (every user process but init), `/proc/fault`, and the `fault` command for one command's process tree. A `make test` stage runs a workload under each. Its first runs found `getdents64` and `rename` using `iget` results without a NULL check.
   - `make test` writes `build/test-results.json` and JUnit `build/test-results.xml`; `make gdb-check` runs every `eu-*` GDB command against a booted system (also a `make ci` step).
   - A bare `make` builds again: `FORCE:` had become the first rule, and so the default goal (now `.DEFAULT_GOAL := all`).
+- **Disk write errors and `fsync` (section 2, item 13).** Read errors, checked commits and virtio flushes were already in place (C5); what was left:
+  - A lost write (a commit that cannot reach the disk, or a change to a block that could not be read) goes through `fs_io_error`, which by default makes the filesystem read-only (`fs.errors=remount-ro|continue|panic`): changes fail with `EROFS` until `mount -o remount,rw`. `mount(2)` honours `MS_RDONLY` and `MS_REMOUNT`, `mount` takes `-o ro`, `-o remount,ro|rw`, `-r` and `-w`, and `/proc/mounts` shows `rw`, `ro` or `ro,errors`.
+  - Blocks whose write home failed stay pinned in the cache and are carried into the next transaction. Before, the next commit overwrote the kept log while the buffers could be evicted and re-read stale, losing the change (fsck found orphans). With nothing running, `sync`, remount and unmount commit them.
+  - `fsync` waits only for the transaction that last changed the file (`dirty_seq` per inode), reports lost writes with `EIO` once per open file, and sends `Tfsync` on 9P shares; `sync FILE...` fsyncs files.
+  - `efs_alloc_inode` gives the inode back when `iget` fails (it leaked an orphan), and a write-only disk fault point (`blkw.fail=`, `fault -w`) makes write errors without read errors.
+  - The fault-injection stage's workload wrote to `/root`, which the image lacks, so it never wrote a file; it uses `/tmp` now, which is how it found the last two bugs, and it checks the read-only states.
 
 ## 2. Top recommendations
 
@@ -134,7 +140,7 @@ Ranked by value for effort. The first group is mostly small fixes for the bugs a
 |---:|---|:-:|:-:|
 | 11 | Turn hangs into failures: done, see 1.6 | H | S |
 | 12 | Stage and test selection: `run_tests.py --only/--from/--list`, `utest=only:<prefix>`, let `APPEND` override stage options (done: `--only`, `APPEND`) | H | M |
-| 13 | Propagate I/O errors through the buffer cache and log; add virtio flushes and a per-file `fsync` | H | M |
+| 13 | Propagate I/O errors through the buffer cache and log; add virtio flushes and a per-file `fsync`: done, see 1.6 | H | M |
 | 14 | Wider deadlock detection: done, see 1.6 (kernel threads' own wait-queue sleeps are still not watched) | H | M |
 | 15 | Fault injection for allocations and the disk: done, see 1.6 (log size and `make ci` runs with boot-wide failures still to do) | M | M |
 | 16 | Machine-readable test results and `make gdb-check`: done, see 1.6 | M | S |
@@ -162,7 +168,7 @@ Patterns that showed up in several independent reviews. Fixing them as patterns,
    Several of these drop data with no message; a dropped reserved region could even hand firmware memory to the allocator. A `WARN_ONCE`-style helper that reports the first truncation per site would make all of them visible at boot or at first use.
 2. **Statistics without synchronization.** Counters were updated from several CPUs without atomics; `STAT_ADD` (a relaxed atomic add in `types.h`) now covers the known ones. New shared counters should use it.
 3. **Missing privilege checks around debugging features.** The debug system call, `DBG_FSCRASH` and semihosting dumps are all reachable from any user. One rule ("debug operations that affect the machine require euid 0") plus a check in `do_debug` covers them.
-4. **Error paths that are rarely exercised.** Failure paths that leak memory, leave dangling list entries or report the wrong errno: `start_cpu`, `proc_spawn`, `virtq_init`, `vma_unmap`, `copy_strv`, and `KT_ASSERT` returning without cleanup. Fault injection (`fault`, `kmalloc.fail=`, `page.fail=`, `blk.fail=`) now exercises allocation and disk failures from user processes; its `make test` stage found two unchecked `iget` results.
+4. **Error paths that are rarely exercised.** Failure paths that leak memory, leave dangling list entries or report the wrong errno: `start_cpu`, `proc_spawn`, `virtq_init`, `vma_unmap`, `copy_strv`, and `KT_ASSERT` returning without cleanup. Fault injection (`fault`, `kmalloc.fail=`, `page.fail=`, `blk.fail=`) now exercises allocation and disk failures from user processes; its `make test` stage found two unchecked `iget` results, an inode leaked when `iget` failed, and lost writes after a failed commit.
 5. **Documentation drift.** The reviews found about a dozen stale comments. A short "invariants and assumptions" block at the top of each source file, kept in sync with the subsystem documents, and a docs review step in `make ci` would help (for example, grepping the docs for file and function names that no longer exist).
 6. **Lock rules that the tools can't see.** lockdep checks spinlocks and mutexes, but not log space (H1), the netd wait (H3) or the stop-the-world interactions (H6). Each could be annotated, or checked by a lockdep "pseudo-lock" (Linux models such waits as locks for exactly this reason).
 
@@ -220,17 +226,15 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Smaller items: a pid hash with pid reuse; `setresuid`; `sigaltstack` and `SA_SIGINFO`.
 
 ### [Filesystems](subsystems/06-filesystems.md#potential-improvements)
-- Go read-only on I/O errors (H/M).
 - One transaction lock order (H/S).
 - Inode reuse race (H/S).
 - `vfs_read_all` use-after-free (M/S).
 - Free very large files over several transactions (M/M).
-- A finer `fsync`, waiting only for the file's transaction (M/M).
 - Ordered-mode journaling so file data isn't logged (H/L).
 - An inode cache with hashing (M/M).
 - Validate geometry at mount and in fsck; let fsck replay a committed log (M/S).
 - A mount table (`/etc/fstab` or a `mount` call) instead of the fixed partition names and the fixed `/mnt/<tag>` 9P mounts and `/dev` nodes for every disk (M/M).
-- 9pfs: reclaim nodes and fids (never freed today); attribute or dentry caching; map host uids; symbolic links; names longer than 59 bytes; `Tfsync` for `fsync` (M/M).
+- 9pfs: reclaim nodes and fids (never freed today); attribute or dentry caching; map host uids; symbolic links; names longer than 59 bytes (M/M).
 - Pipe `O_NONBLOCK` and atomic writes (M/S).
 - Smaller items: `getdents64` names; harden `vfs_getcwd`; `eu-files` for pipes.
 

@@ -998,7 +998,7 @@ def main():
         ("nc 2>&1 >/dev/null | tr a-z A-Z", "USAGE: NC"),
         ("(sleep 1; echo hi | nc -u localhost 7123) & printf 'rep%sly\\n' x | timeout 5 nc -lu 7123; sleep 2",
          "repxly", True, 15),
-        ("mkdir -p /tmp/m1 && mount -o ro proc /tmp/m1; echo mo=$?", "unsupported option 'ro'"),
+        ("mkdir -p /tmp/m1 && mount -o nosuid proc /tmp/m1; echo mo=$?", "unsupported option 'nosuid'"),
         ("mkdir -p /tmp/m2 && mount -t proc proc /tmp/m1 && mount -t proc proc /tmp/m2 && umount proc", "mounted on several directories"),
         ("umount /tmp/m1 /tmp/m2; echo um=$?", "um=0"),
         ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
@@ -1082,11 +1082,14 @@ def main():
     # kernel, the counts must show failures, and afterwards the system must
     # work. Only the marked workload fails: the shell driving the test never
     # does. On a disk of its own: injected write errors may damage the
-    # filesystem on purpose.
+    # filesystem on purpose. A write error makes the root filesystem
+    # read-only (fs.errors=remount-ro): each round with disk errors ends
+    # with mount -o remount,rw /, and a run with every disk write failing
+    # checks the read-only state itself.
     faultimg = os.path.join(build, "test-fault.img")
     shutil.copyfile(img, faultimg)
-    work = ("i=0; while [ $i -lt 30 ]; do echo data$i > /root/ft$i; cat /root/ft$i /etc/passwd > /dev/null;"
-            " ls -l /bin > /dev/null; i=$((i+1)); done; rm -f /root/ft*")
+    work = ("i=0; while [ $i -lt 30 ]; do echo data$i > /tmp/ft$i; cat /tmp/ft$i /etc/passwd > /dev/null;"
+            " ls -l /bin > /dev/null; i=$((i+1)); done; rm -f /tmp/ft*")
     def rounds(opts, name):
         """Six runs of the workload under fault with these options (a run
         whose shell cannot even start ends at once: the others get going)."""
@@ -1097,12 +1100,23 @@ def main():
         ("fault -k 1 true; fault | grep '^kmalloc'", " 1%"),
         (rounds("-k 3", "kmalloc"), "kmalloc rounds done", True, 300),
         (rounds("-k 0 -p 5", "page"), "page rounds done", True, 300),
-        (rounds("-p 0 -b 10", "disk"), "disk rounds done", True, 300),
-        (rounds("-k 2 -p 2 -b 5", "mixed"), "mixed rounds done", True, 300),
+        (rounds("-p 0 -b 10", "disk") + "; mount -o remount,rw / 2> /dev/null",
+         "disk rounds done", True, 300),
+        (rounds("-k 2 -p 2 -b 5", "mixed") + "; mount -o remount,rw / 2> /dev/null",
+         "mixed rounds done", True, 300),
         ("fault | awk '$1 != \"point\" && $1 != \"scope:\" && $1 != \"injected\" && $4 > 0 {n++} END {print n \" points failed\"}'",
          "3 points failed"),
-        ("fault off; fault | grep -c ' 0%'", "3"),
-        ("echo after > /root/after; cat /root/after; rm /root/after", "after"),
+        ("fault off; fault | grep -c ' 0%'", "4"),
+        ("echo after > /tmp/after; tr a-z A-Z < /tmp/after; rm /tmp/after", "AFTER"),
+        # read-only: by remount, then after a commit that cannot be written
+        ("mount -o remount,ro /; mount | grep ' on / '", "(ro)"),
+        ("touch /tmp/z", "Read-only file system"),
+        ("mount -o remount,rw /; touch /tmp/z && rm /tmp/z && echo writable", "writable"),
+        ("fault -w 100 sh -c 'echo x > /tmp/rotest'; fault -w 0; mount | grep ' on / '", "ro,errors"),
+        ("mkdir /tmp/rodir", "Read-only file system"),
+        ("cat /proc/mounts | grep -c ' / efs ro,errors'", "1"),
+        ("mount -o remount,rw /; rm -f /tmp/rotest; mkdir /tmp/rodir && rmdir /tmp/rodir && echo rw' 'again",
+         "rw again"),
         ("su guest", None, False), (None, "guest@eunuchs:~% ", False),
         ("fault -k 1 true", "root only"),
         ("exit", None),
@@ -1410,6 +1424,8 @@ def main():
          "ls /mnt/host/t > /dev/null && rm /mnt/host/t/gone1 && echo count=$(ls /mnt/host/t | grep -c one)",
          "count=0"),
         ("rm -rf /mnt/host/t && echo removed", "removed"),
+        # fsync on the share: a Tfsync to the host
+        ("echo synced > /mnt/host/s.txt && sync /mnt/host/s.txt && echo fsync' 'ok", "fsync ok"),
         ("tcc -o /tmp/asmtest /mnt/host/asmtest.S /mnt/host/asmtest.c && /tmp/asmtest",
          "sum=55 shifts=f000000006064245 big=123456789abcdef0 table=4321 inc=42 call=20"),
     ], extra=["-fsdev", "local,id=hostfs,path=%s,security_model=none" % share,

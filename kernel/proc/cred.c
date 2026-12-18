@@ -110,6 +110,10 @@ static long chmod_inode(struct inode *ip, u64 mode)
         iput(ip);
         return -EPERM;
     }
+    if (fs_writable(ip->sb)) {
+        iput(ip);
+        return -EROFS;
+    }
     fs_begin_op(ip->sb);
     ilock(ip);
     long r = 0;
@@ -187,6 +191,10 @@ long do_utimensat(const u64 *a)
         iput(ip);
         return -EPERM;
     }
+    if (fs_writable(ip->sb)) {
+        iput(ip);
+        return -EROFS;
+    }
     fs_begin_op(ip->sb);
     ilock(ip);
     long r = 0;
@@ -224,6 +232,10 @@ long do_fchownat(const u64 *a)
     if (!ip->sb->ops->write_inode) {
         iput(ip);
         return -EPERM;
+    }
+    if (fs_writable(ip->sb)) {
+        iput(ip);
+        return -EROFS;
     }
     fs_begin_op(ip->sb);
     ilock(ip);

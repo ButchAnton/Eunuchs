@@ -142,6 +142,8 @@ long file_write(struct file *f, const void *buf, size_t n, bool user)
             }
             src = bounce;
         }
+        if ((err = fs_writable(ip->sb)))
+            break;                      /* read-only (perhaps since the last chunk) */
         fs_begin_op(ip->sb);
         ilock(ip);
         if (f->flags & O_APPEND)
@@ -681,12 +683,7 @@ long do_fsync(const u64 *a)
     struct file *f = fd_get((long)a[0]);
     if (!f)
         return -EBADF;
-    int r = 0;
-    if (f->ip && f->ip->type == I_FILE && !f->cops)
-        r = pc_writeback(f->ip->sb, f->ip->ino, 0, ~0ULL, true);   /* its pages written through mmap */
-    if (f->ip)
-        vfs_sync(f->ip->sb);
-    return r;
+    return vfs_fsync(f);
 }
 
 long do_statfs(const u64 *a)
@@ -724,15 +721,21 @@ long do_mount(const u64 *a)
         return -EPERM;
     char source[64] = "", target[PATH_MAX], fstype[16];
     long r;
-    if (a[0] && (r = strncpy_from_user(source, a[0], sizeof(source))) < 0)
-        return r;
+    u64 flags = a[3];
     if ((r = strncpy_from_user(target, a[1], sizeof(target))) < 0)
+        return r;
+    if (flags & MS_REMOUNT)                     /* only the read-only flag changes */
+        return vfs_remount(target, flags & MS_RDONLY);
+    if (a[0] && (r = strncpy_from_user(source, a[0], sizeof(source))) < 0)
         return r;
     if (!a[2])
         return -EINVAL;
     if ((r = strncpy_from_user(fstype, a[2], sizeof(fstype))) < 0)
         return r;
-    return vfs_mount_named(source, target, fstype);
+    r = vfs_mount_named(source, target, fstype);
+    if (!r && (flags & MS_RDONLY))
+        r = vfs_remount(target, true);
+    return r;
 }
 
 long do_umount2(const u64 *a)

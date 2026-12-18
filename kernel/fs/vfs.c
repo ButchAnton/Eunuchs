@@ -37,6 +37,35 @@ void fs_error(struct super_block *sb, const char *fmt, ...)
     backtrace_here(panic_print);
 }
 
+/*
+ * Changes were lost to a write error (a commit that could not reach the
+ * disk, or a block that could not be read and so was not logged). Count it
+ * for fsync, then do what fs.errors= says: remount-ro (the default) refuses
+ * further changes with EROFS until `mount -o remount,rw`, so a failing disk
+ * is not written more and the damage stays small; continue carries on;
+ * panic stops the machine.
+ */
+void fs_io_error(struct super_block *sb, const char *fmt, ...)
+{
+    char msg[200];
+    va_list ap;
+    va_start(ap, fmt);
+    kvsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    sb->errors++;
+    __atomic_add_fetch(&sb->wb_errors, 1, __ATOMIC_RELAXED);
+    klog(LOG_ERR, SUBSYS_FS, "%s I/O error on %s: %s\n", sb->type->name, sb->path, msg);
+    const char *mode = cmdline_get("fs.errors");
+    if (mode && !strcmp(mode, "panic"))
+        panic("%s I/O error on %s (fs.errors=panic)", sb->type->name, sb->path);
+    if (mode && !strcmp(mode, "continue"))
+        return;
+    u32 old = __atomic_fetch_or(&sb->flags, SB_RDONLY | SB_ERRORS_RO, __ATOMIC_RELAXED);
+    if (!(old & SB_ERRORS_RO))
+        klog(LOG_ERR, SUBSYS_FS, "%s on %s: remounting read-only after an I/O error "
+             "(mount -o remount,rw %s to allow changes again)\n", sb->type->name, sb->path, sb->path);
+}
+
 /* ---- inode cache ---- */
 
 struct inode *iget(struct super_block *sb, u32 ino)
@@ -135,6 +164,8 @@ void iput(struct inode *ip)
     }
     if (--ip->refcnt == 0) {
         list_del(&ip->cache_node);
+        if (ip->dirty_seq > ip->sb->evicted_seq)
+            ip->sb->evicted_seq = ip->dirty_seq;    /* for its next read_inode (fsync) */
         spin_unlock_irqrestore(&icache_lock, flags);
         kfree(ip);
         return;
@@ -257,6 +288,33 @@ void vfs_sync(struct super_block *sb)
         sb->ops->sync(sb);
 }
 
+/*
+ * fsync(2): the file's pages written through mappings, then its finished
+ * changes (just its transaction on efs; a Tfsync on 9pfs). Writes lost to
+ * I/O errors since the file was opened, or since fsync last said so, give
+ * -EIO once per open file (like Linux's errseq).
+ */
+int vfs_fsync(struct file *f)
+{
+    struct inode *ip = f->ip;
+    if (!ip)
+        return 0;
+    struct super_block *sb = ip->sb;
+    int r = 0;
+    if (ip->type == I_FILE && !f->cops)
+        r = pc_writeback(sb, ip->ino, 0, ~0ULL, true);
+    int r2 = sb->ops->fsync ? sb->ops->fsync(ip) : (vfs_sync(sb), 0);
+    if (!r)
+        r = r2;
+    u64 seen = __atomic_load_n(&sb->wb_errors, __ATOMIC_RELAXED);
+    if (seen != f->wb_seen) {
+        f->wb_seen = seen;
+        if (!r)
+            r = -EIO;
+    }
+    return r;
+}
+
 /* Every mounted filesystem, with the file pages written through shared
    mappings first. */
 void vfs_sync_all(void)
@@ -275,7 +333,8 @@ void vfs_mounts_list(print_fn print)
     struct super_block *sb;
     mutex_lock(&mounts_lock);
     list_for_each_entry(sb, &mounts, node)
-        print("%s %s %s rw 0 0\n", sb->source, sb->path, sb->type == &procfs_type ? "proc" : sb->type->name);
+        print("%s %s %s %s 0 0\n", sb->source, sb->path, sb->type == &procfs_type ? "proc" : sb->type->name,
+              (sb->flags & SB_ERRORS_RO) ? "ro,errors" : (sb->flags & SB_RDONLY) ? "ro" : "rw");
     mutex_unlock(&mounts_lock);
 }
 
@@ -410,6 +469,41 @@ int vfs_umount(const char *target)
     return 0;
 }
 
+/*
+ * mount -o remount,ro|rw: going read-only first puts everything finished on
+ * disk; files already open for writing then get EROFS. Going read-write
+ * also clears a read-only state left by an I/O error (fsck is advised).
+ */
+int vfs_remount(const char *target, bool rdonly)
+{
+    int err;
+    struct inode *ip = namei(target, &err);
+    if (!ip)
+        return err;
+    struct super_block *sb = ip->sb;
+    if (ip != sb->root) {
+        iput(ip);
+        return -EINVAL;                         /* not a mount point */
+    }
+    if (rdonly) {
+        pc_writeback(sb, 0, 0, ~0ULL, true);    /* refused once read-only, so first */
+        __atomic_fetch_or(&sb->flags, SB_RDONLY, __ATOMIC_RELAXED);
+        vfs_sync(sb);                           /* and what was running meanwhile */
+        pr_info("%s on %s is read-only\n", sb->type->name, sb->path);
+    } else {
+        u32 old = __atomic_fetch_and(&sb->flags, ~(u32)(SB_RDONLY | SB_ERRORS_RO), __ATOMIC_RELAXED);
+        if (old & SB_ERRORS_RO) {
+            pr_warn("%s on %s is read-write again after I/O errors; check it (eudisk fsck)\n",
+                    sb->type->name, sb->path);
+            vfs_sync(sb);                       /* retry what did not reach the disk */
+        }
+        else if (old & SB_RDONLY)
+            pr_info("%s on %s is read-write\n", sb->type->name, sb->path);
+    }
+    iput(ip);
+    return 0;
+}
+
 void vfs_statfs(struct inode *ip, struct statfs *st)
 {
     struct super_block *sb = ip->sb;
@@ -419,6 +513,8 @@ void vfs_statfs(struct inode *ip, struct statfs *st)
     st->f_bsize = st->f_frsize = EFS_BSIZE;
     st->f_namelen = sb->type == &efs_type ? EFS_NAMELEN : 255;
     st->f_fsid.val[0] = sb->dev;
+    if (sb->flags & SB_RDONLY)
+        st->f_flags |= ST_RDONLY;
     if (sb->ops->statfs)
         sb->ops->statfs(sb, st);
 }
@@ -427,7 +523,9 @@ void vfs_mounts_print(print_fn print)
 {
     struct super_block *sb;
     list_for_each_entry(sb, &mounts, node) {
-        print("%s on %s (%lu errors)\n", sb->type->name, sb->path, (unsigned long)sb->errors);
+        print("%s on %s (%s, %lu errors, %lu lost writes)\n", sb->type->name, sb->path,
+              (sb->flags & SB_ERRORS_RO) ? "read-only after I/O errors" : (sb->flags & SB_RDONLY) ? "ro" : "rw",
+              (unsigned long)sb->errors, (unsigned long)sb->wb_errors);
         if (sb->ops->stat_fs)
             sb->ops->stat_fs(sb, print);
     }
@@ -796,7 +894,7 @@ struct file *vfs_open(const char *path, int flags, int mode, int *err)
         ilock(dp);
         u32 ino = sb->ops->lookup(dp, name);
         int perm = ino ? 0 : trailing_slash(path) ? -EISDIR     /* "new/": only a directory could be */
-                 : vfs_permission(dp, W_OK | X_OK) ? -EACCES : 0;
+                 : vfs_permission(dp, W_OK | X_OK) ? -EACCES : fs_writable(sb);
         if (perm) {
             iunlockput(dp);
             fs_end_op(sb);
@@ -860,6 +958,9 @@ struct file *vfs_open(const char *path, int flags, int mode, int *err)
         *err = -EACCES;
         goto fail;
     }
+    if (!ip->cops && ip->type != I_DIR && (acc != O_RDONLY || (flags & O_TRUNC)) &&
+        (*err = fs_writable(ip->sb)))
+        goto fail;                      /* a file on a read-only filesystem */
     if (ip->cops && acc != O_RDONLY && !ip->cops->write) {
         *err = -EACCES;                 /* read-only device or /proc file */
         goto fail;
@@ -897,6 +998,7 @@ struct file *vfs_open(const char *path, int flags, int mode, int *err)
     f->readable = acc == O_RDONLY || acc == O_RDWR;
     f->writable = acc == O_WRONLY || acc == O_RDWR;
     f->cops = ip->cops;
+    f->wb_seen = __atomic_load_n(&ip->sb->wb_errors, __ATOMIC_RELAXED);
     strlcpy(f->path, path, sizeof(f->path));
     iunlock(ip);
 
@@ -935,6 +1037,9 @@ int vfs_truncate(struct inode *ip, u64 size)
         return -EPERM;
     if (size > EFS_MAXFILE)
         return -EFBIG;
+    int ro = fs_writable(sb);
+    if (ro)
+        return ro;
     fs_begin_op(sb);                    /* the transaction first, then the inode */
     ilock(ip);
     u64 old = ip->size;
@@ -966,6 +1071,10 @@ int vfs_symlink(const char *target, const char *linkpath)
     if (!sb->ops->alloc_inode || !sb->ops->write) {
         iput(dp);
         return -EPERM;                  /* devfs, procfs, 9p */
+    }
+    if ((err = fs_writable(sb))) {
+        iput(dp);
+        return err;
     }
     mutex_lock(&sb->ns_lock);
     fs_begin_op(sb);
@@ -1010,6 +1119,10 @@ int vfs_mkdir(const char *path, int mode)
     if (!dp)
         return err;
     struct super_block *sb = dp->sb;
+    if ((err = fs_writable(sb))) {
+        iput(dp);
+        return err;
+    }
     mutex_lock(&sb->ns_lock);
     fs_begin_op(sb);
     ilock(dp);
@@ -1109,6 +1222,10 @@ int vfs_unlink(const char *path, bool want_dir)
         iput(dp);
         return can ? -EINVAL : -EPERM;
     }
+    if ((err = fs_writable(sb))) {
+        iput(dp);
+        return err;
+    }
     mutex_lock(&sb->ns_lock);
     fs_begin_op(sb);
     err = unlink_locked(dp, name, want_dir);
@@ -1140,6 +1257,12 @@ int vfs_link(const char *oldpath, const char *newpath, bool follow)
         iput(ip);
         iput(dp);
         return -EPERM;                  /* devfs, procfs */
+    }
+    int ro = fs_writable(sb);
+    if (ro) {
+        iput(ip);
+        iput(dp);
+        return ro;
     }
     mutex_lock(&sb->ns_lock);
     fs_begin_op(sb);
@@ -1231,6 +1354,12 @@ int vfs_rename(const char *oldpath, const char *newpath)
         iput(odp);
         iput(ndp);
         return -EPERM;                  /* devfs, procfs */
+    }
+    int ro = fs_writable(sb);
+    if (ro) {
+        iput(odp);
+        iput(ndp);
+        return ro;
     }
 
     mutex_lock(&sb->ns_lock);

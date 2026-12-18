@@ -785,7 +785,7 @@ Standalone programs (each `user/bin/NAME.c` → `/bin/NAME`):
 | `pmap` | `pmap [-q] PID...` | A process's mappings from `/proc/PID/maps`, with RSS, swap and dirty sizes. |
 | `fincore` | `fincore [-v] FILE...` | How much of each file is in the page cache (`mincore`); `-v` draws a strip. |
 | `dropcache` | `dropcache` | Root: write `/proc/drop_caches` and report what was dropped. |
-| `fault` | `fault [off] \| [-k PCT] [-p PCT] [-b PCT] [-a] [COMMAND...]` | Root: fault injection through `/proc/fault`; with a command, marks itself and runs it so the command's kmallocs, page allocations or disk I/O fail at random. |
+| `fault` | `fault [off] \| [-k PCT] [-p PCT] [-b PCT] [-w PCT] [-a] [COMMAND...]` | Root: fault injection through `/proc/fault`; with a command, marks itself and runs it so the command's kmallocs, page allocations, disk I/O or disk writes only (`-w`) fail at random. |
 | `swapon`, `swapoff` | `swapon [VOLUME\|-a]`, `swapoff [VOLUME]` | Show, enable or disable swap (root); `swapoff` is a hard link to `swapon`. |
 | `ping` | `ping [-c N] [-i SECONDS] [-s SIZE] [-W SECONDS] HOST` | Raw ICMP, root only. Until interrupted without `-c`. |
 | `nc` | `nc [-uv] HOST PORT`, `nc -l [-ukv] PORT` | TCP or UDP netcat. |
@@ -894,11 +894,11 @@ Standalone (Tier 2):
 | `readlink` | `readlink [-f \| -e \| -m] [-n] FILE...` | A link's target; `-f -e -m` the canonical path, as `realpath`. |
 | `truncate` | `truncate [-c] -s [+-<>/%]SIZE[KMGT] \| -r REFFILE FILE...` | |
 | `df` | `df [-ahikT] [FILE...]` | |
-| `mount`, `umount` | `mount`, `mount [-t TYPE] [-o rw] SOURCE DIR`, `umount DIR\|SOURCE...` | Root only. Types `efs` (SOURCE: `disk0p4` or a label such as `home`), `proc`, `devfs`, `9p` (SOURCE: the tag). |
+| `mount`, `umount` | `mount`, `mount [-rw] [-t TYPE] [-o ro\|rw] SOURCE DIR`, `mount -o remount,ro\|rw DIR`, `umount DIR\|SOURCE...` | Root only. Types `efs` (SOURCE: `disk0p4` or a label such as `home`), `proc`, `devfs`, `9p` (SOURCE: the tag). The listing shows `rw`, `ro`, or `ro,errors` for a filesystem a disk write error made read-only; `remount,rw` undoes that. |
 | `mktemp` | `mktemp [-dqtu] [-p DIR] [TEMPLATE]` | Default `$TMPDIR/tmp.XXXXXXXXXX` (`/tmp`). At least 3 `X`s. |
 | `chgrp` | `chgrp [-R] GROUP FILE...` | Root only (the kernel's `chown` rule). |
 | `file` | `file FILE...` | |
-| `sync` | `sync` | |
+| `sync` | `sync [FILE...]` | With files, `fsync` each (and report lost writes: `sync: error syncing 'F': ...`). |
 | `seq` | `seq [-w] [-s SEP] [-f FORMAT] [FIRST [INCREMENT]] LAST` | Decimals as many as FIRST or INCREMENT have. |
 | `expr` | `expr EXPRESSION` | `\| & = == != < <= > >= + - * / % :`, `match substr index length`, `+ TOKEN`, `( )`. |
 | `test`, `[` | `test EXPRESSION`, `[ EXPRESSION ]` | The shell's builtins usually run instead; these are for `find -exec`, `xargs` and other programs. `-h`/`-L`: a symbolic link (`lstat`). |

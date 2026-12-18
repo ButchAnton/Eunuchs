@@ -3,6 +3,7 @@
 sync \- write cached data to the disk
 .SH SYNOPSIS
 .B sync
+.RI [ file ...]
 .SH DESCRIPTION
 .B sync
 calls
@@ -10,7 +11,16 @@ calls
 which writes back file pages changed through shared memory mappings and
 waits until every change already made to a file system is on the disk
 (for efs, until its log has been committed).
-Arguments are ignored.
+.PP
+With
+.I file
+arguments, it calls
+.BR fsync (2)
+on each instead: their changes alone are waited for.
+An error, such as writes the kernel lost to a failing disk, is reported as
+.EX
+sync: error syncing 'FILE': Input/output error
+.EE
 .PP
 The kernel commits file-system changes by itself as operations finish,
 and writes back changed mapped pages every five seconds;
@@ -22,7 +32,9 @@ So
 .B sync
 is needed only before something drastic, such as stopping QEMU by hand.
 .SH EXIT STATUS
-Always 0.
+0, or 1 if a
+.I file
+could not be opened or synced.
 .SH SEE ALSO
 .BR sync (2),
 .BR fsync (2),
@@ -33,7 +45,6 @@ There are no
 .B \-d
 or
 .B \-f
-options for syncing single files; use
-.B dd conv=fsync
-or
-.BR fsync (2).
+options
+.RB ( fdatasync ,
+.BR syncfs ).
