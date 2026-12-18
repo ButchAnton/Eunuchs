@@ -133,10 +133,11 @@ file block bn            where
 | `committing` | a commit is in progress; no new operation may start |
 | `n`, `blocks[64]` | distinct blocks modified by the current transaction, with their home numbers |
 | `seq` | next transaction number |
+| `size` | log blocks this log may fill: 64, or fewer with `fs.logsize=` (never below `opmax`) |
 | `crash_at` | armed crash point (`fs.crash=` or `efs_arm_crash`) |
 | `commits, logged, absorbed, recovered, max_n, commit_ticks` | statistics for `log_print` |
 
-`opmax` is the space reserved for each operation: `MAXOPBLOCKS` (16) plus one per block of the free-block bitmap, since freeing a large file can touch every bitmap block, capped at the log size (64, with a warning at mount). A filesystem of up to 128 MiB has one bitmap block, so `opmax` is 17. `file.c` sizes `WRITE_CHUNK` (4 blocks = 16 KiB per transaction) to fit inside `MAXOPBLOCKS`. Each thread carries `fs_op_depth` (`kernel/include/sched.h`) so operations can nest, and `fs_op_blocks`, the blocks its current outermost operation has added to the log.
+`opmax` is the space reserved for each operation: `MAXOPBLOCKS` (16) plus one per block of the free-block bitmap, since freeing a large file can touch every bitmap block, capped at the log size (64, with a warning at mount). A filesystem of up to 128 MiB has one bitmap block, so `opmax` is 17. `log_begin` admits an operation while `n + (outstanding + 1) * opmax <= size`. The boot option `fs.logsize=N` lowers `size` (for every efs log; clamped to `opmax`..64), so that with `fs.logsize=1` one operation runs at a time and nearly every one commits: a test of the full-log paths (the `small log` stage). The 64-block array stays the hard limit for an operation that logs more than it reserved. `file.c` sizes `WRITE_CHUNK` (4 blocks = 16 KiB per transaction) to fit inside `MAXOPBLOCKS`. Each thread carries `fs_op_depth` (`kernel/include/sched.h`) so operations can nest, and `fs_op_blocks`, the blocks its current outermost operation has added to the log.
 
 ### VFS objects (`fs.h`)
 

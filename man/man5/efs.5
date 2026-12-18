@@ -307,7 +307,10 @@ wait for the commit.
 The boot option
 .B fs.crash=
 .RB ( bootparam (7))
-stops the machine at a chosen point of the next commit, to test recovery.
+stops the machine at a chosen point of the next commit, to test recovery,
+and
+.B fs.logsize=
+makes the log smaller, so that it fills.
 .SS Allocation
 A new block is the first clear bit of the bitmap after the last block
 allocated, wrapping around; it is zeroed (through the log) before use, so

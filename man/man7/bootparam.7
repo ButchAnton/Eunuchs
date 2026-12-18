@@ -120,8 +120,8 @@ and no
 exiting it goes multi-user
 .RB ( init (8)).
 .TP
-.BR ktest [\fB=\fIprefix\fR]
-Run the kernel's unit tests (those whose names start with
+.BR ktest [\fB=\fIprefix\fR[\fB,\fIprefix\fR]...]
+Run the kernel's unit tests (those whose names start with a
 .IR prefix ),
 then power off: QEMU exits with status 0 if they all passed, 1 if not.
 .TP
@@ -138,7 +138,11 @@ then power off with their result;
 .I mode
 picks one scenario (such as
 .BR persist\-check )
-instead of the whole suite.
+instead of the whole suite, and
+.BI only: prefix\fR[\fB,\fIprefix\fR]...
+runs only the tests whose names start with a
+.I prefix
+.RB ( utests (1)).
 .TP
 .BI tracedump= host-path
 After
@@ -206,9 +210,12 @@ it off).
 .TP
 .BI hung= seconds
 Report a thread that has waited for a mutex longer than this (default 30;
-0 turns it off), and a user process that has slept that long in an
-uninterruptible wait (disk I/O, the filesystem log, a semaphore).
-Stopped jobs and kernel threads waiting for work are not reported.
+0 turns it off), and a user process or kernel thread that has slept that
+long in an uninterruptible wait (disk I/O, the filesystem log, a
+semaphore, another thread's exit).
+Stopped jobs, sleeps with a time limit, and kernel threads waiting for
+work (the network and swap daemons, the boot thread waiting for init)
+are not reported.
 .TP
 .BI softlockup= seconds
 Report a thread that has run in the kernel for this much CPU time without
@@ -232,6 +239,12 @@ carry on writing, or panic.
 In every case the error is logged and
 .BR fsync (2)
 reports it.
+.TP
+.BI fs.logsize= blocks
+Use only this many of the blocks of each efs log (64; at least one
+operation's reservation, 17 on a small disk).
+For testing: operations wait for room in the log and commit often, as
+when it is full.
 .TP
 .BI ip= a.b.c.d / bits\fR[\fB,\fIgateway\fR]
 The address of

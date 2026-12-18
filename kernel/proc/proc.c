@@ -1020,7 +1020,7 @@ long sys_wait4(long pid, uintptr_t ustatus, long options, uintptr_t rusage)
 
 int proc_wait_kernel(struct proc *p)
 {
-    wait_event(&p->exit_wq, p->state == P_ZOMBIE);
+    wait_event_idle(&p->exit_wq, p->state == P_ZOMBIE);     /* (init, or the user tests: as long as they take) */
     int status = p->exit_status;
     unsigned long flags = spin_lock_irqsave(&proc_lock);
     proc_unlink(p);

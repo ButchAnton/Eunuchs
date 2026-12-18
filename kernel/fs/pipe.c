@@ -194,12 +194,19 @@ int pipe_create(struct file **rf, struct file **wf)
     pp->ends = 2;
     unsigned long flags = spin_lock_irqsave(&pipes_lock);
     pp->id = next_id++;
-    list_add_tail(&pp->node, &pipes);
     spin_unlock_irqrestore(&pipes_lock, flags);
     *rf = end(pp, true);
     *wf = end(pp, false);
-    if (!*rf || !*wf)
-        panic("pipe_create: out of memory");     /* tiny allocations */
+    if (!*rf || !*wf) {
+        kfree(*rf);
+        kfree(*wf);
+        page_free(pp->buf);
+        kfree(pp);
+        return -ENOMEM;
+    }
+    flags = spin_lock_irqsave(&pipes_lock);
+    list_add_tail(&pp->node, &pipes);
+    spin_unlock_irqrestore(&pipes_lock, flags);
     return 0;
 }
 

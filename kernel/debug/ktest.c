@@ -41,9 +41,23 @@ void ktest_fail(struct ktest_ctx *kt, const char *file, int line, const char *fm
     klog(LOG_ERR, SUBSYS_TEST, "    %s:%d: %s\n", file, line, msg);
 }
 
+/* Does NAME start with one of FILTER's comma-separated prefixes? */
+static bool ktest_selected(const char *name, const char *filter)
+{
+    for (const char *p = filter; *p; ) {
+        const char *c = strchr(p, ',');
+        size_t n = c ? (size_t)(c - p) : strlen(p);
+        if (n && !strncmp(name, p, n))
+            return true;
+        p += n + (p[n] == ',');
+    }
+    return false;
+}
+
 /*
  * Output is gtest-like and ends with a single "KTEST RESULT: PASS|FAIL" line
- * that scripts can match on.
+ * that scripts can match on. FILTER: prefixes separated by commas (empty:
+ * every test).
  */
 int ktest_run(const char *filter)
 {
@@ -62,7 +76,7 @@ int ktest_run(const char *filter)
          flen ? " matching " : "", flen ? filter : "");
 
     for (const struct ktest *t = __ktests_start; t < __ktests_end; t++) {
-        if (flen && strncmp(t->name, filter, flen))
+        if (flen && !ktest_selected(t->name, filter))
             continue;
         struct ktest_ctx ctx = { .name = t->name, .failures = 0 };
         klog(LOG_INFO, SUBSYS_TEST, "[ RUN      ] %s\n", t->name);

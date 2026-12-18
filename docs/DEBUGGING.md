@@ -35,7 +35,7 @@ the console to `/dev/tty` when stdout is piped, so plain `make run` works;
 | `smp=<n>` | Use at most n CPUs (`smp=1`: uniprocessor). `make run CPUS=n` sets how many harts QEMU has (default 4) |
 | `lockdep=off\|warn\|panic` | Lock-order checking: report the first inversion and stop checking (default `warn`), panic on it (`make test`), or off |
 | `watchdog=<seconds>` | Hard-lockup watchdog: panic if a CPU takes no timer interrupt for this long (default 10, `0` = off) |
-| `hung=<seconds>` | Report threads waiting for a mutex, or user processes in an uninterruptible sleep, longer than this (default 30, `0` = off) |
+| `hung=<seconds>` | Report threads waiting for a mutex, or user processes and kernel threads in an uninterruptible sleep, longer than this (default 30, `0` = off) |
 | `softlockup=<seconds>` | Report a thread that has run this much CPU time in the kernel without sleeping or returning to user mode (default 20, `0` = off) |
 | `ktest.timeout=<seconds>` | Panic if one kernel test runs longer than this (default 30, `0` = off) |
 | `profile[=hz]` | Start the sampling profiler at boot (default 500 Hz): profile the boot, or a test run |
@@ -223,7 +223,7 @@ Every panic also prints the current thread, the spinlocks held, the other CPUs (
 | `mutex_lock` (may sleep) with a spinlock held | `LOCKDEP: mutex_lock at X while holding spinlock 'S'`, even when the mutex was free |
 | a CPU with interrupts off for 10 s | `watchdog: hard lockup on cpu2 ... running thread N (holding 'x')`; the panic report then shows where that CPU is if it is spinning |
 | a thread waiting for a mutex for 30 s | `HUNG THREAD`: waiter, mutex, owner, both backtraces (and a note when the wait finally ends) |
-| a user process in an uninterruptible sleep (disk I/O, the log, a semaphore) for 30 s | `HUNG THREAD: N (name) has slept ... on 'wait queue' (uninterruptible)` and its backtrace. Stopped jobs and kernel threads idling on their queues don't count. |
+| a user process or kernel thread in an uninterruptible sleep (disk I/O, the log, a semaphore, a thread's exit) for 30 s | `HUNG THREAD: N (name) has slept ... on 'wait queue' (uninterruptible)` and its backtrace. Stopped jobs, timed sleeps and kernel threads waiting for work (`wait_event_idle`) don't count. |
 | a thread running 20 s of CPU time in the kernel without sleeping or returning to user mode | `SOFT LOCKUP` and the backtrace of where it was interrupted. The kernel is preemptible, so the machine keeps going, but the thread is almost always in a loop that never ends. |
 | a thread exiting, or returning to user mode, while holding a mutex (or a spinlock) | panic naming the thread and the lock: the next locker would wait forever |
 | a kernel test running longer than 30 s | panic `ktest: name (file) has run for N s: hung?` with every CPU's backtrace |
@@ -403,7 +403,7 @@ Error paths that normal runs never reach can be forced: `fault -k 5 -p 5 -b 5 CO
   3. a reboot to check persistence
   4. a power failure after the commit point, fsck, then recovery (the data must be present), fsck
   5. a power failure before the commit point, fsck, then recovery (the change must be absent), fsck
-  6. an SMP stress run (`/bin/stress`: 8 processes doing fork/exec pipelines, file I/O, copy-on-write forks and loopback TCP connections on all CPUs for 8 s, every result checked), then fsck
+  6. an SMP stress run (`/bin/stress`: 8 processes doing fork/exec pipelines, file I/O, copy-on-write forks and loopback TCP connections on all CPUs for 8 s, every result checked), then fsck; the same with the filesystem log cut to one operation's worth (`fs.logsize=1`), then fsck; and the same with allocation and disk-write failures from boot (`kmalloc.fail=1 page.fail=1 blkw.fail=5`), which must not panic or hang the kernel
   7. swapping on a 64 MiB machine (`memhog 80`, then `swapoff` refused while the swapped pages cannot fit and accepted once they can), and the memory tools (`top`, `free`, `vmstat`, `ps v`, `pmap`, `fincore`, `dropcache`, `swapon`)
   8. an interactive session typed into the shell on the console: pipelines and redirection, `^C`, `^Z` and job control, quoting and variables, `su guest` and a permission denial, command-not-found, and a segfault message
   9. the native toolchain and the editors: `tcc` compiles and runs a program (to a file and with `-run`), `make` rebuilds `cat` from `/usr/src`, and `vi` and `emacs` each edit and save a file
@@ -413,6 +413,8 @@ Error paths that normal runs never reach can be forced: `fault -k 5 -p 5 -b 5 CO
   The user tests include socket tests over loopback: a 200 KB TCP echo driven by `poll`, error cases (refused, address in use, reset, EPIPE, ENOTSOCK), non-blocking connect and accept, UDP, and `poll`/`select` with pipes. The stress run also makes a TCP connection over loopback in every iteration.
 
   Every boot uses `lockdep=panic` and the lockup watchdog. The kernel tests include SMP tests: bound threads on every CPU, exclusion under contention, IPIs, a TLB shootdown that must invalidate every CPU's TLB, stop-the-world, and self-tests of lockdep, the hung-thread detector (mutexes and wait queues), the soft-lockup detector and fault injection. Each kernel test prints its time, and one that runs over `ktest.timeout` (30 s) panics with a report.
+
+  `make test TEST_ONLY='network*'` runs some stages (with the stages they build on), `TEST_FROM=name` starts at one, and `make test-list` names them all. Inside the first stage, `APPEND="ktest=tty_,hung_ utest=only:malloc"` picks kernel and user tests by name prefix.
 
   Each stage's console output is in `build/test-logs/`; a failing stage prints its last lines. Any stage whose log shows `HUNG THREAD` or `SOFT LOCKUP` fails (except the kernel tests, which provoke both). Hung boots are killed after `TEST_TIMEOUT` seconds (60), and no stage may take longer than 15 minutes in all (`run_tests.py --stage-limit`). The results are also written to `build/test-results.json` and, as JUnit XML for CI tools, `build/test-results.xml`.
 - `make gdb-check`: boots a scratch disk with QEMU's GDB stub, attaches GDB in batch mode and runs every `eu-*` command once; fails on a Python error, or if `eu-help` lists a command the check doesn't exercise (`tools/gdb_check.py`). GDB's output is in `build/test-logs/gdb-check.log`.

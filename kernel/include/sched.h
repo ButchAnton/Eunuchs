@@ -83,7 +83,7 @@ struct thread {
     bool hung_reported;             /* the hung-thread detector reported this wait */
     u64 wait_since;                 /* rdtime when its current wait-queue sleep began (0: none) */
     bool long_wait;                 /* a wait that may last forever (a stopped job): not "hung" */
-    bool hung_watch;                /* report its wait-queue sleeps although it is a kernel thread (tests) */
+    bool wait_idle;                 /* waiting for work (a kernel thread's idle loop): not "hung" */
 
     /* Soft-lockup detector: CPU time (runtime) when it last slept or went to user mode. */
     u64 soft_mark;
@@ -206,6 +206,15 @@ int wake_up_one(struct waitqueue *wq);
             schedule();                                                     \
         }                                                                   \
         finish_wait((wq), &__we);                                           \
+    } while (0)
+
+/* wait_event for a thread waiting for work, which may take forever: the
+   hung-thread detector leaves it alone. */
+#define wait_event_idle(wq, cond)                                           \
+    do {                                                                    \
+        current->wait_idle = true;                                          \
+        wait_event((wq), (cond));                                           \
+        current->wait_idle = false;                                         \
     } while (0)
 
 /* Has the thread's process a deliverable signal? (signal.c; false for kernel threads) */

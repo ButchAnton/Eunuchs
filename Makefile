@@ -182,7 +182,7 @@ QEMUOPTS = $(QEMUBASE) $(call DISKOPTS,$(DISK_IMG)) $(SHAREOPTS) $(NETOPTS)
 
 .DEFAULT_GOAL := all      # (FORCE below is the first rule)
 FORCE:
-.PHONY: FORCE all user fsck gui run debug gdb gdb-check test selfhost tcc-kernel stress test-host trace-json flamegraph record replay replay-debug replay-gdb replay-check ci qemu-log disasm clean sysroot
+.PHONY: FORCE all user fsck gui run debug gdb gdb-check test test-list selfhost tcc-kernel stress test-host trace-json flamegraph record replay replay-debug replay-gdb replay-check ci qemu-log disasm clean sysroot
 
 # Written on Apple Silicon. A different host (Intel Mac) or Homebrew GCC
 # can change RISC-V ELF ABI tags; .S files have no header deps, so they
@@ -575,9 +575,15 @@ disasm: $(KERNEL)
 # tools/timeout.py kills QEMU if a test run hangs.
 # The whole scenario: kernel + user tests, fsck, persistence across a reboot,
 # a simulated power failure mid-commit, log recovery, fsck. See tools/run_tests.py.
+# TEST_ONLY="name,pattern*" runs some stages, TEST_FROM=name starts at one,
+# make test-list prints their names.
 test: $(KERNEL) $(EBOOT) $(FSIMG) $(MKFS)
 	@$(PYTHON) tools/run_tests.py --qemu "$(QEMU) $(QEMUBASE)" --image $(FSIMG) \
-		--mkfs $(MKFS) --timeout $(TEST_TIMEOUT) --append "$(APPEND)" --only "$(TEST_ONLY)"
+		--mkfs $(MKFS) --timeout $(TEST_TIMEOUT) --append "$(APPEND)" --only "$(TEST_ONLY)" \
+		--from "$(TEST_FROM)"
+
+test-list:
+	@$(PYTHON) tools/run_tests.py --list
 
 # Self-hosting: Eunuchs builds itself with tcc from this tree (shared on
 # /mnt/host): user space (user/build.mk), then the kernel (kernel/build.mk,

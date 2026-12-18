@@ -131,6 +131,7 @@ static const struct {
       "simulate a power failure in the next commit" },
     { "fs.errors", "=action", "remount-ro|continue|panic",
       "what a write error on a filesystem does (default remount-ro)" },
+    { "fs.logsize", "=blocks", NULL, "use only this many of the efs log's 64 blocks (testing)" },
     { "ip", "=a.b.c.d/bits[,gw]", NULL, "eth0 address" },
     { "net.drop", "=percent", NULL, "drop received packets at random" },
 };

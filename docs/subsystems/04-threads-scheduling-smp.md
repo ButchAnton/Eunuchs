@@ -94,7 +94,7 @@ The accessors in `percpu.h` are:
 | `fn`, `arg`, `exit_code`, `exit_wq` | Entry point, exit status, and the wait queue `kthread_join` sleeps on |
 | `wait_what`, `wait_obj` | What a sleeper waits for, shown by `ps` ("mutex", "sem", "sleep", "join", "start", "poll", or a wait queue name) |
 | `blocked_on`, `blocked_since`, `hung_reported` | Mutex wait tracking for deadlock detection and the hung-thread detector |
-| `wait_since`, `long_wait`, `hung_watch` | When the current wait-queue sleep began (set by `prepare_to_wait`, cleared by `finish_wait`); a wait that may last forever (a stopped job); report this kernel thread's waits anyway (tests) |
+| `wait_since`, `long_wait`, `wait_idle` | When the current wait-queue sleep began (set by `prepare_to_wait`, cleared by `finish_wait`); a wait that may last forever (a stopped job); a wait for work that may last forever (`wait_event_idle`, a kernel thread's idle loop) |
 | `soft_mark`, `soft_reported` | The thread's `runtime` when it last slept or returned to user mode, and whether this stretch was reported (soft-lockup detector) |
 | `nheld_mutex`, `held_mutex[MAX_HELD_MUTEX]` (8) | Mutexes held, innermost last (lockdep, `locks`) |
 | `cpu`, `bound_cpu`, `migrations` | Where it runs or last ran; pinned CPU or -1; migration count |
@@ -423,7 +423,7 @@ A CPU spinning on a spinlock parks from `ipi_poll`. A CPU with interrupts off th
 
 `hung_thread_check` runs once a second from cpu0's tick, and directly from tests. It only *tries* `sched_lock`; if the lock is busy, it waits for the next second. It looks for the first `T_SLEEPING` thread, not yet reported, that has waited longer than `hung_ticks` for either:
 - a mutex (`blocked_on` set, timed from `blocked_since`); or
-- a wait queue, uninterruptibly (timed from `wait_since`), when the thread belongs to a user process (or has `hung_watch`), is not in a timed sleep, and the wait is not a `long_wait`. Disk I/O, the log, semaphores and `join` all wait this way. Kernel threads idle on their queues indefinitely, and stopped or traced jobs (`signal.c`, `ptrace.c` set `long_wait`) may stay stopped forever, so neither counts.
+- a wait queue, uninterruptibly (timed from `wait_since`), when the thread (a user process's or a kernel thread) is not in a timed sleep and the wait is neither a `long_wait` nor a `wait_idle`. Disk I/O, the log, semaphores and `kthread_join` all wait this way. Stopped or traced jobs (`signal.c`, `ptrace.c` set `long_wait`) may stay stopped forever, and kernel threads waiting for work set `wait_idle` (`wait_event_idle`, or by hand around their own loop): `netd` waiting for packets, `kswapd` between runs, and `kinit` waiting for init or the user tests (`proc_wait_kernel`). So a kernel thread stuck on the disk, the log or a lock is reported like a process.
 
 For a mutex it reports "HUNG THREAD: N (name) has waited X ms for mutex 'm'", the owner and its lock site, the waiter's backtrace, and either the owner's backtrace (if it is not on a CPU) or "owner is running on cpuN". For a wait queue it reports "HUNG THREAD: N (name) has slept X ms on 'queue' (uninterruptible)" and the backtrace. All of this is printed while holding `sched_lock`, so the threads can't move. Each wait is reported once (`hung_reported`); `finish_wait` logs "finally woke" when a reported wait-queue sleep ends.
 
@@ -683,7 +683,7 @@ Each CPU records into its own ring, and the Perfetto export has one track per CP
 
 1. **Test-and-test-and-set or ticket spinlocks** — `spin_lock_irqsave` does an `amoswap` on every iteration. Spinning on a plain load first cuts coherence traffic; a ticket lock adds FIFO fairness. Keep `ipi_poll` in the loop. Impact: medium. Effort: small.
 2. **Soft-lockup detector** — Done: `softlockup=` (see How it works).
-3. **Extend the hung-thread detector beyond mutexes** — Done for uninterruptible wait-queue sleeps of user processes (disk I/O, the log, semaphores), with `long_wait` for stopped jobs. Kernel-thread waits could be added with a per-wait "may idle" flag. Impact: medium. Effort: small.
+3. **Extend the hung-thread detector beyond mutexes** — Done: uninterruptible wait-queue sleeps of user processes and kernel threads, with `long_wait` for stopped jobs and `wait_idle` for idle kernel threads.
 4. **Check held locks at thread exit** — Done, and on the return to user mode.
 5. **Fix the `start_cpu` failure path** — on `sbi_hart_start` failure or timeout, remove the idle thread from `all_threads`, free it and the overflow stack, and leave `cpus[id]` clean. Today a phantom "idle/N" appears in `ps`. Impact: low. Effort: small.
 6. **Cache-affine placement** — let `dequeue` prefer a thread whose `cpu` equals this CPU (for example, scan the first few entries), or add per-CPU queues with stealing. This reduces the migrations that `sched` reports. It would require revisiting the single-lock design. Impact: medium. Effort: large.

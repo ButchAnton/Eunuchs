@@ -878,6 +878,30 @@ static long tty_write(struct file *f, const void *buf, size_t n, bool user)
 
 /* ---- ioctl ---- */
 
+/* TCSETS: new modes (TCSETSF: discarding the input first). A partial line
+   being edited goes to the queue when canonical mode is turned off. */
+void tty_set_modes(struct tty *tty, const struct termios *t, bool flush)
+{
+    unsigned long flags = spin_lock_irqsave(&tty->lock);
+    if (flush)
+        flush_input(tty);
+    bool was_canon = tty->t.c_lflag & ICANON;
+    tty->t = *t;
+    if (was_canon && !(t->c_lflag & ICANON) && tty->line_len) {
+        for (int i = 0; i < tty->line_len; i++)      /* hand over a partial line */
+            q_push(tty, (u8)tty->line[i]);
+        tty->line_len = 0;
+    }
+    if (!(t->c_iflag & IXON) && tty->stopped) {
+        tty->stopped = false;
+        wake_up(&tty->owait);
+    }
+    spin_unlock_irqrestore(&tty->lock, flags);
+    wake_up(&tty->rwait);
+}
+
+void tty_get_modes(struct tty *tty, struct termios *t) { *t = tty->t; }
+
 static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
 {
     struct tty *tty = ftty(f);
@@ -894,22 +918,7 @@ static long tty_ioctl(struct file *f, unsigned long req, uintptr_t arg)
             return -EFAULT;
         if ((r = job_control(tty, SIGTTOU)))
             return r;
-        unsigned long flags = spin_lock_irqsave(&tty->lock);
-        if (req == TCSETSF)
-            flush_input(tty);
-        bool was_canon = tty->t.c_lflag & ICANON;
-        tty->t = t;
-        if (was_canon && !(t.c_lflag & ICANON) && tty->line_len) {
-            for (int i = 0; i < tty->line_len; i++)      /* hand over a partial line */
-                q_push(tty, (u8)tty->line[i]);
-            tty->line_len = 0;
-        }
-        if (!(t.c_iflag & IXON) && tty->stopped) {
-            tty->stopped = false;
-            wake_up(&tty->owait);
-        }
-        spin_unlock_irqrestore(&tty->lock, flags);
-        wake_up(&tty->rwait);
+        tty_set_modes(tty, &t, req == TCSETSF);
         return 0;
     }
     case TCSBRK:

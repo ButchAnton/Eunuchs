@@ -338,7 +338,7 @@ With `TOSTOP`, a background writer gets SIGTTOU (`job_control`). While output is
 | Request | Behavior |
 |---|---|
 | `TCGETS` | Copy `tty->t` out |
-| `TCSETS`, `TCSETSW`, `TCSETSF` | SIGTTOU check for background callers (allowed if they ignore or block it). Copy in; `TCSETSF` flushes input first. Leaving canonical mode with a partly edited line moves it into `q`; turning `IXON` off starts stopped output. Wake readers. |
+| `TCSETS`, `TCSETSW`, `TCSETSF` | SIGTTOU check for background callers (allowed if they ignore or block it). Copy in; `TCSETSF` flushes input first. Leaving canonical mode with a partly edited line moves it into `q`; turning `IXON` off starts stopped output. Wake readers. (The work is `tty_set_modes`, which the kernel tests call directly.) |
 | `TCSBRK` | 0 (output is never queued; no break on a virtual line) |
 | `TCXONC` | `TCOOFF`/`TCOON` stop or start output; `TCIOFF`/`TCION` send `VSTOP`/`VSTART` |
 | `TCFLSH` | Flush input |
@@ -752,7 +752,7 @@ View with `trace show` in the monitor, `eu-trace` in GDB, or a Perfetto export (
 3. **Per-request completion for block I/O** — Give each `blk_req` its own wait entry (or wake only the owner thread) instead of waking every waiter on `done_wq`. Reduces wakeups and context switches under concurrent I/O. Impact: medium. Effort: small.
 4. **Send `SIGHUP` to background jobs** — `TIOCSPGRP` and `TIOCSCTTY` are validated now; still to do: hang up background jobs too when the leader exits. Impact: medium. Effort: small.
 5. **Buffered, interrupt-driven UART output for the TTY** — Queue user output and drain it on the THR-empty interrupt, keeping polled output for printk and panics. Removes long interrupts-off windows during large writes. Impact: medium. Effort: medium.
-6. **Unit tests for the line discipline** — `KTEST`s that feed `tty_input` character sequences (erase, kill, word erase, `^D` placement, mode switches, queue overflow) and check `tty_read` results. The line accounting bug fixed earlier (H5 in IMPROVEMENTS.md) is the kind of thing they would catch. Impact: medium. Effort: small.
+6. **Unit tests for the line discipline** — Done: `kernel/tests/test_tty.c` drives a pty from a kernel test (erase, kill, word erase, `^V`, `^D` placement, mode switches, echo, the line limit). A full input queue can't be reached through a pty master, which waits for room.
 7. **Notification suppression and TX batching** — Negotiate `VIRTIO_F_EVENT_IDX` or honor `used->flags`, and avoid a kick per packet; reap TX completions without an interrupt per frame. Fewer VM exits under load. Impact: low. Effort: medium.
 8. **Scatter-gather and indirect descriptors for block requests** — Allow multi-segment buffers (respecting `seg_max`/`size_max`) so larger I/O and non-contiguous buffers (kernel stacks, user pages) work without the page-crossing panic. Impact: low. Effort: medium.
 9. **`/dev` nodes for every disk** — Generate whole-disk `diskN` entries from `blk_disk_count()` instead of the two fixed enum values, so disks 2 and 3 (which the driver already supports) can be read; partitions already get nodes. Impact: low. Effort: small.

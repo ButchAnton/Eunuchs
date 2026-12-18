@@ -11,6 +11,7 @@ Every stage fails if the kernel reported a hung thread or a soft lockup
 may run longer than --stage-limit seconds.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -100,13 +101,17 @@ class Console:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--qemu", required=True, help="QEMU command without the disk")
-    ap.add_argument("--image", required=True)
-    ap.add_argument("--mkfs", required=True)
+    listing = "--list" in sys.argv
+    ap.add_argument("--qemu", required=not listing, help="QEMU command without the disk")
+    ap.add_argument("--image", required=not listing)
+    ap.add_argument("--mkfs", required=not listing)
     ap.add_argument("--timeout", type=float, default=60, help="seconds a non-interactive boot may take")
     ap.add_argument("--stage-limit", type=float, default=900, help="seconds any one stage may take")
     ap.add_argument("--append", default="", help="extra kernel options for every boot")
-    ap.add_argument("--only", default="", help="run just these stages (comma-separated names)")
+    ap.add_argument("--only", default="", help="run just these stages (comma-separated names or "
+                    "shell patterns such as 'network*')")
+    ap.add_argument("--from", dest="start", default="", help="skip the stages before this one")
+    ap.add_argument("--list", action="store_true", help="print the stage names and exit")
     ap.add_argument("--programs", default=os.path.join(ROOT, "build", "user", "stripped"),
                     help="the programs in the image (to compare files copied out of it)")
     a = ap.parse_args()
@@ -116,7 +121,15 @@ def main():
     logs = os.path.join(build, "test-logs")
     os.makedirs(logs, exist_ok=True)
     img = os.path.join(build, "test-fs.img")
-    shutil.copyfile(a.image, img)
+    if a.list:
+        # Walk the scenario without running anything: every stage only
+        # prints its name. (The setup between stages copies images and so
+        # on, which is cheap; nothing boots.)
+        a.qemu, a.mkfs = "true", "true"
+        if not os.path.exists(img):
+            open(img, "wb").close()
+    else:
+        shutil.copyfile(a.image, img)
     disk = ["-global", "virtio-mmio.force-legacy=false",
             "-drive", "file=%s,if=none,format=raw,id=hd0" % img,
             "-device", "virtio-blk-device,drive=hd0"]
@@ -138,8 +151,46 @@ def main():
                 print("    " + line)
         return ok
 
+    only = [p.strip() for p in a.only.split(",") if p.strip()]
+    # With --only, a stage brings the stages it builds on (they run first,
+    # in their usual place): what it checks was left by them.
+    needs = {
+        "fsck after tests": ["kernel+user tests"],
+        "persistence": ["kernel+user tests"],
+        "fsck (committed log)": ["crash after commit"],
+        "recovery replays": ["crash after commit"],
+        "fsck after replay": ["recovery replays"],
+        "fsck (uncommitted)": ["crash before commit"],
+        "recovery discards": ["crash before commit"],
+        "fsck after stress": ["smp stress"],
+        "fsck after small log": ["small log"],
+        "host share, Mac side": ["host share (9p)"],
+    }
+
+    def matches(name):
+        return any(fnmatch.fnmatchcase(name, p) for p in only)
+    extra = set()
+    todo = [n for n in needs if matches(n)]
+    while todo:
+        for n in needs.get(todo.pop(), []):
+            if n not in extra:
+                extra.add(n)
+                todo.append(n)
+    started = [not a.start]
+    seen = []
+
     def skipped(name):
-        return a.only and name not in a.only.split(",")
+        """Is this stage left out (--only, --from)? With --list, every stage
+        is, after printing its name."""
+        seen.append(name)
+        if a.list:
+            print(name)
+            return True
+        if not started[0] and fnmatch.fnmatchcase(name, a.start):
+            started[0] = True
+        if not started[0]:
+            return True
+        return bool(only) and not matches(name) and name not in extra
 
     def stage(name, cmd, expect_rc=0, expect=(), forbid=(), check_kernel=True):
         if skipped(name):
@@ -157,7 +208,7 @@ def main():
         with open(log, "w") as f:
             f.write(out)
         problems = []
-        if rc != expect_rc:
+        if rc == "timeout" or (expect_rc is not None and rc != expect_rc):
             problems.append("exit status %s, expected %s" % (rc, expect_rc))
         problems += ["missing: %r" % m for m in expect if m not in out]
         problems += ["unexpected: %r" % m for m in forbid if m in out]
@@ -165,11 +216,21 @@ def main():
 
     qemu = shlex.split(a.qemu) + disk
 
-    def boot(name, opts, **kw):
-        return stage(name, qemu + ["-append", "panic=shutdown lockdep=panic %s %s" % (opts, a.append)], **kw)
+    def boot(name, opts, image=None, **kw):
+        cmd = qemu
+        if image:
+            cmd = [arg.replace("file=%s," % img, "file=%s," % image) for arg in qemu]
+        return stage(name, cmd + ["-append", "panic=shutdown lockdep=panic %s %s" % (opts, a.append)], **kw)
 
-    def fsck(name, **kw):
-        return stage(name, [a.mkfs, "--check", img], **kw)
+    def fsck(name, image=None, **kw):
+        return stage(name, [a.mkfs, "--check", image or img], **kw)
+
+    def scratch(name):
+        """A copy of the shared image for a stage that may damage it."""
+        path = os.path.join(build, name)
+        if not a.list:
+            shutil.copyfile(img, path)
+        return path
 
     def interactive(name, steps, extra=(), image=None, append="", single=False):
         """steps: (send, expect[, prompt[, timeout]]) tuples. send is a command
@@ -439,7 +500,8 @@ def main():
         bulk_to_guest(con, ports, 128 << 10)    # QEMU's TCP is the sender here: keep it short
         cmd(con, "netstat -s", "dropped on purpose")
 
-    print("Eunuchs test scenario (logs in build/test-logs):")
+    if not a.list:
+        print("Eunuchs test scenario (logs in build/test-logs):")
     boot("kernel+user tests", "ktest utest tracedump=build/ktest-trace.bin",
          expect=["KTEST RESULT: PASS", "UTEST RESULT: PASS"], forbid=["filesystem error"],
          check_kernel=False)    # (its detector tests report a hung thread and a soft lockup)
@@ -464,6 +526,52 @@ def main():
     boot("smp stress", "utest=stress", expect=["STRESS RESULT: PASS", "UTEST RESULT: PASS"],
          forbid=["LOCKDEP", "HUNG THREAD", "filesystem error"])
     fsck("fsck after stress", expect=["clean"], forbid=["note: log holds"])
+    # The same load with the log cut to one operation's worth (fs.logsize=):
+    # operations queue for log space and every few blocks make a commit.
+    smallimg = scratch("test-smalllog.img")
+    boot("small log", "fs.logsize=1 utest=stress", image=smallimg,
+         expect=["of the 64 log blocks (fs.logsize=)", "STRESS RESULT: PASS", "UTEST RESULT: PASS"],
+         forbid=["LOCKDEP", "filesystem error"])
+    fsck("fsck after small log", image=smallimg, expect=["clean"], forbid=["note: log holds"])
+    # Boot-wide fault injection: every user process but init sees failed
+    # allocations and disk I/O from boot on while the stress load runs. The
+    # load may fail; the kernel must not panic, hang or leak a lock, and must
+    # get to the end.
+    # (Disk reads don't fail, or few programs could even start; writes do,
+    # and the first failed commit makes the filesystem read-only. A boot
+    # whose utests can't even start is tried again.)
+    def faultboot(name, opts, tries=4):
+        if skipped(name):
+            return
+        t0 = time.time()
+        logpath = os.path.join(logs, name + ".log")
+        problems, ran = [], False
+        with open(logpath, "w") as log:
+            for attempt in range(tries):
+                image = scratch("test-faultboot.img")
+                cmd = [arg.replace("file=%s," % img, "file=%s," % image) for arg in qemu]
+                cmd += ["-append", "panic=shutdown lockdep=panic %s %s" % (opts, a.append)]
+                try:
+                    out = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT,
+                                         timeout=min(a.timeout, a.stage_limit)).stdout
+                    out = out.decode("utf-8", "replace")
+                except subprocess.TimeoutExpired as e:
+                    out = (e.stdout or b"").decode("utf-8", "replace") + "\n*** TIMEOUT\n"
+                    subprocess.run(["pkill", "-f", image], stderr=subprocess.DEVNULL)
+                    problems.append("timeout")
+                log.write("=== boot %d\n%s" % (attempt + 1, out))
+                problems += ["%r" % m for m in ("KERNEL PANIC", "LOCKDEP") if m in out]
+                if "user tests finished with status" not in out and "timeout" not in problems:
+                    problems.append("the boot did not get to the end")
+                if problems or "FAULT LOAD RAN" in out:
+                    ran = "FAULT LOAD RAN" in out
+                    break
+        if not problems and not ran:
+            problems.append("the load never started in %d boots" % tries)
+        finish(name, t0, problems, logpath)
+
+    faultboot("boot-wide faults", "kmalloc.fail=1 page.fail=1 blkw.fail=5 utest=faultload:5", tries=10)
 
     # Swapping: on a 64 MiB machine, a program uses 80 MiB, forks, and checks
     # every word in both processes (user/bin/memhog.c); the pages that don't
@@ -1086,8 +1194,7 @@ def main():
     # read-only (fs.errors=remount-ro): each round with disk errors ends
     # with mount -o remount,rw /, and a run with every disk write failing
     # checks the read-only state itself.
-    faultimg = os.path.join(build, "test-fault.img")
-    shutil.copyfile(img, faultimg)
+    faultimg = scratch("test-fault.img")
     work = ("i=0; while [ $i -lt 30 ]; do echo data$i > /tmp/ft$i; cat /tmp/ft$i /etc/passwd > /dev/null;"
             " ls -l /bin > /dev/null; i=$((i+1)); done; rm -f /tmp/ft*")
     def rounds(opts, name):
@@ -1471,8 +1578,17 @@ def main():
         sshimg = os.path.join(build, "test-ssh.img")
         shutil.copyfile(img, sshimg)
         network("ssh", "", ssh_interop, image=sshimg)
-    else:
+    elif not skipped("ssh"):
         print("  %-22s skipped (no ssh on this Mac)" % "ssh", flush=True)
+
+    if a.list:
+        return 0
+    if not started[0]:
+        print("no stage is called %r (see --list)" % a.start)
+        return 2
+    if only and not results:
+        print("no stage matches %r (see --list)" % a.only)
+        return 2
 
     trace = os.path.join(build, "ktest-trace.bin")
     if os.path.exists(trace):

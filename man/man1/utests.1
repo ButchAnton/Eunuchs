@@ -5,11 +5,14 @@ utests \- the user-space test suite
 .B utests
 .br
 .B utests
+.BI only: prefix\fR[\fB,\fIprefix\fR]...
+.br
+.B utests
 .I mode
 .SH DESCRIPTION
 Without arguments,
 .B utests
-runs 49 tests of the system as a program sees it: processes, exec,
+runs 58 tests of the system as a program sees it: processes, exec,
 copy-on-write, memory mapping, faults and signals, pipes, files,
 directories, links, the terminal, permissions, time, sockets,
 .BR poll ,
@@ -47,6 +50,16 @@ and
 and files in
 .IR /tmp .
 .PP
+With
+.BI only: prefix ,
+it runs only the tests whose names start with a
+.I prefix
+(several may be given, separated by commas), and does not write
+.IR /persist.txt .
+The boot option
+.B utest=only:malloc,regex
+runs it so.
+.PP
 With a
 .IR mode ,
 it runs one scenario of the test suite instead, and prints its
@@ -75,6 +88,22 @@ Run
 .I seconds
 (default 8); see
 .BR stress (1).
+.TP
+.BR faultload [ :\fIseconds\fP ]
+The same load (default 5 seconds) for a boot with fault injection
+.RB ( kmalloc.fail= ,
+.BR page.fail= ,
+.BR blkw.fail= ;
+see
+.BR bootparam (7)):
+it tries again while
+.B fork
+or
+.B exec
+fails, prints
+.BR "FAULT LOAD RAN" ,
+and passes whatever the load reports; the test is that the kernel
+survives.
 .SH FILES
 .TP
 .I /persist.txt

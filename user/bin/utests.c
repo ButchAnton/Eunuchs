@@ -2457,6 +2457,20 @@ static int scenario(const char *mode)
         char *secs = mode[6] == ':' ? (char *)mode + 7 : "8";
         char *argv[] = { "/bin/stress", "-j", "8", "-t", secs, NULL };
         ok = run(argv) == 0;
+    } else if (!strncmp(mode, "faultload", 9)) {
+        /* faultload[:seconds]: the stress load under boot-wide fault
+           injection. Its exec may fail (try again); what it reports doesn't
+           matter, only that it ran and the kernel survived. */
+        char *secs = mode[9] == ':' ? (char *)mode + 10 : "5";
+        char *argv[] = { "/bin/stress", "-j", "8", "-t", secs, NULL };
+        int st = -1, started = 0;
+        for (int i = 0; i < 20 && !started; i++) {
+            st = run(argv);             /* (-1: fork failed; 127: exec failed) */
+            started = st != -1 && !(WIFEXITED(st) && WEXITSTATUS(st) == 127);
+        }
+        if (started)
+            printf("FAULT LOAD RAN (status %#x)\n", st);
+        return 0;
     } else {
         printf("unknown mode %s\n", mode);
         ok = 0;
@@ -2465,13 +2479,42 @@ static int scenario(const char *mode)
     return !ok;
 }
 
+/* utests [only:PREFIX[,PREFIX...] | SCENARIO]: all the tests, those whose
+   names start with a PREFIX (as ktest=PREFIX), or one scenario. */
+static int selected(const char *name, const char *only)
+{
+    if (!only)
+        return 1;
+    for (const char *p = only; *p; ) {
+        size_t n = strcspn(p, ",");
+        if (n && !strncmp(name, p, n))
+            return 1;
+        p += n + (p[n] == ',');
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc > 1)
+    const char *only = NULL;
+    if (argc > 1 && !strncmp(argv[1], "only:", 5))
+        only = argv[1] + 5;
+    else if (argc > 1)
         return scenario(argv[1]);
-    int n = sizeof(tests) / sizeof(tests[0]);
-    printf("utests: %d tests\n", n);
-    for (int i = 0; i < n; i++) {
+    int total = sizeof(tests) / sizeof(tests[0]), n = 0;
+    for (int i = 0; i < total; i++)
+        n += selected(tests[i].name, only);
+    if (only)
+        printf("utests: %d of %d tests (only %s)\n", n, total, only);
+    else
+        printf("utests: %d tests\n", n);
+    if (!n) {
+        printf("no test name starts with %s\nUTEST RESULT: FAIL\n", only);
+        return 1;
+    }
+    for (int i = 0; i < total; i++) {
+        if (!selected(tests[i].name, only))
+            continue;
         test_failed = 0;
         printf("[ RUN      ] %s\n", tests[i].name);
         dbg_mark(tests[i].name);
@@ -2479,7 +2522,8 @@ int main(int argc, char **argv)
         printf("%s %s\n", test_failed ? "[  FAILED  ]" : "[       OK ]", tests[i].name);
         failures += test_failed;
     }
-    write_file("/persist.txt", "survives reboots", O_TRUNC);
+    if (!only)
+        write_file("/persist.txt", "survives reboots", O_TRUNC);
     printf("%d tests, %d passed, %d failed\n", n, n - failures, failures);
     printf("UTEST RESULT: %s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

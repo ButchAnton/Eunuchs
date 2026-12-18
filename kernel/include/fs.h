@@ -264,6 +264,9 @@ void tty_input_end(void);           /* after a burst of input from the UART */
 void tty_query_size(void);          /* ask the terminal for its size (boot) */
 struct tty *tty_console(void);
 int tty_fg_pgrp(struct tty *tty);
+struct termios;
+void tty_set_modes(struct tty *tty, const struct termios *t, bool flush);
+void tty_get_modes(struct tty *tty, struct termios *t);
 void tty_set_ctty(struct proc *p);
 void tty_session_exit(struct proc *leader);
 void tty_print(int (*print)(const char *fmt, ...));

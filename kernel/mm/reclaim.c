@@ -214,6 +214,7 @@ static void kswapd_main(void *arg)
     bool stuck = false;                 /* the last run freed nothing */
     for (;;) {
         struct wait_entry we = { .t = current, .queued = false };
+        current->wait_idle = true;
         prepare_to_wait(&kswapd_wq, &we);
         /* asleep until woken or the next writeback; at most a second, as
            kernel allocations don't wake us; after a fruitless run, a pause
@@ -221,6 +222,7 @@ static void kswapd_main(void *arg)
         if (stuck || (!kswapd_wanted && pmm_free_pages() >= low_wm))
             schedule_until(MIN(next_writeback, rdtime() + ms_to_rdtime(stuck ? 20 : 1000)));
         finish_wait(&kswapd_wq, &we);
+        current->wait_idle = false;
         kswapd_wanted = false;
 
         stuck = false;

@@ -823,10 +823,12 @@ u64 hung_set_threshold_ms(u64 ms)
 /*
  * Once a second (cpu0's tick): report threads that have waited longer than
  * hung=<seconds> (default 30, 0 = off) for a mutex, or in an uninterruptible
- * wait-queue sleep (disk I/O, the log, a semaphore) of a user process. That
- * is almost always a lost unlock or wakeup, or a deadlock the cycle check
- * can't see (e.g. through a wait queue). Kernel threads idle on their wait
- * queues and stopped jobs wait as long as they like, so they don't count.
+ * wait-queue sleep (disk I/O, the log, a semaphore, a thread to exit), of a
+ * user process or a kernel thread. That is almost always a lost unlock or
+ * wakeup, or a deadlock the cycle check can't see (e.g. through a wait
+ * queue). Waits that may last forever don't count: a kernel thread waiting
+ * for work (wait_idle: netd, kswapd, kinit), a stopped job (long_wait), and
+ * sleeps with a deadline.
  * Each wait is reported once, with the waiter's backtrace (and the mutex
  * owner's).
  */
@@ -837,7 +839,7 @@ static bool hung_wait(struct thread *t, u64 now)
     /* blocked_since and wait_since are set without sched_lock: they may be newer than `now`. */
     u64 since = t->blocked_on ? t->blocked_since : t->wait_since;
     if (!t->blocked_on && (!since || t->interruptible || t->on_sleepq || t->long_wait ||
-                           !(t->proc || t->hung_watch)))
+                           t->wait_idle))
         return false;
     return now > since && now - since > hung_ticks;
 }

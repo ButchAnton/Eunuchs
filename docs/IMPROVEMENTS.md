@@ -119,6 +119,11 @@ The stale statements in `docs/` were fixed during the review; the comments in th
   - The `fork` wrapper flushes every stdio stream first, so buffered output is not written twice.
   - Regular expressions without back-references are compiled to a Pike VM: POSIX leftmost-longest matching (`a|ab` on `ab` is `ab`) in time linear in the subject, with no step limit or deep recursion; patterns like `(a*)*b` or `(x+x+)+y` no longer blow up. A program over 10,000 instructions is refused with `REG_ESPACE`. Back-references still backtrack.
   - `grep` is rewritten on the libc regex and stdio: `-E`, `-F`, `-G`, repeatable `-e`, `-w`, `-x`, `-l`, `-o`, `-H`, `-h`, lines of any length. `head` reads through stdio, and the pager's `/` and `?` searches are extended regular expressions.
+- **The rest of the test infrastructure (section 2, items 7, 12, 14 and 15).**
+  - Line-discipline tests: `kernel/tests/test_tty.c` drives a pty from kernel tests (erase, kill, word erase, `^V`, `^D` placement, switching canonical mode with a partial line, echo, the 1023-byte line limit); `TCSETS`'s work moved to `tty_set_modes` for them.
+  - Test selection: `run_tests.py --only` takes shell patterns and brings the stages a stage needs (`persistence` brings `kernel+user tests`), `--from` starts at a stage and `--list` prints them (`TEST_ONLY`, `TEST_FROM`, `make test-list`); `utest=only:PREFIX,...` runs some user tests, and `ktest=` takes several prefixes.
+  - The hung-thread detector watches kernel threads' uninterruptible waits too; only waits for work (`wait_event_idle`: netd, kswapd, kinit) are left alone.
+  - `fs.logsize=` makes the efs log smaller, and a `small log` stage runs the stress load with one operation's worth of log; a `boot-wide faults` stage runs it with `kmalloc.fail`, `page.fail` and `blkw.fail` from boot (so `make ci` does too). Its first runs found `pipe_create` panicking when a file allocation failed.
 
 ## 2. Top recommendations
 
@@ -134,7 +139,7 @@ Ranked by value for effort. The first group is mostly small fixes for the bugs a
 | 4 | Make double frees of coalesced pages detectable (poison and flag every page of a free block): done, see 1.6 | H | S | C1 |
 | 5 | Limit the uaccess retry to `copy_*_user` instructions (a separate exception table or flag): done, see 1.6 | H | S | H2 |
 | 6 | Fix `strace_enter` bounds; clear `overflow_sp` after reporting: done, see 1.6 | H | S | S5, H4 |
-| 7 | Line-discipline unit tests (`KTEST`s feeding `tty_input`), now that the accounting is fixed | M | S | |
+| 7 | Line-discipline unit tests (`KTEST`s feeding `tty_input`): done, see 1.6 | M | S | |
 | 8 | Fix netd's lost kick (check for work after `prepare_to_wait`, under the lock): done, see 1.6 | H | S | H3 |
 | 9 | Fix the inode reuse race and the `vfs_read_all` use-after-free; take `alloc_lock`: done, see 1.6 | H | S | C2–C4 |
 | 10 | No allocation in monitor paths (preallocate, or refuse while the world is stopped): done, see 1.6 | H | S | H6 |
@@ -144,10 +149,10 @@ Ranked by value for effort. The first group is mostly small fixes for the bugs a
 | Rank | Improvement | Impact | Effort |
 |---:|---|:-:|:-:|
 | 11 | Turn hangs into failures: done, see 1.6 | H | S |
-| 12 | Stage and test selection: `run_tests.py --only/--from/--list`, `utest=only:<prefix>`, let `APPEND` override stage options (done: `--only`, `APPEND`) | H | M |
+| 12 | Stage and test selection: `run_tests.py --only/--from/--list`, `utest=only:<prefix>`, let `APPEND` override stage options: done, see 1.6 | H | M |
 | 13 | Propagate I/O errors through the buffer cache and log; add virtio flushes and a per-file `fsync`: done, see 1.6 | H | M |
-| 14 | Wider deadlock detection: done, see 1.6 (kernel threads' own wait-queue sleeps are still not watched) | H | M |
-| 15 | Fault injection for allocations and the disk: done, see 1.6 (log size and `make ci` runs with boot-wide failures still to do) | M | M |
+| 14 | Wider deadlock detection: done, see 1.6 | H | M |
+| 15 | Fault injection for allocations and the disk, a small log, boot-wide failures in `make ci`: done, see 1.6 | M | M |
 | 16 | Machine-readable test results and `make gdb-check`: done, see 1.6 | M | S |
 
 **Extend:**
@@ -248,7 +253,6 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - virtqueue config generation, reset wait (M/S).
 - Per-request block completion (M/S).
 - Interrupt-driven, buffered UART output (M/M).
-- Line-discipline ktests (M/S).
 - Smaller items: `/dev/diskN` for every disk; `EVENT_IDX` and batched kicks; scatter-gather I/O; a driver registry.
 
 ### [Networking](subsystems/08-networking.md#potential-improvements)
@@ -302,8 +306,6 @@ Condensed. Each document's last section has the detail, code locations and reaso
 ### [Build and testing](subsystems/11-build-and-testing.md#potential-improvements)
 - eudisk: keep hard links whose first name `copy` skipped; repair a damaged primary GPT from the backup; a stricter in-use check than matching QEMU's `file=` argument; save only on success in `put`; manifest paths with spaces; valid JSON for non-UTF-8 names; one place for the kernel banner key (M/S).
 - The kernel and eboot: honour more than the four fixed partition names (a mount table), and let eboot use the backup GPT too (L/S).
-- Stage selection (H/M).
-- A per-test `utest` filter (M/S).
 - An fsck after the interactive and network stages (M/S).
 - A cleanup-aware `KT_ASSERT` (M/S).
 - A test stage with a second (home) disk (M/S).

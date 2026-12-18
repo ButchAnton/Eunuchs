@@ -333,7 +333,6 @@ static volatile int hung_wq_go;
 static void hung_wq_sleeper(void *arg)
 {
     (void)arg;
-    current->hung_watch = true;         /* a kernel thread: report it anyway */
     __atomic_store_n(&hung_waiting, 1, __ATOMIC_RELEASE);
     wait_event(&hung_wq, hung_wq_go);
 }
@@ -355,6 +354,35 @@ KTEST(hung_thread_detector_reports_uninterruptible_waits)
     }
     KT_EXPECT(t->blocked_on == NULL);
     KT_EXPECT(t->hung_reported);
+    hung_wq_go = 1;
+    wake_up(&hung_wq);
+    kthread_join(t);
+    hung_set_threshold_ms(old);
+}
+
+static void idle_wq_sleeper(void *arg)
+{
+    (void)arg;
+    __atomic_store_n(&hung_waiting, 1, __ATOMIC_RELEASE);
+    wait_event_idle(&hung_wq, hung_wq_go);
+}
+
+KTEST(hung_thread_detector_ignores_idle_waits)
+{
+    waitqueue_init(&hung_wq, "kt-idle-wq");
+    u64 old = hung_set_threshold_ms(50);
+    hung_waiting = 0;
+    hung_wq_go = 0;
+    struct thread *t = kthread_create("kt-idle-wq", idle_wq_sleeper, NULL);
+    KT_ASSERT(t != NULL);
+    KT_EXPECT(wait_for(&hung_waiting, 1, 1000));
+    sleep_ms(150);
+    for (int i = 0; i < 20; i++) {
+        hung_thread_check();
+        sleep_ms(2);
+    }
+    KT_EXPECT(t->wait_idle);
+    KT_EXPECT(!t->hung_reported);
     hung_wq_go = 1;
     wake_up(&hung_wq);
     kthread_join(t);

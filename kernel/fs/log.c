@@ -61,6 +61,7 @@ struct efs_log {
     spinlock_t lock;
     struct super_block *sb;
     u32 opmax;                  /* blocks reserved per operation */
+    u32 size;                   /* log blocks used: EFS_LOGSIZE, or fewer (fs.logsize=) */
     bool warned;
     struct waitqueue wq;
     u32 disk;
@@ -247,6 +248,16 @@ struct efs_log *log_create(struct super_block *sb, const struct efs_super *esb)
                 "the %d-block log\n", bitmap, EFS_LOGSIZE);
         log->opmax = EFS_LOGSIZE;
     }
+    /* fs.logsize=N uses only N of the log's blocks (at least one operation's
+       worth): operations wait for room and commits come often, which tests
+       the paths a full log takes. */
+    log->size = EFS_LOGSIZE;
+    const char *ls = cmdline_get("fs.logsize");
+    if (ls && *ls) {
+        u32 n = (u32)kstrtoul(ls, NULL, 0);
+        log->size = MAX(MIN(n, (u32)EFS_LOGSIZE), log->opmax);
+        pr_info("efs: using %u of the %d log blocks (fs.logsize=)\n", log->size, EFS_LOGSIZE);
+    }
     waitqueue_init(&log->wq, "log-space");
     log->disk = sb->disk;
     log->start = esb->logstart;
@@ -291,7 +302,7 @@ void log_begin(struct efs_log *log)
     for (;;) {
         unsigned long flags = spin_lock_irqsave(&log->lock);
         if (!log->committing && !log->syncing &&
-            log->n + (log->outstanding + 1) * log->opmax <= EFS_LOGSIZE) {
+            log->n + (log->outstanding + 1) * log->opmax <= log->size) {
             log->outstanding++;
             spin_unlock_irqrestore(&log->lock, flags);
             return;
@@ -299,7 +310,7 @@ void log_begin(struct efs_log *log)
         spin_unlock_irqrestore(&log->lock, flags);
         t->wait_what = "log space";
         wait_event(&log->wq, !log->committing && !log->syncing &&
-                   log->n + (log->outstanding + 1) * log->opmax <= EFS_LOGSIZE);
+                   log->n + (log->outstanding + 1) * log->opmax <= log->size);
     }
 }
 
@@ -399,7 +410,7 @@ void log_write(struct efs_log *log, struct buf *b)
         if (log->blocks[i] == b->blockno)
             break;                          /* absorbed: already in this transaction */
     if (i == log->n) {
-        if (log->n >= EFS_LOGSIZE) {
+        if (log->n >= EFS_LOGSIZE) {        /* (the reservation is log->size; this is the array) */
             spin_unlock_irqrestore(&log->lock, flags);
             panic("transaction too big: %u blocks (an operation exceeded its %u?)",
                   log->n, log->opmax);
@@ -423,12 +434,13 @@ void log_print(struct efs_log *log, print_fn print)
 {
     u64 tb = platform.timebase;
     print("  log: %lu commits (seq %lu), %lu blocks logged, %lu absorbed, largest %lu, "
-          "avg commit %lu us; %d ops in progress, %u blocks pending; recovered %lu at mount%s\n",
+          "avg commit %lu us; %d ops in progress, %u blocks pending; recovered %lu at mount%s%s\n",
           (unsigned long)log->commits, (unsigned long)log->seq, (unsigned long)log->logged,
           (unsigned long)log->absorbed, (unsigned long)log->max_n,
           (unsigned long)(log->commits ? log->commit_ticks * 1000000 / tb / log->commits : 0),
           log->outstanding, log->n, (unsigned long)log->recovered,
-          log->crash_at ? "; fs.crash armed" : "");
+          log->crash_at ? "; fs.crash armed" : "",
+          log->size < EFS_LOGSIZE ? "; small log (fs.logsize=)" : "");
 }
 
 void log_destroy(struct efs_log *log)

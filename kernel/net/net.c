@@ -165,11 +165,13 @@ static void netd(void *arg)
     bool timers = false;
     for (;;) {
         struct wait_entry we = { .t = current, .queued = false };
+        current->wait_idle = true;          /* (waiting for packets: not hung) */
         prepare_to_wait(&netd_wq, &we);
         bool kicked = __atomic_exchange_n(&netd_kicked, false, __ATOMIC_ACQUIRE);
         if (!kicked && list_empty(&rxq))
             schedule_until(timers ? rdtime() + ms_to_rdtime(10) : 0);
         finish_wait(&netd_wq, &we);
+        current->wait_idle = false;
 
         mutex_lock(&net_lock);
         struct netbuf *nb;
