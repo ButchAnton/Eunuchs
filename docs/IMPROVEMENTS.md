@@ -114,6 +114,11 @@ The stale statements in `docs/` were fixed during the review; the comments in th
   - `fsync` waits only for the transaction that last changed the file (`dirty_seq` per inode), reports lost writes with `EIO` once per open file, and sends `Tfsync` on 9P shares; `sync FILE...` fsyncs files.
   - `efs_alloc_inode` gives the inode back when `iget` fails (it leaked an orphan), and a write-only disk fault point (`blkw.fail=`, `fault -w`) makes write errors without read errors.
   - The fault-injection stage's workload wrote to `/root`, which the image lacks, so it never wrote a file; it uses `/tmp` now, which is how it found the last two bugs, and it checks the read-only states.
+- **C library hardening (section 2, item 19).**
+  - `malloc` checks a tail canary (at least 8 bytes of `0xfd` after the size asked for) in `free` and `realloc`, checks the `0x6b` poison when a freed block is handed out again (reporting the offset of a write after free), and keeps freed blocks in a FIFO quarantine (64 blocks or 256 KiB) before reuse; `MALLOC_CHECK_=0` turns these off. `realloc` shrinks in place.
+  - The `fork` wrapper flushes every stdio stream first, so buffered output is not written twice.
+  - Regular expressions without back-references are compiled to a Pike VM: POSIX leftmost-longest matching (`a|ab` on `ab` is `ab`) in time linear in the subject, with no step limit or deep recursion; patterns like `(a*)*b` or `(x+x+)+y` no longer blow up. A program over 10,000 instructions is refused with `REG_ESPACE`. Back-references still backtrack.
+  - `grep` is rewritten on the libc regex and stdio: `-E`, `-F`, `-G`, repeatable `-e`, `-w`, `-x`, `-l`, `-o`, `-H`, `-h`, lines of any length. `head` reads through stdio, and the pager's `/` and `?` searches are extended regular expressions.
 
 ## 2. Top recommendations
 
@@ -151,7 +156,7 @@ Ranked by value for effort. The first group is mostly small fixes for the bugs a
 |---:|---|:-:|:-:|
 | 17 | Shell: regular expressions for `[[ =~ ]]`, extended globbing and glob qualifiers | M | M |
 | 18 | TCP: NewReno fast recovery, delayed ACKs and Nagle, window scaling with configurable buffers | M | M |
-| 19 | User-space C library: malloc with checked poison, canaries and delayed reuse; flush before `fork`; POSIX leftmost-longest regex; `grep -E` on the libc regex | H | M |
+| 19 | User-space C library: malloc with checked poison, canaries and delayed reuse; flush before `fork`; POSIX leftmost-longest regex; `grep -E` on the libc regex: done, see 1.6 | H | M |
 | 20 | Scheduler: per-CPU run queues, or at least last-CPU affinity; split `sched_lock`; ticket spinlocks | M | L |
 
 ## 3. Cross-cutting themes
@@ -265,11 +270,7 @@ Condensed. Each document's last section has the detail, code locations and reaso
 - Smaller items: full trace dumps while stopped; semihosting in replays; a sorted symbol index.
 
 ### [User space](subsystems/10-user-space.md#potential-improvements)
-- A malloc with real checks: delayed reuse, checked poison, canaries (H/M).
-- Flush stdio before `fork` (M/S).
-- `grep` and `head` on stdio, and `regcomp` in `grep` (`-E`, `-F`) and the pager (M/S).
 - Payne–Hanek argument reduction for `sin`/`cos`/`tan` of huge arguments (L/S).
-- POSIX leftmost-longest regular expressions without a step limit (M/M).
 - Harden `httpd` (M/S).
 - The editor:
   - macros, `.` and `:normal` through the `:` and `/` prompts; ranges in `:w` and `:w !cmd` (M/S);

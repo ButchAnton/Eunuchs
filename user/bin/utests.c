@@ -147,6 +147,121 @@ static void t_malloc(void)
     free(big);
 }
 
+/* Run fn in a child with its stderr in a pipe: the exit status, and what
+   it wrote (up to n - 1 bytes) in out. */
+static int child_stderr(void (*fn)(void), char *out, size_t n)
+{
+    int p[2];
+    if (pipe(p))
+        return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(p[1], 2);
+        close(p[0]);
+        fn();
+        _exit(0);
+    }
+    close(p[1]);
+    size_t len = 0;
+    long r;
+    while (len + 1 < n && (r = read(p[0], out + len, n - 1 - len)) > 0)
+        len += r;
+    out[len] = 0;
+    close(p[0]);
+    int st = -1;
+    waitpid(pid, &st, 0);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static void overrun(void)
+{
+    char *volatile p = malloc(10);
+    p[10] = 'x';                        /* one past the end */
+    free(p);
+}
+
+static void use_after_free(void)
+{
+    char *volatile p = malloc(100);
+    free(p);
+    p[40] = 'x';
+    for (int i = 0; i < 100; i++)       /* push it out of the quarantine */
+        free(malloc(16));
+    void *v[200];
+    for (int i = 0; i < 200; i++)
+        v[i] = malloc(100);
+    (void)v;
+}
+
+static void double_free(void)
+{
+    char *volatile p = malloc(32);
+    free(p);
+    free(p);
+}
+
+static void realloc_overrun(void)
+{
+    char *volatile p = malloc(20);
+    memset(p, 'a', 24);                 /* 4 bytes too many */
+    p = realloc(p, 4000);
+}
+
+/* malloc's checks: a write past the end, a write after free and a double
+   free each end the program with status 134 and say what happened; freed
+   memory is not handed out again at once (quarantine); realloc keeps the
+   data and a fresh canary. */
+static void t_malloc_checks(void)
+{
+    char msg[256];
+    CHECK(child_stderr(overrun, msg, sizeof(msg)) == 134 && strstr(msg, "write past the end") &&
+          strstr(msg, "10-byte block") && strstr(msg, "byte 0 after"));
+    CHECK(child_stderr(use_after_free, msg, sizeof(msg)) == 134 &&
+          strstr(msg, "write after free at byte 40"));
+    CHECK(child_stderr(double_free, msg, sizeof(msg)) == 134 && strstr(msg, "double free"));
+    CHECK(child_stderr(realloc_overrun, msg, sizeof(msg)) == 134 && strstr(msg, "realloc"));
+
+    char *a = malloc(48);
+    free(a);
+    char *b = malloc(48);
+    CHECK(b != a);                      /* a waits in the quarantine */
+    memset(b, 'q', 48);
+    char *c = realloc(b, 40);           /* shrinks in place */
+    CHECK(c == b && c[39] == 'q');
+    c = realloc(c, 5000);
+    CHECK(c && c[0] == 'q' && c[39] == 'q');
+    free(c);
+}
+
+/* fork flushes stdio first: output buffered before it is written once, not
+   again by the child's exit. */
+static void t_fork_flushes_stdio(void)
+{
+    int p[2];
+    CHECK(pipe(p) == 0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(p[1], 1);
+        close(p[0]);
+        printf("once");                 /* buffered: stdout is a pipe */
+        pid_t g = fork();
+        if (g == 0)
+            exit(0);                    /* exit flushes stdio */
+        waitpid(g, 0, 0);
+        exit(0);
+    }
+    close(p[1]);
+    char buf[32];
+    size_t len = 0;
+    long r;
+    while (len < sizeof(buf) - 1 && (r = read(p[0], buf + len, sizeof(buf) - 1 - len)) > 0)
+        len += r;
+    buf[len] = 0;
+    close(p[0]);
+    waitpid(pid, 0, 0);
+    CHECK(!strcmp(buf, "once"));
+}
+
 static void t_mmap(void)
 {
     size_t len = 256 * 1024;
@@ -1913,6 +2028,39 @@ static void t_regex(void)
     CHECK(regcomp(&re, "[ab", 0) == REG_EBRACK);
     CHECK(regcomp(&re, "[[:al:]]", 0) == REG_ECTYPE);      /* class names are exact */
     CHECK(rx("[[:alpha:]]+", E, "12ab3", 2, 4, -2, 0));
+
+    /* leftmost-longest: the longest match at the earliest start */
+    CHECK(rx("a|ab", E, "xabc", 1, 3, -2, 0));
+    CHECK(rx("(wee|week)(knights|night)", E, "weeknights", 0, 10, 0, 3));
+    CHECK(rx("x*|xxxy", E, "xxxy", 0, 4, -2, 0));
+    CHECK(rx("(a|b)*c|(a|ab)*c", E, "abc", 0, 3, 1, 2));
+    CHECK(rx("\\(a*\\)*b", 0, "aab", 0, 3, -2, 0));
+    CHECK(rx("(a*)+", E, "-", 0, 0, -2, 0));
+    CHECK(rx("^$", 0, "", 0, 0, -2, 0));
+    CHECK(rx("b$", REG_NEWLINE, "ab\ncd", 1, 2, -2, 0));
+    CHECK(rx("^c", REG_NEWLINE, "ab\ncd", 3, 4, -2, 0));
+    CHECK(rx("a{3}", E, "aaaa", 0, 3, -2, 0));
+    CHECK(rx("a{2,}b", E, "xaaab", 1, 5, -2, 0));
+    CHECK(rx("(x)?y", E, "y", 0, 1, -1, -1));       /* an unused group is -1 */
+
+    /* no exponential blow-up and no step limit: these used to backtrack for
+       ages (or give up) and must answer at once */
+    char many[64];
+    memset(many, 'a', 40);
+    many[40] = 0;
+    CHECK(rx("(a*)*b", E, many, -1, 0, 0, 0));
+    CHECK(rx("(a|aa)+$", E, many, 0, 40, -2, 0));
+    CHECK(rx("(x+x+)+y", E, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", -1, 0, 0, 0));
+
+    /* REG_STARTEND and REG_NOTBOL, as grep -o uses them */
+    regmatch_t m = { 2, 6 };
+    CHECK(regcomp(&re, "^ab", 0) == 0);
+    CHECK(regexec(&re, "xxabab", 1, &m, REG_STARTEND) == 0 && m.rm_so == 2 && m.rm_eo == 4);
+    m.rm_so = 2, m.rm_eo = 6;
+    CHECK(regexec(&re, "xxabab", 1, &m, REG_STARTEND | REG_NOTBOL) == REG_NOMATCH);
+    regfree(&re);
+    /* a program too big for the VM is refused, not built */
+    CHECK(regcomp(&re, "(((a{100}){100}){100})", E) == REG_ESPACE);
 }
 
 /* ---- signals, processes and sockets: permission and restart rules ---- */
@@ -2250,6 +2398,8 @@ static const struct {
     { "exec_missing", t_exec_missing },
     { "faults_kill_with_signals", t_faults_kill_with_signals },
     { "malloc", t_malloc },
+    { "malloc_checks", t_malloc_checks },
+    { "fork_flushes_stdio", t_fork_flushes_stdio },
     { "mmap", t_mmap },
     { "mmap_file", t_mmap_file },
     { "mmap_reuse", t_mmap_reuse },

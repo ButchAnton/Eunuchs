@@ -1,6 +1,6 @@
 # User space: libc, shell and commands
 
-Everything that runs in U-mode: a small static C library (`user/lib/`), the headers programs compile against (`user/include/` plus the shared ABI in `lib/include/uapi/`), the shell (`esh`, also `/bin/sh`; it has [its own document](12-shell.md)), `init`, the multi-call binaries `eutils`, `textutils`, `fileutils` and `sysutils`, `sed`, `find`, `xargs`, `awk`, `bc`, `diff`, `tar`, `gzip`, a text editor (`edit`, also `vi` and `emacs`) and about twenty other programs. Every program is a static ELF linked at `0x10000` with the same startup code and the whole libc, and is copied into the efs disk image at build time. The libc is small and debugging-oriented, but covers most of what ordinary C programs expect: system call wrappers that set `errno`, buffered `FILE` stdio, `printf`/`scanf` with floating point, `strto*`, `qsort`, `getopt`, `math.h`, `time.h` with `strftime`, `setjmp`/`sigsetjmp`, POSIX regular expressions, `fnmatch`, `/etc/passwd` and `/etc/group` lookups, a first-fit `malloc` with magic numbers and poisoning, and thin wrappers for signals, sockets and termios.
+Everything that runs in U-mode: a small static C library (`user/lib/`), the headers programs compile against (`user/include/` plus the shared ABI in `lib/include/uapi/`), the shell (`esh`, also `/bin/sh`; it has [its own document](12-shell.md)), `init`, the multi-call binaries `eutils`, `textutils`, `fileutils` and `sysutils`, `sed`, `find`, `xargs`, `awk`, `bc`, `diff`, `tar`, `gzip`, a text editor (`edit`, also `vi` and `emacs`) and about twenty other programs. Every program is a static ELF linked at `0x10000` with the same startup code and the whole libc, and is copied into the efs disk image at build time. The libc is small and debugging-oriented, but covers most of what ordinary C programs expect: system call wrappers that set `errno`, buffered `FILE` stdio, `printf`/`scanf` with floating point, `strto*`, `qsort`, `getopt`, `math.h`, `time.h` with `strftime`, `setjmp`/`sigsetjmp`, POSIX regular expressions, `fnmatch`, `/etc/passwd` and `/etc/group` lookups, a first-fit `malloc` with magic numbers, a tail canary, checked poisoning and delayed reuse, and thin wrappers for signals, sockets and termios.
 
 ## Responsibilities and scope
 
@@ -37,7 +37,7 @@ What it does not do:
 | `user/lib/setjmp.S`, `user/lib/sigsetjmp.c` | `setjmp`/`longjmp` (callee-saved integer and FP registers), `sigsetjmp`/`siglongjmp` (optionally the signal mask). |
 | `user/lib/unistd2.c` | `ptrace` (glibc-style: `PTRACE_PEEK*` return the word read), `execl`, `execlp`, `execle` (the argument list becomes a vector), `utimensat`, `futimens`, `fsync`, `ftruncate`, `truncate`, `usleep`, `sysconf`, `gethostname` (truncates with `ENAMETOOLONG`), `ttyname` (finds the `/dev` character device with the descriptor's device number), `symlink`, `readlink`, `getloadavg` (reads `/proc/loadavg`). |
 | `user/lib/mount.c` | `statfs`, `fstatfs`, `statvfs`, `fstatvfs`, `mount`, `umount`, `umount2`. |
-| `user/lib/regex.c` | POSIX `regcomp`/`regexec`/`regerror`/`regfree`: BRE and ERE, by backtracking. |
+| `user/lib/regex.c` | POSIX `regcomp`/`regexec`/`regerror`/`regfree`: BRE and ERE, compiled to a Pike VM (leftmost-longest), with backtracking only for back-references. |
 | `user/lib/net.c` | Socket wrappers, `poll`, `select` (on top of `ppoll`), `inet_aton`/`inet_addr`/`inet_ntoa`, `resolve_host`. |
 | `lib/printf.c` | `kvcbprintf` (callback-based formatter), `kvsnprintf`, `ksnprintf`. Shared with the kernel and host tests (`tests/host/test_printf.c`). The floating-point conversions and `%n` are inside `#ifdef FMT_FLOAT`, defined only for user code. |
 | `lib/string.c` | `mem*`, `str*`, `strlcpy`, `memchr_inv`, `kstrtoul`. Shared with the kernel. |
@@ -158,16 +158,16 @@ The formatted-output functions all go through one formatter: `vfprintf` runs `kv
 struct block {               32 bytes, so user pointers stay 16-byte aligned
     unsigned long magic;     MAGIC_USED 0xa110c8ed or MAGIC_FREE 0xf4eeb10c
     size_t size;             usable bytes after the header (multiple of 16)
-    struct block *next;      free-list link (meaningful only when free)
-    unsigned long pad;
+    size_t req;              bytes the caller asked for (the canary starts here)
+    struct block *next;      free-list or quarantine link (only when free)
 };
 ```
 
-- Requests are rounded up to 16 bytes.
+- Requests plus 8 canary bytes are rounded up to 16 bytes.
 - There is one singly linked free list (`free_list`), kept in address order and searched first-fit from the lowest address.
 - A free block is split if the remainder can hold a header plus 16 bytes (`sizeof(struct block) + 16` = 48). The remainder takes the block's place in the list.
 - `free` (through `free_insert`) puts the block in its place in the list and merges it with the free block right after it and the free block right before it, when they are adjacent in memory. Long-running programs (the shell) therefore reuse freed memory for larger requests instead of fragmenting the heap.
-- If nothing fits, the heap grows by `sbrk(max(4096, n + 32))`. The surplus of the new chunk becomes a free block, merged with a free block that ends where the old heap ended.
+- If nothing fits, the quarantine (below) is drained into the free list and the search repeated; only then does the heap grow by `sbrk(max(4096, n + 32))`. The surplus of the new chunk becomes a free block, merged with a free block that ends where the old heap ended.
 - The heap is never returned to the kernel.
 - `heap_used` and `heap_total` count bytes; `malloc_stats()` prints them.
 
@@ -180,6 +180,10 @@ Debugging checks (all in `libc.c`):
 | Freeing a block whose magic is neither value. | `free` | `free of a pointer malloc did not return` (also catches an overwritten header) |
 | `realloc` of a block without `MAGIC_USED`. | `realloc` | `realloc of a bad pointer` |
 | Freed memory is filled with `0x6b` (the kernel's freed-page byte). | `free` | A use after free reads `0x6b6b...`, which is easy to spot in a fault report. |
+| The bytes from `req` to the end of the block (at least 8) hold `0xfd`. | `free`, `realloc` | `OP: write past the end of a R-byte block (p): byte N after its end was overwritten` |
+| The `0x6b` filling of a block (and of headers merged away) is intact when it is handed out. | `malloc` | `write after free at byte N of a freed S-byte block (p)` |
+
+Freed blocks do not go back on the free list at once: they wait in a FIFO **quarantine** (`quarantine_release` frees the oldest when there are more than 64 blocks or 256 KiB), as in the kernel's slab debugging, so a use after free reads poison instead of a new object. `realloc` shrinks in place (resetting the canary) and otherwise allocates, copies `min(req, n)` bytes and frees. `MALLOC_CHECK_=0` in the environment turns off the canary, the poison check and the quarantine (`checking()` reads it once); the header checks stay.
 
 `malloc_die` flushes stdout, prints `malloc: <what> (<ptr>) -- heap corruption or bad pointer` to stderr, emits a `dbg_mark("malloc abort")` trace event and kernel log line, and calls `_exit(134)` (the status a `SIGABRT` death would produce, but delivered as a normal exit).
 
@@ -309,15 +313,15 @@ Local time is UTC: `localtime`/`localtime_r` are `gmtime`/`gmtime_r`, `mktime` i
 
 ### Regular expressions: `regex.h`
 
-`regex.c` implements the POSIX interface (`regcomp`, `regexec`, `regerror`, `regfree`). `regcomp` parses the pattern into a small tree (alternation, concatenation, repetition, groups, character sets, anchors, back-references), and `regexec` matches it by **backtracking** with explicit continuations, trying each start position in turn.
+`regex.c` implements the POSIX interface (`regcomp`, `regexec`, `regerror`, `regfree`). `regcomp` parses the pattern into a small tree (alternation, concatenation, repetition, groups, character sets, anchors, back-references) and, unless it has a back-reference, compiles the tree into a program for a **Pike VM** (`I_CHAR`, `I_ANY`, `I_SET`, `I_ASSERT`, `I_SPLIT`, `I_JMP`, `I_SAVE`, `I_MATCH`; counted repetitions are expanded, and a program over `MAXINST` = 10,000 instructions is refused with `REG_ESPACE`). `vm_exec` runs every thread in lock step over the subject, one character at a time, deduplicating threads per instruction, so the time is O(subject × program) for any pattern. Patterns with back-references keep the old **backtracking** matcher with explicit continuations.
 
 - **Syntax.** Basic (BRE, the default) and extended (`REG_EXTENDED`) syntax: `.`, `[...]` with ranges, negation and the classes `[:alpha:]`, `[:digit:]`, `[:alnum:]`, `[:upper:]`, `[:lower:]`, `[:space:]`, `[:blank:]`, `[:punct:]`, `[:print:]`, `[:graph:]`, `[:cntrl:]`, `[:xdigit:]` (no `[= =]` or `[. .]`); `*`; grouping with `\( \)` (BRE) or `( )` (ERE); intervals `\{m,n\}` or `{m,n}`; `+`, `?` and `|` in ERE, and as `\+`, `\?`, `\|` in BRE (the GNU extensions); back-references `\1`–`\9` in both; anchors `^` and `$` (in BRE only at the start and end of a branch). GNU escapes `\< \> \b \B \w \W \s \S \d \D`, plus `\n` and `\t`. An unmatched `\)` in a BRE is `REG_EPAREN`; an unmatched `)` in an ERE is an ordinary character, as POSIX says.
 - **Flags.** `REG_ICASE`, `REG_NOSUB`, `REG_NEWLINE` (`.` and negated sets do not match a newline; `^`/`$` also match around one) for `regcomp`; `REG_NOTBOL`, `REG_NOTEOL` and the BSD `REG_STARTEND` (match only within `pmatch[0]`) for `regexec`.
-- **Which match.** The leftmost match wins, but among matches at that position the **first** one the backtracker finds is reported, with greedy repetition and alternatives tried in order. That is Perl's rule (leftmost-first), not POSIX's leftmost-longest: `a|ab` on `ab` matches `a`.
-- **Limits.** Only groups 1–9 are reported (`pmatch[10..]` are set to -1). Each start position gets at most 2,000,000 matching steps; a pattern that exceeds them (catastrophic backtracking) fails to match there rather than hanging. Matching recurses a few C frames per subject character, so very long subjects use deep stack.
+- **Which match.** POSIX's leftmost-longest: the VM keeps, for each thread, the start of its match and its captures, prefers the earliest start, and among matches from that start keeps the longest (`a|ab` on `ab` matches `ab`); a thread's captures are compared left to right so earlier groups take as much as they can. Back-reference patterns are leftmost-first (the backtracker's first match).
+- **Limits.** Only groups 1–9 are reported (`pmatch[10..]` are set to -1). The backtracker (back-references only) gives each start position at most 2,000,000 steps and fails to match there beyond that.
 - **Errors.** The standard `REG_E*` codes, with messages from `regerror`.
 
-The editor's searches and substitutions use it; `grep`, `more` and the shell's `[[ =~ ]]` do not (yet).
+`grep`, `sed`, `awk`, the pager's search and the editor's searches and substitutions use it; the shell's `[[ =~ ]]` does not (yet).
 
 ### Heap allocation
 
@@ -383,7 +387,7 @@ Both keep what they have read in memory, so they scroll backward as well as forw
 - Forward: Space/`f`/`^F`/PageDown a screen; Return/`j`/`^N`/Down a line; `d`/`^D` half a screen; `s` skips lines.
 - Backward: `b`/`^B`/PageUp a screen; `k`/`y`/`^P`/Up a line; `u`/`^U` half a screen.
 - Jumps: `g`/`<`/Home to line N (default 1); `G`/`>`/End to the end or line N; `p`/`%` to N percent.
-- Search: `/pattern` forward, `?pattern` backward, `n`/`N` repeat it. Matches are shown in reverse video. Patterns are grep's: `c . ^ $ *` and `\c`.
+- Search: `/pattern` forward, `?pattern` backward, `n`/`N` repeat it. Matches are shown in reverse video. Patterns are extended regular expressions (`regcomp` with `REG_EXTENDED`, and `REG_ICASE` under `-i`), matched with `REG_STARTEND` so a search can begin mid-line.
 - Marks: `m` plus a letter sets one, `'` plus the letter returns to it.
 - Files: `:n` and `:p` go to the next and previous file; `:f`, `=` or `^G` shows where you are.
 - `!command` runs a shell command. `r`/`^L` redraws. `-N`, `-i` and `-R` toggle options. `q`, `Q`, `:q` or `ZZ` quits.
@@ -396,7 +400,7 @@ Both keep what they have read in memory, so they scroll backward as well as forw
 - Only `ICANON` and `ECHO` are turned off, so `^C` quits (status 130) and `^Z` suspends. Either way the terminal modes are restored, and after `fg` the screen is redrawn.
 - When standard output is not a terminal, the pager just copies its input (with `::::` headers for several files in `more` style), so `cmd | more | wc -l` works.
 
-**Not available:** regular expressions beyond grep's subset, following a growing file (`F`), an editor (`v`), and the alternate screen: after `less` quits, its last screen stays visible, as with `less -X`.
+**Not available:** following a growing file (`F`), an editor (`v`), and the alternate screen: after `less` quits, its last screen stays visible, as with `less -X`.
 
 ### The manual: man, apropos, whatis
 
@@ -707,7 +711,7 @@ User processes have one thread each, so the only concurrency inside a process is
 
 Fork and exec interactions:
 
-- `fork` does not flush any stream. Text that is buffered (on stdout, not yet terminated by `'\n'`; on a fully buffered file, anything) is copied into the child and may be written twice. Programs that fork call `fflush(stdout)` (or `fflush_stdout`, or `fflush(NULL)`) first or only fork after complete lines (`httpd`, `rshd` and `echod` flush explicitly; `sh` flushes its prompt). `system` flushes everything itself.
+- The `fork` wrapper flushes every stream first (it calls the weak `__stdio_flush_all`, which is `fflush(NULL)` when stdio is linked), so buffered text is written once by the parent instead of being copied into the child and written twice. A raw `syscall(SYS_fork)` does not.
 - `_exit` does not flush. Children that write with `printf` and then `_exit` lose unterminated output; `exit` would also run the parent's `atexit` handlers in the child.
 - Descriptors are inherited unless `O_CLOEXEC`/`FD_CLOEXEC` is set (`stress` uses `pipe2(..., O_CLOEXEC)` and relies on `dup2` clearing the flag on the copy). `sh` closes its pipe ends explicitly in both parent and child.
 - Ignored signals survive `exec`, while caught ones are reset by the kernel (`signal_exec`). That is why `child_exec` in the shell resets the five signals the interactive shell ignores or catches.
@@ -769,7 +773,7 @@ Standalone programs (each `user/bin/NAME.c` → `/bin/NAME`):
 | `esh` (also `sh`) | `esh`, `esh -c CMDS [NAME ARGS]`, `esh FILE [ARGS]`, `esh -i`, `esh -l` | The shell; see [12-shell.md](12-shell.md). |
 | `ls` | `ls [OPTION]... [FILE]...` | GNU-style; see [The `ls` command](#the-ls-command). |
 | `cat` | `cat [FILE...]` | stdin with no arguments; 4 KiB reads. |
-| `grep` | `grep [-v] [-n] [-i] [-c] [-q] [-s] PATTERN [FILE...]` | Kernighan & Pike matcher: `c . ^ $ *`. Reads one byte per syscall; lines longer than 1023 bytes are truncated. Exit status as GNU: 0 if any match, 1 if none, 2 for a usage error or a file that could not be read (even if others matched), but 0 with `-q` once a line matches. `-s` silences messages about unreadable files. |
+| `grep` | `grep [-EFGcHhilnoqsvwx] [-e PATTERN]... [PATTERN] [FILE...]` | libc regular expressions: basic (`-G`), extended (`-E`) or fixed strings (`-F`); several `-e` patterns, or the lines of one, are alternatives. Lines of any length, read through stdio. Exit status as GNU: 0 if any match, 1 if none, 2 for a usage error or a file that could not be read (even if others matched), but 0 with `-q` once a line matches. `-s` silences messages about unreadable files. |
 | `ps` | `ps [options]` | procps-style: dashed options are System V (`-ef`, `-lf`, `-ejH`, `-o pid,args`), undashed are BSD (`aux`, `axjf`), and they mix. See [The `ps` command](#the-ps-command). |
 | `more`, `less` | `more [-NiRsFEd] [-NUM] [+NUM \| +/PAT] [FILE...]` | Pager; see [The `more` and `less` pager](#the-more-and-less-pager). |
 | `man`, `apropos`, `whatis` | `man [-a] [-w] [SECTION] NAME...`, `man -l FILE...`, `man -k REGEX...`, `man -f NAME...` | The manual; see [The manual](#the-manual-man-apropos-whatis). |
@@ -1012,10 +1016,10 @@ The other multi-call binaries work the same way: a `foo_main(argc, argv)` in `te
 
 libc:
 
-- **`malloc` reuses freed memory immediately** (first fit from the lowest address), which can hide use-after-free bugs, and the `0x6b` poison is written but never checked. It never shrinks the heap.
+- **`malloc`** notices an overrun only when the block is freed or reallocated, and only within the canary; a block's poison is checked only when it is reused. It never shrinks the heap.
 - **`unsetenv` leaks** the strings `setenv` allocated (and `setenv` the ones it replaces).
 - **stdio.**
-  - Nothing is flushed on `_exit`, a crash or `fork` (see Concurrency).
+  - Nothing is flushed on `_exit` or a crash (see Concurrency).
   - stdout is line-buffered even into a pipe or file, which costs one `write` per line for programs that print a lot.
   - `ungetc` gives multi-character pushback only by backing up over characters still in the read buffer (which is what `scanf`'s read-ahead needs); pushing back a character that is not the one just read works once.
   - `vfprintf` returns -1 while an earlier error is still set on the stream; `fread` does not check `size * n` for overflow; `freopen` keeps the old buffering mode and does not accept a NULL path.
@@ -1028,14 +1032,14 @@ libc:
   - `math.c` is slow (software `long double`). Trigonometric arguments above 2⁶⁰ are first reduced modulo 2π with `fmodl`, which is only as exact as the `long double` value of 2π (no Payne–Hanek reduction), so `sin(1e300)` is not correctly rounded. `log1p` loses about three digits for |x| ≥ 1e-5.
   - `frexpl` halves one step at a time, so `log` of a value near 1e308 takes about a thousand software divisions.
 - **Regular expressions.**
-  - Leftmost-first, not POSIX leftmost-longest: alternatives are taken in order (`a|ab` on `ab` matches `a`), so results can differ from other systems' `regexec`.
-  - Only 9 groups are reported. A pattern that needs more than 2,000,000 backtracking steps at a start position silently fails to match there instead of returning an error, and matching recurses deeply on long subjects.
+  - Patterns with back-references are matched leftmost-first by backtracking, with a 2,000,000-step limit per start position.
+  - Only 9 groups are reported. Large counted repetitions (`(a{100}){100}`) exceed the 10,000-instruction program and are refused with `REG_ESPACE`.
 - **Header inconsistencies**: `WUNTRACED`/`WNOHANG` are defined in both `sys/wait.h` and the uapi headers; `MSG_NOSIGNAL` exists only in `sys/socket.h`; the `SA_RESTART` comment in `uapi/signal.h` contradicts the kernel's behaviour.
 
 Commands:
 
 - **`tail` ignores a failed `realloc`.**
-- **Commands read one byte per system call**: `head`, `grep` (they could use stdio now), and `esh` when reading commands from a pipe or the `read` builtin (so that input meant for later commands stays unread). `top` writes one byte per call. This is slow, and very visible under `strace`.
+- **Commands read one byte per system call**: `esh` when reading commands from a pipe or the `read` builtin (so that input meant for later commands stays unread). `top` writes one byte per call. This is slow, and very visible under `strace`.
 - **The editor** (beyond the missing features listed in [its section](#the-editor-vi-and-emacs)):
   - `:{range}w FILE` writes the whole buffer, and `:w !cmd` writes a file named `!cmd` (use `:{range}!cmd` to filter instead). `:g` runs only `d`, `s` and `p` (the default, which reports the count).
   - Macros, `.` and `:normal` cannot drive the `:` and `/` prompts (the prompt reads the terminal directly), so a recorded `:s///` waits for the user on replay. `N.` repeats the whole previous command N times (`3dd` then `2.` deletes six lines). `f`, `t` and `r` take one byte, not one UTF-8 character.
@@ -1047,14 +1051,14 @@ Commands:
 
 ## Potential improvements
 
-1. **Stronger allocator checks** — Neighbouring free blocks are merged now; next, delay reuse (a FIFO quarantine of recently freed blocks, like the kernel slab). Verify the `0x6b` poison on allocation (`memchr_inv`) to report writes after free. Add a tail canary for overruns. This turns malloc from a leak-prone list into a real use-after-free and overflow detector. Impact: high. Effort: medium.
-2. **Flush stdio before `fork`** — Have the `fork` wrapper call `fflush(NULL)` first (as `system` already does). Buffered output is otherwise duplicated in the child, a common source of confusing test logs. Impact: medium. Effort: small.
-3. **Use stdio in the line readers, and regex in `grep` and `more`** — Rewrite `grep` and `head` on `fgets`/`getline` (they still make one system call per byte), and give `grep` (`-E`, `-F`) and the pager's search the libc's `regcomp`. Impact: medium. Effort: small.
+1. **Stronger allocator checks** — Done: a tail canary, the poison checked on reuse and a FIFO quarantine (see malloc heap). A guard-page mode (one block per page, as Electric Fence) would catch overruns and reads at the faulting instruction. Impact: medium. Effort: medium.
+2. **Flush stdio before `fork`** — Done.
+3. **Use stdio in the line readers, and regex in `grep` and `more`** — Done: `grep` (`-E`, `-F`, `-e`, `-w`, `-x`, `-l`, `-o`, `-H`, `-h`) and `head` read through stdio, and `grep` and the pager's search use `regcomp`.
 4. **Finish `eutils` argument handling** — Check `realloc` in `tail`, read several files in `head`/`tail`/`tee`, and give `mv` `-i`/`-n`. Impact: low. Effort: small.
 5. **Harden `httpd`** — Decode `%XX` in paths, add simple access control (an allow-list of directories, or `/proc` off by default), and stream directory listings instead of cutting them at 64 KiB. It is the one program reachable from the host network by default. Impact: medium. Effort: small.
 6. **Keep `execvp` and kernel limits consistent** — Return `ENAMETOOLONG` early for paths over the kernel's 128 bytes, keep searching `PATH` after `EACCES` (remembering the error), and treat empty `PATH` components as `.`. Impact: low. Effort: small.
 7. **Make signal handlers safer to write** — Save and restore `errno` around handler invocation in a libc trampoline, and document which libc functions are safe in handlers. Optionally add `SA_RESTART` to `signal()` to match BSD/glibc behaviour. Impact: low. Effort: small.
-8. **POSIX leftmost-longest matching** — Track the longest match (and POSIX subexpression rules) at each start position, or compile to a Pike VM / NFA with submatch tracking; that also bounds the time, removing the step limit and the deep recursion. Reject unknown character class names. Impact: medium. Effort: medium.
+8. **POSIX leftmost-longest matching** — Done with a Pike VM, except for patterns with back-references, which still backtrack (leftmost-first, with the step limit). Impact: low. Effort: medium.
 9. **Editor: drive prompts from the key queue** — Let macros, `.` and `:normal` feed the `:` and `/` prompts through the same queue as other keys, honour ranges in `:w` and support `:w !cmd`. Impact: medium. Effort: small.
 10. **Editor: the missing big pieces** — Split windows (`C-x 2`/`:split`) sharing buffers; visual block mode; numbered and append registers; `fill-paragraph`/`gq`; emacs keyboard macros (`C-x (`); marks that follow edits; persistent undo across saves (clearing the modified flag at the saved state). Impact: medium. Effort: large.
 11. **Editor: safer saving** — `fsync` the temporary file before the `rename` (it waits for the next log commit now), keep the owner, honour the umask for new files, and warn when the file changed on disk since it was read (compare `st_mtime`). Impact: medium. Effort: small.

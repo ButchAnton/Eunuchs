@@ -97,6 +97,34 @@ found a free block whose header was overwritten (usually a write after
 .BR free ,
 or past the end of the block before it).
 .PP
+Unless the environment variable
+.B MALLOC_CHECK_
+is
+.BR 0 ,
+three more checks catch the commonest heap bugs where they happen:
+.TP
+.B "write past the end"
+Each block is followed by at least 8 bytes of 0xfd past the size asked
+for.
+.B free
+and
+.B realloc
+check them and report
+.IP
+.BI "malloc: " op ": write past the end of a " n "-byte block (" p "): byte " k " after its end was overwritten"
+.TP
+.B "write after free"
+A freed block is filled with 0x6b, and the filling is checked when the
+block is handed out again:
+.IP
+.BI "malloc: write after free at byte " k " of a freed " n "-byte block (" p )
+.TP
+.B "delayed reuse"
+A freed block waits in a quarantine of the last 64 frees (at most
+256 KiB) before it can be reused, so a use after
+.B free
+reads 0x6b instead of another object's data.
+.PP
 On any of these, the program prints
 .IP
 .BI "malloc: " what " (" pointer ") \-\- heap corruption or bad pointer"
@@ -149,12 +177,18 @@ interrupt another of them: there are no locks.
 .BR mmap (2),
 .BR proc (5),
 .BR dbg (3)
+.SH ENVIRONMENT
+.TP
+.B MALLOC_CHECK_
+.B 0
+turns off the canary, the poison check and the quarantine (the header
+checks stay); any other value, or none, leaves them on.
 .SH BUGS
-Freed memory is reused at once, lowest address first, which can hide a
-use after
-.BR free ;
-and the 0x6b filling is never checked, so a write after
+A write past the end is noticed only when the block is freed or
+reallocated, and only within the canary's bytes and the rounding after
+them; a write that skips over them, or a read past the end, is not
+noticed at all.
+A write after
 .B free
-is noticed only if it hits a header.
-There is no check for writing past the end of a block, except when it
-overwrites the next block's header.
+is caught only if the block is reused, and a block that leaves the
+quarantine is checked only then.

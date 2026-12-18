@@ -17,6 +17,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <regex.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -274,93 +275,52 @@ static int readkey(void)
     }
 }
 
-/* ---- matching (K&P regular expressions: c . ^ $ * and \c) ---- */
+/* ---- matching: POSIX extended regular expressions (regcomp), as less ---- */
 
-static int ceq(int a, int b)
+static regex_t re_compiled;
+static char re_for[256];        /* the pattern re_compiled was made from */
+static int re_icase = -1, re_ok;
+
+/* Compile pattern if it changed (or -i did); 0 if it is usable. */
+static int compile_pattern(void)
 {
-    if (opt_icase) {
-        if (a >= 'A' && a <= 'Z') a += 32;
-        if (b >= 'A' && b <= 'Z') b += 32;
+    if (re_icase == opt_icase && !strcmp(re_for, pattern))
+        return re_ok ? 0 : -1;
+    if (re_ok)
+        regfree(&re_compiled);
+    snprintf(re_for, sizeof(re_for), "%s", pattern);
+    re_icase = opt_icase;
+    int r = regcomp(&re_compiled, pattern, REG_EXTENDED | (opt_icase ? REG_ICASE : 0));
+    re_ok = r == 0;
+    if (!re_ok) {
+        char e[100];
+        regerror(r, &re_compiled, e, sizeof(e));
+        snprintf(message, sizeof(message), "Bad pattern: %s", e);
     }
-    return a == b;
+    return re_ok ? 0 : -1;
 }
 
-static const char *m_here(const char *re, const char *s, const char *end);
-
-static int m_atom(const char **re, int c)
+/* First match in the line line..end at or after from: start in *ms, end
+   in *me (an empty match counts as one character, so it shows). */
+static int find(const char *line, const char *from, const char *end, const char **ms,
+                const char **me)
 {
-    const char *r = *re;
-    if (*r == '\\' && r[1]) {
-        *re = r + 2;
-        return ceq(r[1], c);
-    }
-    *re = r + 1;
-    return *r == '.' || ceq(*r, c);
-}
-
-static const char *m_star(const char *atom, const char *rest, const char *s, const char *end)
-{
-    const char *t = s;
-    for (;;) {
-        const char *a = atom;
-        if (t >= end || !m_atom(&a, (unsigned char)*t))
-            break;
-        t++;
-    }
-    for (; t >= s; t--) {
-        const char *r = m_here(rest, t, end);
-        if (r)
-            return r;
-    }
-    return 0;
-}
-
-static const char *m_here(const char *re, const char *s, const char *end)
-{
-    if (!*re)
-        return s;
-    const char *after = re + (re[0] == '\\' && re[1] ? 2 : 1);
-    if (*after == '*')
-        return m_star(re, after + 1, s, end);
-    if (re[0] == '$' && !re[1])
-        return s == end ? s : 0;
-    if (s >= end)
+    if (!*pattern || compile_pattern())
         return 0;
-    const char *r = re;
-    if (!m_atom(&r, (unsigned char)*s))
+    regmatch_t m = { from - line, end - line };
+    if (regexec(&re_compiled, line, 1, &m, REG_STARTEND | (from > line ? REG_NOTBOL : 0)))
         return 0;
-    return m_here(r, s + 1, end);
-}
-
-/* First match in [s, end): start in *ms, end in *me. */
-static int find(const char *re, const char *s, const char *end, const char **ms, const char **me)
-{
-    if (!*re)
+    if (m.rm_so == m.rm_eo && line + m.rm_so == end && from < end)
         return 0;
-    if (re[0] == '^') {
-        const char *e = m_here(re + 1, s, end);
-        if (e) {
-            *ms = s;
-            *me = e;
-            return 1;
-        }
-        return 0;
-    }
-    for (const char *t = s; t <= end; t++) {
-        const char *e = m_here(re, t, end);
-        if (e && (e > t || t < end)) {
-            *ms = t;
-            *me = e > t ? e : t + 1;
-            return 1;
-        }
-    }
-    return 0;
+    *ms = line + m.rm_so;
+    *me = line + (m.rm_eo > m.rm_so ? m.rm_eo : m.rm_so + 1);
+    return 1;
 }
 
 static int line_matches(struct file *f, int i)
 {
     const char *s = f->data + f->lines[i], *ms, *me;
-    return find(pattern, s, s + line_len(f, i), &ms, &me);
+    return find(s, s, s + line_len(f, i), &ms, &me);
 }
 
 /* ---- drawing ---- */
@@ -398,13 +358,11 @@ static void draw_line(struct file *f, int i)
     int nm = 0;
     if (*pattern) {
         const char *p = s, *ms, *me;
-        while (nm < 32 && p <= s + n && find(pattern, p, s + n, &ms, &me)) {
+        while (nm < 32 && p <= s + n && find(s, p, s + n, &ms, &me)) {
             ms_off[nm] = ms - s;
             me_off[nm] = me - s;
             nm++;
             p = me > p ? me : p + 1;
-            if (pattern[0] == '^')
-                break;
         }
     }
     char buf[64];
@@ -615,6 +573,8 @@ static void search(int dir, int skip_current)
         snprintf(message, sizeof(message), "No previous regular expression");
         return;
     }
+    if (compile_pattern())
+        return;                         /* the message says why */
     int i = top + (skip_current ? dir : 0);
     for (;;) {
         if (i < 0)

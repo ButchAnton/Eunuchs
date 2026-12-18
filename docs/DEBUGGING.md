@@ -347,6 +347,8 @@ Limits:
 
 By default a corruption report panics into the monitor at the first error. `heapcheck` sweeps all free pages and slab objects on demand.
 
+User programs get similar checks from the libc `malloc`: a tail canary checked by `free` and `realloc` ("write past the end of a N-byte block"), the `0x6b` poison checked when a block is reused ("write after free at byte N"), delayed reuse through a quarantine, and header checks for double and bad frees. A failed check prints the message, leaves a `malloc abort` mark in the trace and exits with status 134. `MALLOC_CHECK_=0` turns off all but the header checks. See [malloc(3)](../man/man3/malloc.3).
+
 **Monitor:** `meminfo` (RAM, reserved regions, free blocks by order), `pt` (all mappings) / `pt <va>` (walk), `v2p`, `p2v`, `page <pa|va>` (flags and alloc/free sites of a frame), `slab` (per-cache stats), `slab leaks [prefix]` (live allocations grouped by call site, the leak finder), `heapcheck`.
 
 

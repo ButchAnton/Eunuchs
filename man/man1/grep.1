@@ -1,79 +1,130 @@
-.TH GREP 1 2026-12-14 "Eunuchs 0.1"
+.TH GREP 1 2026-12-18 "Eunuchs 0.1"
 .SH NAME
 grep \- print lines that match a pattern
 .SH SYNOPSIS
 .B grep
-.RB [ \-vnicqs ]
+.RB [ \-EFGcHhilnoqsvwx ]
 .I pattern
+.RI [ file ...]
+.br
+.B grep
+.RB [ \-EFGcHhilnoqsvwx ]
+.B \-e
+.I pattern
+.RB [ \-e
+.IR pattern ]...
 .RI [ file ...]
 .SH DESCRIPTION
 .B grep
 reads each
 .IR file ,
-or standard input if there is none, and prints the lines that match
+or standard input if there is none (or the file is
+.BR \- ),
+and prints the lines that match
 .IR pattern .
 With more than one file, each line printed is preceded by its file's
 name and a colon.
 .PP
-The pattern is a small regular expression, as in Kernighan and Pike's
-matcher:
-.TP
-.B .
-Any character.
-.TP
-.IB c *
-Zero or more of the character
-.I c
-(or of any character, for
-.BR .* ).
-.TP
-.B ^
-At the start of the pattern: the start of the line.
-.TP
-.B $
-At the end of the pattern: the end of the line.
-.PP
-Every other character matches itself.
-A pattern without
-.B ^
-matches anywhere in the line.
+Patterns are POSIX regular expressions, compiled by the C library's
+.BR regcomp (3)
+and described in
+.BR regex (7):
+basic expressions by default, extended ones with
+.BR \-E .
+Several
+.B \-e
+options, or the lines of a pattern that contains newlines, are
+alternatives: a line is selected if any of them matches.
+Lines may be of any length.
 .SH OPTIONS
 .TP
+.B \-G
+Basic regular expressions (the default):
+.BR .\& ,
+.BR [ ...\& ] ,
+.BR * ,
+.BR ^ ,
+.BR $ ,
+.BR \e{ m , n \e} ,
+.BR \e( ...\& \e)
+and back-references
+.BR \e1 ...\& \e9 .
+.TP
+.B \-E
+Extended regular expressions, which add
+.BR + ,
+.BR ? ,
+.B |
+and unescaped
+.BR ( ...\& )
+and
+.BR { m , n } .
+.TP
+.B \-F
+Fixed strings: every character of the pattern matches itself.
+.TP
+.BI \-e " pattern"
+Use
+.I pattern
+(which may begin with
+.BR \- );
+may be given more than once.
+.TP
+.B \-i
+Ignore the difference between upper and lower case.
+.TP
 .B \-v
-Print the lines that do not match.
+Select the lines that do not match.
+.TP
+.B \-w
+Match only whole words: the match must be neither preceded nor followed
+by a letter, digit or underscore.
+.TP
+.B \-x
+Match only whole lines.
+.TP
+.B \-c
+Print only the number of selected lines, for each file (preceded by the
+name and a colon when there are several files).
+.TP
+.B \-l
+Print only the names of the files with a selected line.
+.TP
+.B \-o
+Print only the matched parts of each line, one to a line.
 .TP
 .B \-n
 Precede each line with its line number (after the file name, if any).
 .TP
-.B \-i
-Ignore the difference between upper and lower case (ASCII letters).
+.B \-H
+Always precede lines with the file name.
 .TP
-.B \-c
-Print only the number of matching lines, for each file (preceded by the
-name and a colon when there are several files).
+.B \-h
+Never precede lines with the file name.
 .TP
 .B \-q
-Quiet: print nothing, and exit with status 0 at the first matching line.
+Quiet: print nothing, and exit with status 0 at the first selected line.
 .TP
 .B \-s
 Print no message about a file that cannot be read (the exit status is
 still 2).
-.PP
-Options may be combined
-.RB ( \-in ).
 .SH EXIT STATUS
 As GNU
 .BR grep :
-0 if any line matched, 1 if none did, and 2 for a usage error or a file
-that could not be read, even if lines matched in others; but with
+0 if any line was selected, 1 if none was, and 2 for a usage error, a bad
+pattern or a file that could not be read, even if lines were selected in
+others; but with
 .BR \-q ,
-a matching line means 0 whatever the errors.
+a selected line means 0 whatever the errors.
 .SH EXAMPLES
 .EX
 grep guest /etc/passwd
 grep \-n '^#include' *.c
 ps \-ef | grep \-v grep | grep \-c esh
 dmesg | grep \-i 'virtio.*blk'
+grep \-E 'error|warn(ing)?' log.txt
+grep \-F 'a.b[1]' notes
+grep \-lw main *.c
 grep \-q '^guest:' /etc/passwd && echo guest exists
 .EE
 .SH SEE ALSO
@@ -83,38 +134,14 @@ grep \-q '^guest:' /etc/passwd && echo guest exists
 .BR regex (3),
 .BR regex (7)
 .SH BUGS
-The pattern language is not POSIX: there are no bracket expressions
-.RB ( [a\-z] ),
-no
-.BR \e ,
-so a
-.BR . ,
-.BR * ,
-.B ^
-or
-.B $
-cannot be matched literally, no
-.BR + ,
-.B ?
-or alternation, and no
-.B \-E
-or
-.BR \-F .
-A
-.B *
-at the start of the pattern matches a literal
-.BR * .
-.PP
-Lines longer than 1023 bytes are cut to that length (the rest is not
-matched or printed).
-Input is read one byte per system call, which is slow.
 There is no
-.BR \-l ,
-.BR \-h ,
-.BR \-H ,
 .BR \-r ,
-.BR \-w ,
-.BR \-x ,
-.B \-e
+no
+.B \-A
 or
-.BR \-\- .
+.B \-B
+context, no
+.B \-\-
+long options and no colour.
+A file is read through standard I/O, so binary files are printed like
+text.

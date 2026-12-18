@@ -77,6 +77,13 @@ There is no
 and processes have a single thread.
 .PP
 Process IDs are never reused: each new process gets the next number.
+.PP
+The C library's
+.B fork
+flushes every standard I/O stream first (as
+.BR fflush(NULL) ),
+so output buffered before the call is written once, by the parent, and
+not again by the child when it exits.
 .SH SEE ALSO
 .BR execve (2),
 .BR exit (2),

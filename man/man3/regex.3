@@ -128,18 +128,25 @@ bytes, cutting it short if needed.
 .B regfree
 frees the memory of a compiled expression.
 .SS Which match
-The leftmost match wins.
-Among the matches that start there, the first one found by trying
-alternatives in order, with greedy repetition, is reported: Perl's rule
-(leftmost-first), not POSIX's leftmost-longest.
+POSIX's rule: the leftmost match wins, and among the matches that start
+there the longest; then each group, left to right, matches as much as it
+can.
 So
 .B a|ab
 on
 .B ab
 matches
-.BR a ,
-where other systems' regexec match
-.BR ab .
+.BR ab ,
+and
+.B (a*)(a*)
+on
+.B aaa
+puts all three
+.BR a s
+in the first group.
+A pattern with a back-reference is matched by backtracking instead,
+which finds the first match in the order alternatives are written
+(leftmost-first).
 .SH RETURN VALUE
 .B regcomp
 returns 0, or one of the error codes below.
@@ -197,7 +204,8 @@ a range whose end is below its start, such as
 .B [z\-a]
 .TP
 .B REG_ESPACE
-out of memory
+out of memory, or the compiled pattern would be over 10,000
+instructions
 .TP
 .B REG_BADRPT
 .BR * ,
@@ -223,9 +231,24 @@ if (regcomp(&re, "([a\-z]+)=([0\-9]+)", REG_EXTENDED) == 0) {
 }
 .EE
 .SH NOTES
-The pattern is parsed into a tree and matched by backtracking, trying
-each start position in turn.
-The editor's searches and substitutions use these functions.
+The pattern is parsed into a tree and compiled into a program for a
+Pike virtual machine, which runs all the ways the pattern could match
+side by side, one character of the subject at a time.
+Matching takes time proportional to the length of the subject times the
+size of the pattern, whatever the pattern: there is no exponential
+backtracking.
+A pattern whose program would be over 10,000 instructions (counted
+repetitions are expanded, so
+.B (a{100}){100}
+is large) is refused with
+.BR REG_ESPACE .
+Patterns with back-references use the old backtracking matcher.
+.PP
+.BR grep (1),
+.BR sed (1),
+.BR awk (1),
+.BR more (1)
+and the editor's searches and substitutions use these functions.
 .SH SEE ALSO
 .BR regex (7),
 .BR fnmatch (3),
@@ -235,10 +258,9 @@ Only groups 1 to 9 are reported;
 .IR pmatch [10]
 and beyond are set to \-1.
 .PP
-A pattern that needs more than 2,000,000 backtracking steps at one start
-position (catastrophic backtracking) silently fails to match there,
-instead of returning an error; and matching recurses a few C frames per
-character of the subject, so a very long subject uses a deep stack.
+A pattern with a back-reference is matched leftmost-first, not
+leftmost-longest; if it needs more than 2,000,000 backtracking steps at
+one start position it silently fails to match there.
 .PP
 There are no collating elements
 .RB ( [. .] )

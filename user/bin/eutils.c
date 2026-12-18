@@ -355,8 +355,9 @@ static int head(int argc, char **argv)
     int fd = open_in(i < argc ? argv[i] : 0);
     if (fd < 0)
         return 1;
-    char c;
-    while (n > 0 && read(fd, &c, 1) == 1) {
+    FILE *f = fd ? fdopen(fd, "r") : stdin;
+    int c;
+    while (n > 0 && (c = getc(f)) != EOF) {
         putchar(c);
         if (c == '\n')
             n--;

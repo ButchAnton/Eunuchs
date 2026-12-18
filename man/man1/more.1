@@ -231,19 +231,25 @@ Show a summary of the commands.
 .BR q ", " Q ", " :q ", " ZZ
 Quit.
 .PP
-A pattern is a simple regular expression: a character matches itself,
-.B .
-any character,
-.B *
-any number of the one before,
+A pattern is a POSIX extended regular expression (see
+.BR regex (7)),
+as with
+.BR "grep \-E" :
+.BR .\& ,
+.BR [ ...\& ] ,
+.BR * ,
+.BR + ,
+.BR ? ,
+.BR | ,
+.BR ( ...\& ) ,
 .B ^
 and
-.B $
-the start and end of the line, and
+.BR $ ;
 .BI \e c
-the character
+makes
 .I c
-itself.
+ordinary.
+A bad pattern is reported on the status line.
 While a pattern or command is typed, BACKSPACE erases a character (and
 cancels on an empty line),
 .B ^U

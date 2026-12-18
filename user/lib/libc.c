@@ -42,7 +42,15 @@ static long ret(long r)
 
 ssize_t read(int fd, void *buf, size_t n) { return ret(SC3(SYS_read, fd, buf, n)); }
 ssize_t write(int fd, const void *buf, size_t n) { return ret(SC3(SYS_write, fd, buf, n)); }
-pid_t fork(void) { return ret(SC0(SYS_fork)); }
+/* Buffered stdio output is flushed first, or the child would write it again
+   (a weak reference: programs without stdio don't pull it in). */
+void __stdio_flush_all(void) __attribute__((weak));
+pid_t fork(void)
+{
+    if (__stdio_flush_all)
+        __stdio_flush_all();
+    return ret(SC0(SYS_fork));
+}
 int execve(const char *p, char *const argv[], char *const envp[]) { return ret(SC3(SYS_execve, p, argv, envp)); }
 int execv(const char *p, char *const argv[]) { return execve(p, argv, environ); }
 
@@ -626,22 +634,43 @@ char *strerror(int err)
  * First-fit over an address-ordered free list on top of sbrk. free() merges
  * a block with free neighbours, so memory freed in a long-running program
  * (the shell) can be reused for bigger requests instead of fragmenting.
- * Each block has a header with a magic number; free() checks it (catches
- * frees of bad pointers, double frees and header overwrites) and poisons the
- * memory with 0x6b like the kernel. */
+ *
+ * Checks, like the kernel's slab debugging (MALLOC_CHECK_=0 in the
+ * environment turns off the last three, for speed):
+ *   - a header magic number: frees of bad pointers, double frees and
+ *     overwritten headers;
+ *   - a tail canary: the bytes from the end of the request to the end of
+ *     the block (at least 8) are 0xfd, checked by free and realloc, so a
+ *     write past the end is reported with its offset;
+ *   - poison: free fills the block with 0x6b and malloc checks it is still
+ *     there before handing the memory out again, so a write after free is
+ *     reported;
+ *   - delayed reuse: freed blocks wait in a quarantine (the last 64, up to
+ *     256 KiB) before going back on the free list, so a use after free sees
+ *     the poison instead of someone else's data. The quarantine is emptied
+ *     when the heap would otherwise grow.
+ * A problem ends the program with a message and status 134. */
 
 #define MAGIC_USED 0xa110c8edUL
 #define MAGIC_FREE 0xf4eeb10cUL
+#define POISON 0x6b
+#define CANARY 0xfd
+#define QUARANTINE_N 64
+#define QUARANTINE_BYTES (256 * 1024)
 
 struct block {
     unsigned long magic;
     size_t size;            /* usable bytes */
-    struct block *next;     /* free list, in address order */
-    unsigned long pad;
+    size_t req;             /* bytes asked for (used blocks); the rest is canary */
+    struct block *next;     /* free list, in address order; the quarantine ring */
 };
 
 static struct block *free_list;
 static size_t heap_used, heap_total;
+static int checks = -1;     /* 1: canary, poison and quarantine (MALLOC_CHECK_ unset or not 0) */
+static struct block *quarantine[QUARANTINE_N];
+static int q_head, q_count;
+static size_t q_bytes;
 
 static void malloc_die(const char *what, void *p)
 {
@@ -651,12 +680,56 @@ static void malloc_die(const char *what, void *p)
     _exit(134);
 }
 
+static int checking(void)
+{
+    if (checks < 0) {
+        const char *e = getenv("MALLOC_CHECK_");
+        checks = !(e && e[0] == '0' && !e[1]);
+    }
+    return checks;
+}
+
 static char *block_end(struct block *b)
 {
     return (char *)(b + 1) + b->size;
 }
 
-/* Put a free block in the list (address order), merging with neighbours. */
+/* Offset of the first byte of [p, p+n) that is not c, or -1. */
+static long not_byte(const unsigned char *p, size_t n, int c)
+{
+    for (size_t i = 0; i < n; i++)
+        if (p[i] != c)
+            return (long)i;
+    return -1;
+}
+
+static void check_canary(struct block *b, const char *op)
+{
+    long off = not_byte((unsigned char *)(b + 1) + b->req, b->size - b->req, CANARY);
+    if (off >= 0) {
+        fflush_stdout();
+        fprintf_fd(2, "malloc: %s: write past the end of a %lu-byte block (%p): byte %lu "
+                   "after its end was overwritten\n", op, (unsigned long)b->req, (void *)(b + 1),
+                   (unsigned long)off);
+        dbg_mark("malloc abort");
+        _exit(134);
+    }
+}
+
+static void check_poison(struct block *b, size_t n)
+{
+    long off = not_byte((unsigned char *)(b + 1), n, POISON);
+    if (off >= 0) {
+        fflush_stdout();
+        fprintf_fd(2, "malloc: write after free at byte %lu of a freed %lu-byte block (%p)\n",
+                   (unsigned long)off, (unsigned long)b->size, (void *)(b + 1));
+        dbg_mark("malloc abort");
+        _exit(134);
+    }
+}
+
+/* Put a free block in the list (address order), merging with neighbours.
+   A merged header becomes poison too, so the whole span checks. */
 static void free_insert(struct block *b)
 {
     struct block *prev = 0, *cur = free_list;
@@ -673,22 +746,41 @@ static void free_insert(struct block *b)
     if (cur && block_end(b) == (char *)cur) {
         b->size += sizeof(struct block) + cur->size;
         b->next = cur->next;
-        cur->magic = 0;
+        memset(cur, checks ? POISON : 0, sizeof(struct block));
     }
     if (prev && block_end(prev) == (char *)b) {
         prev->size += sizeof(struct block) + b->size;
         prev->next = b->next;
-        b->magic = 0;
+        memset(b, checks ? POISON : 0, sizeof(struct block));
     }
 }
 
-void *malloc(size_t n)
+/* The oldest block in the quarantine goes back on the free list (its
+   poison checked first: a late write after free shows up here). */
+static void quarantine_release(void)
 {
-    if (n > ((size_t)1 << 40)) {
-        errno = ENOMEM;
-        return 0;
-    }
-    n = (n + 15) & ~15UL;
+    int i = (q_head - q_count + QUARANTINE_N) % QUARANTINE_N;
+    struct block *b = quarantine[i];
+    q_count--;
+    q_bytes -= b->size;
+    check_poison(b, b->size);
+    free_insert(b);
+}
+
+static void *take(struct block *b, size_t n, size_t req)
+{
+    if (checks && b->magic == MAGIC_FREE)
+        check_poison(b, n);
+    b->magic = MAGIC_USED;
+    b->req = req;
+    if (checks)
+        memset((char *)(b + 1) + req, CANARY, b->size - req);
+    heap_used += b->size;
+    return b + 1;
+}
+
+static struct block *find_free(size_t n)
+{
     struct block **pp = &free_list;
     for (struct block *b = free_list; b; pp = &b->next, b = b->next) {
         if (b->magic != MAGIC_FREE)
@@ -704,31 +796,50 @@ void *malloc(size_t n)
             } else {
                 *pp = b->next;
             }
-            b->magic = MAGIC_USED;
-            heap_used += b->size;
-            return b + 1;
+            return b;
         }
     }
+    return 0;
+}
+
+void *malloc(size_t req)
+{
+    if (req > ((size_t)1 << 40)) {
+        errno = ENOMEM;
+        return 0;
+    }
+    checking();
+    size_t n = ((checks ? req + 8 : req) + 15) & ~15UL;    /* at least 8 canary bytes */
+    if (!n)
+        n = 16;
+    struct block *b = find_free(n);
+    while (!b && q_count) {             /* before growing the heap, reuse what waits */
+        quarantine_release();
+        b = find_free(n);
+    }
+    if (b)
+        return take(b, n, req);
     /* Grow the heap by at least 4 KiB; the surplus becomes a free block. */
     size_t need = n + sizeof(struct block);
     size_t chunk = need < 4096 ? 4096 : need;
-    struct block *b = sbrk((long)chunk);
+    b = sbrk((long)chunk);
     if (b == (void *)-1) {
         errno = ENOMEM;
         return 0;
     }
     heap_total += chunk;
-    b->magic = MAGIC_USED;
+    b->magic = MAGIC_USED;              /* fresh memory: no poison to check */
     b->size = n;
     if (chunk - need >= sizeof(struct block) + 16) {
         struct block *rest = (struct block *)((char *)(b + 1) + n);
         rest->size = chunk - need - sizeof(struct block);
+        if (checks)
+            memset(rest + 1, POISON, rest->size);
         free_insert(rest);
     } else {
         b->size = chunk - sizeof(struct block);
     }
-    heap_used += b->size;
-    return b + 1;
+    return take(b, n, req);
 }
 
 void free(void *p)
@@ -740,9 +851,23 @@ void free(void *p)
         malloc_die("double free", p);
     if (b->magic != MAGIC_USED)
         malloc_die("free of a pointer malloc did not return", p);
-    memset(p, 0x6b, b->size);
+    if (checks)
+        check_canary(b, "free");
+    memset(p, POISON, b->size);
     heap_used -= b->size;
-    free_insert(b);
+    if (!checks) {
+        free_insert(b);
+        return;
+    }
+    b->magic = MAGIC_FREE;              /* a second free is caught while it waits */
+    if (q_count == QUARANTINE_N)
+        quarantine_release();
+    quarantine[q_head] = b;
+    q_head = (q_head + 1) % QUARANTINE_N;
+    q_count++;
+    q_bytes += b->size;
+    while (q_bytes > QUARANTINE_BYTES && q_count > 1)
+        quarantine_release();
 }
 
 void *calloc(size_t n, size_t size)
@@ -768,11 +893,17 @@ void *realloc(void *p, size_t n)
         free(p);
         return 0;
     }
-    if (b->size >= n)
+    if (checks)
+        check_canary(b, "realloc");
+    if (b->size >= (checks ? n + 8 : n)) {     /* fits, canary and all */
+        b->req = n;
+        if (checks)
+            memset((char *)p + n, CANARY, b->size - n);
         return p;
+    }
     void *q = malloc(n);
     if (q) {
-        memcpy(q, p, b->size);
+        memcpy(q, p, b->req < n ? b->req : n);
         free(p);
     }
     return q;

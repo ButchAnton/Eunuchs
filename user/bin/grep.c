@@ -1,133 +1,230 @@
 /*
- * grep [-v] [-n] [-i] [-c] [-q] [-s] PATTERN [FILE...]
- * Patterns: c . ^ $ *  (Kernighan & Pike's matcher), plain text otherwise.
+ * grep [-EFGcHhilnoqsvwx] [-e PATTERN]... [PATTERN] [FILE...]
+ *
+ * Patterns are POSIX regular expressions from the libc (regcomp(3)):
+ * basic by default (-G), extended with -E, fixed strings with -F (turned
+ * into a basic expression with the special characters escaped). Several -e
+ * patterns, or the lines of one pattern, are alternatives. Lines are read
+ * with getline, so they may be of any length.
+ *
  * Exit status (as GNU grep): 0 if a line was selected, 1 if none was, 2 on
- * an error (a file that can't be read), even if lines were selected, except
- * that -q exits 0 at the first selected line. -s: no messages about files
- * that can't be read.
+ * an error (a bad pattern, a file that can't be read), even if lines were
+ * selected, except that -q exits 0 at the first selected line. -s: no
+ * messages about files that can't be read.
  */
+#include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
+#include <regex.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-static int icase;
+static regex_t *res;
+static int nres;
+static int invert, number, count, quiet, silent, list, word, whole, only, names = -1;
 
-static int eq(char p, char c)
+static void usage(void)
 {
-    if (icase) {
-        if (p >= 'A' && p <= 'Z') p += 32;
-        if (c >= 'A' && c <= 'Z') c += 32;
+    fprintf(stderr, "usage: grep [-EFGcHhilnoqsvwx] [-e PATTERN]... [PATTERN] [FILE...]\n");
+    exit(2);
+}
+
+/* -F: a basic regular expression matching s literally */
+static char *escape_fixed(const char *s)
+{
+    char *out = malloc(2 * strlen(s) + 1), *o = out;
+    if (!out)
+        return 0;
+    for (; *s; s++) {
+        if (strchr("\\.[*^$", *s))
+            *o++ = '\\';
+        *o++ = *s;
     }
-    return p == '.' || p == c;
+    *o = 0;
+    return out;
 }
 
-static int match_here(const char *re, const char *s);
-
-static int match_star(char c, const char *re, const char *s)
+static int add_patterns(const char *text, int mode, int cflags)
 {
-    do {
-        if (match_here(re, s))
-            return 1;
-    } while (*s && eq(c, *s++));
-    return 0;
+    /* each line of a pattern is an alternative, as in POSIX grep */
+    const char *p = text;
+    for (;;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        char *one = malloc(len + 1);
+        if (!one)
+            return -1;
+        memcpy(one, p, len);
+        one[len] = 0;
+        char *pat = mode == 'F' ? escape_fixed(one) : one;
+        res = realloc(res, (nres + 1) * sizeof(*res));
+        int r = pat && res ? regcomp(&res[nres], pat, cflags) : REG_ESPACE;
+        if (r) {
+            char e[100];
+            regerror(r, &res[nres], e, sizeof(e));
+            fprintf(stderr, "grep: '%s': %s\n", one, e);
+            return -1;
+        }
+        nres++;
+        if (pat != one)
+            free(pat);
+        free(one);
+        if (!nl)
+            return 0;
+        p = nl + 1;
+    }
 }
 
-static int match_here(const char *re, const char *s)
+static int is_word(int c)
 {
-    if (!re[0])
-        return 1;
-    if (re[1] == '*')
-        return match_star(re[0], re + 2, s);
-    if (re[0] == '$' && !re[1])
-        return !*s;
-    if (*s && eq(re[0], *s))
-        return match_here(re + 1, s + 1);
-    return 0;
+    return isalnum(c) || c == '_';
 }
 
-static int match(const char *re, const char *s)
+/* The first acceptable match in line[from, len): with -w, one with no word
+   character next to it; with -x, the whole line. 0 if there is one. */
+static int find(const char *line, size_t len, size_t from, regmatch_t *m)
 {
-    if (re[0] == '^')
-        return match_here(re + 1, s);
-    do {
-        if (match_here(re, s))
-            return 1;
-    } while (*s++);
-    return 0;
+    for (size_t start = from; start <= len; start++) {
+        int found = 0;
+        regmatch_t best = { 0, 0 };
+        for (int i = 0; i < nres; i++) {
+            regmatch_t mm = { (regoff_t)start, (regoff_t)len };
+            if (regexec(&res[i], line, 1, &mm, REG_STARTEND | (start ? REG_NOTBOL : 0)))
+                continue;
+            if (whole && (mm.rm_so != 0 || mm.rm_eo != (regoff_t)len))
+                continue;
+            if (word && ((mm.rm_so > 0 && is_word((unsigned char)line[mm.rm_so - 1])) ||
+                         (mm.rm_eo < (regoff_t)len && is_word((unsigned char)line[mm.rm_eo])) ||
+                         mm.rm_so == mm.rm_eo))
+                continue;
+            /* the leftmost of the alternatives, then the longest */
+            if (!found || mm.rm_so < best.rm_so || (mm.rm_so == best.rm_so && mm.rm_eo > best.rm_eo))
+                best = mm;
+            found = 1;
+        }
+        if (found) {
+            *m = best;
+            return 0;
+        }
+        if (!word || whole)
+            return -1;      /* (only -w can do better from a later start) */
+    }
+    return -1;
+}
+
+static int grep_file(FILE *f, const char *name, int *error)
+{
+    char *line = 0;
+    size_t cap = 0;
+    ssize_t n;
+    long lineno = 0, matches = 0;
+    while ((n = getline(&line, &cap, f)) >= 0) {
+        lineno++;
+        size_t len = (size_t)n;
+        if (len && line[len - 1] == '\n')
+            line[--len] = 0;
+        regmatch_t m;
+        int hit = find(line, len, 0, &m) == 0;
+        if (hit == invert)
+            continue;
+        matches++;
+        if (quiet)
+            exit(0);
+        if (list)
+            break;
+        if (count)
+            continue;
+        if (only && !invert) {
+            size_t from = 0;
+            while (from <= len && find(line, len, from, &m) == 0) {
+                if (m.rm_eo > m.rm_so) {
+                    if (names)
+                        printf("%s:", name);
+                    if (number)
+                        printf("%ld:", lineno);
+                    printf("%.*s\n", (int)(m.rm_eo - m.rm_so), line + m.rm_so);
+                    from = (size_t)m.rm_eo;
+                } else {
+                    from = (size_t)m.rm_so + 1;
+                }
+            }
+            continue;
+        }
+        if (names)
+            printf("%s:", name);
+        if (number)
+            printf("%ld:", lineno);
+        printf("%s\n", line);
+    }
+    if (ferror(f)) {
+        if (!silent)
+            fprintf(stderr, "grep: %s: %s\n", name, strerror(errno));
+        *error = 1;
+    }
+    free(line);
+    if (list && matches)
+        printf("%s\n", name);
+    else if (count && !quiet && !list) {
+        if (names)
+            printf("%s:", name);
+        printf("%ld\n", matches);
+    }
+    return matches > 0;
 }
 
 int main(int argc, char **argv)
 {
-    int invert = 0, number = 0, count = 0, quiet = 0, silent = 0, error = 0, i = 1;
-    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++)
-        for (char *f = argv[i] + 1; *f; f++) {
-            if (*f == 'v') invert = 1;
-            else if (*f == 'n') number = 1;
-            else if (*f == 'i') icase = 1;
-            else if (*f == 'c') count = 1;
-            else if (*f == 'q') quiet = 1;
-            else if (*f == 's') silent = 1;
-            else {
-                eprintf("grep: unknown option -%c\n", *f);
-                return 2;
-            }
+    int mode = 'G', icase = 0, error = 0, c;
+    const char **pats = 0;
+    int npats = 0;
+    while ((c = getopt(argc, argv, "EFGcHhie:lnoqsvwx")) != -1) {
+        switch (c) {
+        case 'E': case 'F': case 'G': mode = c; break;
+        case 'c': count = 1; break;
+        case 'H': names = 1; break;
+        case 'h': names = 0; break;
+        case 'i': icase = 1; break;
+        case 'e':
+            pats = realloc(pats, (npats + 1) * sizeof(*pats));
+            pats[npats++] = optarg;
+            break;
+        case 'l': list = 1; break;
+        case 'n': number = 1; break;
+        case 'o': only = 1; break;
+        case 'q': quiet = 1; break;
+        case 's': silent = 1; break;
+        case 'v': invert = 1; break;
+        case 'w': word = 1; break;
+        case 'x': whole = 1; break;
+        default: usage();
         }
-    if (i == argc) {
-        eprintf("usage: grep [-v] [-n] [-i] [-c] [-q] [-s] PATTERN [FILE...]\n");
-        return 2;
     }
-    const char *re = argv[i++];
-    int nfiles = argc - i, found = 0;
+    if (!npats) {
+        if (optind == argc)
+            usage();
+        pats = malloc(sizeof(*pats));
+        pats[npats++] = argv[optind++];
+    }
+    int cflags = (mode == 'E' ? REG_EXTENDED : 0) | (icase ? REG_ICASE : 0);
+    for (int i = 0; i < npats; i++)
+        if (add_patterns(pats[i], mode, cflags))
+            return 2;
+    int nfiles = argc - optind, found = 0;
+    if (names < 0)
+        names = nfiles > 1;
     for (int k = 0; k < (nfiles ? nfiles : 1); k++) {
-        const char *name = nfiles ? argv[i + k] : "(stdin)";
-        int fd = nfiles ? open(name, O_RDONLY) : 0;
-        if (fd < 0) {
+        const char *name = nfiles ? argv[optind + k] : "(standard input)";
+        FILE *f = nfiles && strcmp(name, "-") ? fopen(name, "r") : stdin;
+        if (!f) {
             if (!silent)
-                eprintf("grep: %s: %s\n", name, strerror(errno));
+                fprintf(stderr, "grep: %s: %s\n", name, strerror(errno));
             error = 1;
             continue;
         }
-        char line[1024], c;
-        int len = 0, lineno = 0, matches = 0;
-        long r;
-        while ((r = read(fd, &c, 1)) >= 0) {
-            if (r == 1 && c != '\n') {
-                if (len < (int)sizeof(line) - 1)
-                    line[len++] = c;
-                continue;
-            }
-            if (r == 0 && len == 0)
-                break;
-            line[len] = 0;
-            lineno++;
-            if (match(re, line) != invert) {
-                matches++;
-                if (quiet)
-                    return 0;
-                if (!count) {
-                    if (nfiles > 1)
-                        printf("%s:", name);
-                    if (number)
-                        printf("%d:", lineno);
-                    printf("%s\n", line);
-                }
-            }
-            len = 0;
-            if (r == 0)
-                break;
-        }
-        if (r < 0) {
-            if (!silent)
-                eprintf("grep: %s: %s\n", name, strerror(errno));
-            error = 1;
-        }
-        if (count && !quiet)
-            printf("%s%s%d\n", nfiles > 1 ? name : "", nfiles > 1 ? ":" : "", matches);
-        found += matches;
-        if (nfiles)
-            close(fd);
+        found |= grep_file(f, name, &error);
+        if (f != stdin)
+            fclose(f);
     }
     return error ? 2 : found ? 0 : 1;
 }
